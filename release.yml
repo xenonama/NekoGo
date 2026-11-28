@@ -113,6 +113,7 @@ jobs:
           if (-not (Test-Path -LiteralPath (Join-Path $nsis "makensis.exe"))) {
             throw "makensis.exe was not installed at $nsis"
           }
+          $env:Path = "$nsis;$env:Path"
           $nsis >> $env:GITHUB_PATH
           if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
             choco install mingw -y --no-progress
@@ -123,6 +124,7 @@ jobs:
           $gcc = Get-Command gcc -ErrorAction SilentlyContinue
           if (-not $gcc) { throw "gcc is required for CGO builds" }
           $gccDir = Split-Path -Parent $gcc.Source
+          $env:Path = "$gccDir;$env:Path"
           $gccDir >> $env:GITHUB_PATH
           gcc --version
           makensis /VERSION
