@@ -217,6 +217,17 @@ gui/assets/GeoLite2-Country.mmdb
 # to hand the core.
 !gui/psiphon_servers.dat
 
+# Vendored sing-box inputs hidden by older upstream ignore rules. A clean
+# checkout needs the settings package, certificate bundles, and embedded
+# WinDivert drivers; the JSON files are part of the same vendored snapshot.
+!third_party/sing-box/common/settings/
+!third_party/sing-box/common/settings/*.go
+!third_party/sing-box/common/certificate/*.pem
+!third_party/sing-box/common/windivert/assets/*.sys
+!third_party/sing-box/docs/schema.json
+!third_party/sing-box/experimental/libbox/ffi.json
+!third_party/sing-box/release/config/config.json
+
 # Generated, and recreated by the build: npm run build, cargo build,
 # go generate (rsrc.syso) and build.bat itself
 node_modules/
