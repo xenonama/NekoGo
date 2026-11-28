@@ -144,7 +144,6 @@ jobs:
         run: |
           $assets = @(
             "gui\build\bin\nekobox_core.exe",
-            "gui\build\bin\xray.exe",
             "dist\nekogo.exe",
             "dist\NekoGo-Setup-v$env:VERSION.exe",
             "dist\NekoGo-Portable-v$env:VERSION.zip"

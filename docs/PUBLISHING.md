@@ -46,9 +46,10 @@ continue to use their independent sources.
 
 `.github/workflows/release.yml` is the preferred release path. It runs the
 existing `build.bat --yes` on `windows-latest`, collects the installer,
-portable ZIP, raw `nekogo.exe`, required core binaries, and `SHA256SUMS.txt`,
-then uploads a 14-day build artifact. The release job attests provenance and
-creates or updates the GitHub release.
+portable ZIP, updater binaries (`nekogo.exe` and `nekobox_core.exe`), and
+`SHA256SUMS.txt`, then uploads a 14-day build artifact. `xray.exe` stays in
+each package's `bin\` folder and is not a standalone release asset. The
+release job attests provenance and creates or updates the GitHub release.
 
 1. Run **Actions → NekoGo release → Run workflow** with `publish=false` for a
    manual build test. Download the `nekogo-<version>` artifact and inspect it;
@@ -70,7 +71,7 @@ Update behavior section above.
 ## Steps
 
 These manual steps remain a fallback; the workflow also publishes the setup,
-portable, core, checksum, and provenance assets.
+portable, updater binaries, checksum, and provenance assets.
 
 1. **Build the release artifacts:**
    ```bat
