@@ -110,7 +110,8 @@ jobs:
         run: |
           choco install nsis -y --no-progress
           $nsis = "C:\Program Files (x86)\NSIS"
-          if (-not (Test-Path -LiteralPath (Join-Path $nsis "makensis.exe"))) {
+          $makensis = Join-Path $nsis "makensis.exe"
+          if (-not (Test-Path -LiteralPath $makensis)) {
             throw "makensis.exe was not installed at $nsis"
           }
           $env:Path = "$nsis;$env:Path"
@@ -127,7 +128,8 @@ jobs:
           $env:Path = "$gccDir;$env:Path"
           $gccDir >> $env:GITHUB_PATH
           gcc --version
-          makensis /VERSION
+          & $makensis /VERSION
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build release artifacts
         shell: cmd
