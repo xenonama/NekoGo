@@ -203,6 +203,13 @@ REM NSIS was probed before the build menu; a missing makensis was already
 REM reported there, so only confirm it when the installer is selected.
 if defined WANT_SETUP echo   [ok] makensis
 
+REM ---------- WinDivert embedded driver ----------
+REM third_party/sing-box embeds assets/WinDivert64.sys at compile time.
+REM Prepare and verify it before STEP 1 so `go build` never sees the
+REM "pattern assets/WinDivert64.sys: no matching files found" failure.
+call :ensure_windivert
+if errorlevel 1 goto :fail
+
 REM ============================================================
 REM  STEP 1 - NekoGo core (sing-box engine, Go, no CMake)
 REM ============================================================
@@ -893,6 +900,100 @@ REM reads like a shipped installer in the dist listing.
 :cleanup_installer
 if defined SETUP_TMP if exist "%SETUP_TMP%" del /f /q "%SETUP_TMP%" >nul 2>nul
 if defined NSIS_LOG if exist "%NSIS_LOG%" del /f /q "%NSIS_LOG%" >nul 2>nul
+exit /b 0
+
+REM ---------- helper: WinDivert embedded driver ----------
+REM third_party/sing-box/common/windivert/embed_amd64.go embeds
+REM assets/WinDivert64.sys. The driver is a build input, not committed
+REM source, so fetch the pinned official archive, extract the 64-bit
+REM driver, verify its published SHA-256, and install it before STEP 1.
+REM The runtime copy stays in place: STEP 7 still stages runtime\WinDivert*
+REM into gui\build\bin and the portable package.
+:ensure_windivert
+set "WD_URL=https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip"
+set "WD_SHA=8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2"
+set "WD_ASSET_DIR=%ROOT%\third_party\sing-box\common\windivert\assets"
+set "WD_SYS=%WD_ASSET_DIR%\WinDivert64.sys"
+if not exist "%WD_ASSET_DIR%" mkdir "%WD_ASSET_DIR%" >nul 2>nul
+if not exist "%WD_ASSET_DIR%" (
+    echo   [ERR] cannot create %WD_ASSET_DIR%
+    exit /b 1
+)
+
+REM Idempotent: a correct copy needs no network (this also keeps repeated
+REM local builds fast). A wrong copy is replaced, never trusted.
+if exist "%WD_SYS%" (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-FileHash -Algorithm SHA256 -LiteralPath $env:WD_SYS).Hash -ne $env:WD_SHA) { exit 1 }"
+    if not errorlevel 1 (
+        echo   [ok] WinDivert64.sys already present ^(SHA256 verified^)
+        goto :ensure_windivert_runtime
+    )
+    echo   [warn] existing WinDivert64.sys SHA256 mismatch - replacing it
+)
+
+echo   fetching WinDivert 2.2.2 (WinDivert64.sys)...
+set "WD_PS="
+set "WD_PS=!WD_PS!$ErrorActionPreference = 'Stop';"
+set "WD_PS=!WD_PS! [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12;"
+set "WD_PS=!WD_PS! $url = $env:WD_URL; $dest = $env:WD_DEST; $sha = ([string]$env:WD_SHA).ToUpperInvariant();"
+set "WD_PS=!WD_PS! $tmp = Join-Path $env:TEMP ('nekogo-windivert-' + [guid]::NewGuid().ToString('N'));"
+set "WD_PS=!WD_PS! $code = 1;"
+set "WD_PS=!WD_PS! try {"
+set "WD_PS=!WD_PS! New-Item -ItemType Directory -Force -Path $tmp | Out-Null;"
+set "WD_PS=!WD_PS! $zip = Join-Path $tmp 'WinDivert-2.2.2-A.zip';"
+set "WD_PS=!WD_PS! for ($i = 1; $i -le 3; $i++) { try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -TimeoutSec 300; break } catch { if ($i -eq 3) { throw }; Write-Host ('[warn] download attempt ' + $i + ' failed, retrying: ' + $_.Exception.Message); Start-Sleep -Seconds 2 } }"
+set "WD_PS=!WD_PS! $ex = Join-Path $tmp 'extract';"
+set "WD_PS=!WD_PS! New-Item -ItemType Directory -Force -Path $ex | Out-Null;"
+set "WD_PS=!WD_PS! Expand-Archive -LiteralPath $zip -DestinationPath $ex -Force;"
+set "WD_PS=!WD_PS! $picks = @(Get-ChildItem -LiteralPath $ex -Recurse -File -Filter 'WinDivert64.sys');"
+set "WD_PS=!WD_PS! if ($picks.Count -eq 0) { throw 'WinDivert64.sys is not in the archive' };"
+set "WD_PS=!WD_PS! $pick = $picks | Where-Object { (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash -eq $sha } | Select-Object -First 1;"
+set "WD_PS=!WD_PS! if (-not $pick) { $hashes = ($picks | ForEach-Object { (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash }) -join ', '; throw ('no WinDivert64.sys with the expected SHA256 in the archive (found: ' + $hashes + ')') };"
+set "WD_PS=!WD_PS! $dir = Split-Path -Parent $dest;"
+set "WD_PS=!WD_PS! New-Item -ItemType Directory -Force -Path $dir | Out-Null;"
+set "WD_PS=!WD_PS! Copy-Item -LiteralPath $pick.FullName -Destination $dest -Force;"
+set "WD_PS=!WD_PS! $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash;"
+set "WD_PS=!WD_PS! if ($got -ne $sha) { throw ('installed WinDivert64.sys SHA256 mismatch: ' + $got + ' != ' + $sha) };"
+set "WD_PS=!WD_PS! Write-Host ('[windivert] installed and verified ' + $dest);"
+set "WD_PS=!WD_PS! $code = 0 }"
+set "WD_PS=!WD_PS! catch { Write-Host ('[ERR] ' + $_.Exception.Message) }"
+set "WD_PS=!WD_PS! finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue } }"
+set "WD_PS=!WD_PS! exit $code"
+set "WD_DEST=%WD_SYS%"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "!WD_PS!"
+set "WD_RC=!errorlevel!"
+set "WD_PS="
+if not "!WD_RC!"=="0" (
+    echo   [ERR] cannot prepare WinDivert64.sys ^(download, extraction, or SHA256 verification failed^).
+    echo         URL:    %WD_URL%
+    echo         SHA256: %WD_SHA%
+    echo         Target: %WD_SYS%
+    exit /b 1
+)
+
+REM Independent final check of the installed file, so a bad archive can
+REM never reach the Go compiler even if the script above regressed.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-FileHash -Algorithm SHA256 -LiteralPath $env:WD_SYS).Hash -ne $env:WD_SHA) { exit 1 }"
+if errorlevel 1 (
+    echo   [ERR] WinDivert64.sys SHA256 verification failed after installation.
+    echo         Expected: %WD_SHA%
+    exit /b 1
+)
+echo   [ok] WinDivert64.sys verified
+
+:ensure_windivert_runtime
+REM Keep the existing runtime/package path current. STEP 7 copies these
+REM files into gui\build\bin and the portable stage.
+if not exist "%RUNTIME%" mkdir "%RUNTIME%" >nul 2>nul
+if not exist "%RUNTIME%" (
+    echo   [ERR] cannot create %RUNTIME%
+    exit /b 1
+)
+copy /Y "%WD_SYS%" "%RUNTIME%\WinDivert64.sys" >nul 2>nul
+if errorlevel 1 (
+    echo   [ERR] cannot stage WinDivert64.sys into %RUNTIME%
+    exit /b 1
+)
 exit /b 0
 
 :fail

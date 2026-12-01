@@ -35,7 +35,6 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Read VERSION and validate tag
         id: version
@@ -45,17 +44,13 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($version)) {
             throw "VERSION is empty"
           }
-
           if ($env:GITHUB_REF_TYPE -eq "tag") {
             $tagVersion = $env:GITHUB_REF_NAME
-            if ($tagVersion.StartsWith("v")) {
-              $tagVersion = $tagVersion.Substring(1)
-            }
+            if ($tagVersion.StartsWith("v")) { $tagVersion = $tagVersion.Substring(1) }
             if ($tagVersion -cne $version) {
               throw "Tag $env:GITHUB_REF_NAME does not match VERSION $version"
             }
           }
-
           "version=$version" >> $env:GITHUB_OUTPUT
 
       - name: Set up Go
@@ -79,10 +74,8 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
           rustup default stable
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
           rustc --version
           cargo --version
 
@@ -101,22 +94,13 @@ jobs:
         shell: pwsh
         run: |
           $goMod = Get-Content -Raw -LiteralPath gui/go.mod
-          $version = [regex]::Match(
-            $goMod,
-            '(?m)^\s*github\.com/wailsapp/wails/v3\s+(v\S+)'
-          ).Groups[1].Value
-
-          if (-not $version) {
-            throw "Could not find Wails3 version in gui/go.mod"
-          }
-
+          $version = [regex]::Match($goMod, '(?m)^\s*github\.com/wailsapp/wails/v3\s+(v\S+)').Groups[1].Value
+          if (-not $version) { throw "Could not find Wails3 version in gui/go.mod" }
           go install "github.com/wailsapp/wails/v3/cmd/wails3@$version"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
           $goBin = Join-Path (go env GOPATH) "bin"
           $env:Path = "$goBin;$env:Path"
           $goBin >> $env:GITHUB_PATH
-
           if (-not (Get-Command wails3 -ErrorAction SilentlyContinue)) {
             throw "wails3 was not installed into $goBin"
           }
@@ -125,33 +109,24 @@ jobs:
         shell: pwsh
         run: |
           choco install nsis -y --no-progress
-
           $nsis = "C:\Program Files (x86)\NSIS"
           $makensis = Join-Path $nsis "makensis.exe"
-
           if (-not (Test-Path -LiteralPath $makensis)) {
             throw "makensis.exe was not installed at $nsis"
           }
-
           $env:Path = "$nsis;$env:Path"
           $nsis >> $env:GITHUB_PATH
-
           if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) {
             choco install mingw -y --no-progress
             $machinePath = [Environment]::GetEnvironmentVariable("Path", "Machine")
             $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
             $env:Path = "$machinePath;$userPath"
           }
-
           $gcc = Get-Command gcc -ErrorAction SilentlyContinue
-          if (-not $gcc) {
-            throw "gcc is required for CGO builds"
-          }
-
+          if (-not $gcc) { throw "gcc is required for CGO builds" }
           $gccDir = Split-Path -Parent $gcc.Source
           $env:Path = "$gccDir;$env:Path"
           $gccDir >> $env:GITHUB_PATH
-
           gcc --version
           & $makensis /VERSION
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -173,36 +148,24 @@ jobs:
             "dist\NekoGo-Setup-v$env:VERSION.exe",
             "dist\NekoGo-Portable-v$env:VERSION.zip"
           )
-
           if (Test-Path -LiteralPath release-assets) {
             Remove-Item -LiteralPath release-assets -Recurse -Force
           }
-
           New-Item -ItemType Directory -Path release-assets | Out-Null
-
           foreach ($asset in $assets) {
             if (-not (Test-Path -LiteralPath $asset -PathType Leaf)) {
               throw "Required release asset is missing: $asset"
             }
             Copy-Item -LiteralPath $asset -Destination release-assets -Force
           }
-
-          $lines = foreach ($file in (
-            Get-ChildItem -LiteralPath release-assets -File | Sort-Object Name
-          )) {
+          $lines = foreach ($file (Get-ChildItem -LiteralPath release-assets -File | Sort-Object Name)) {
             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash *$($file.Name)"
           }
-
-          Set-Content -LiteralPath release-assets\SHA256SUMS.txt `
-            -Value $lines `
-            -Encoding ascii
-
-          Get-ChildItem -LiteralPath release-assets -File |
-            Sort-Object Name |
-            ForEach-Object {
-              Write-Host "$($_.Name) ($($_.Length) bytes)"
-            }
+          Set-Content -LiteralPath release-assets\SHA256SUMS.txt -Value $lines -Encoding ascii
+          Get-ChildItem -LiteralPath release-assets -File | Sort-Object Name | ForEach-Object {
+            Write-Host "$($_.Name) ($($_.Length) bytes)"
+          }
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
@@ -225,7 +188,6 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Download build artifact
         uses: actions/download-artifact@v8
@@ -250,42 +212,26 @@ jobs:
             printf '%s\n' '## SHA-256' '' '```text'
             cat release-assets/SHA256SUMS.txt
             printf '%s\n\n' '```'
-            printf '[Full changelog](https://github.com/%s/blob/%s/CHANGELOG.md)\n' \
-              "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+            printf '[Full changelog](https://github.com/%s/blob/%s/CHANGELOG.md)\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA"
           } > release-notes.md
 
       - name: Create or update release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           VERSION: ${{ needs.build.outputs.version }}
           DRAFT_INPUT: ${{ inputs.draft }}
         run: |
-          set -e
           tag="v${VERSION}"
-
-          if gh release view "$tag" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release upload "$tag" release-assets/* \
-              --repo "$GH_REPO" \
-              --clobber
-            exit 0
-          fi
-
-          args=(
-            release create "$tag"
-            --repo "$GH_REPO"
-            --target "$GITHUB_SHA"
-            --title "NekoGo ${VERSION}"
-            --notes-file release-notes.md
-          )
-
+          args=(release create "$tag" --target "$GITHUB_SHA" --title "NekoGo ${VERSION}" --notes-file release-notes.md)
           if [[ "$GITHUB_REF" == refs/tags/* || "$DRAFT_INPUT" == "true" ]]; then
             args+=(--draft)
           fi
-
           if [[ "$VERSION" == *-* ]]; then
             args+=(--prerelease)
           fi
-
-          gh "${args[@]}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" release-assets/* --clobber
+          else
+            gh "${args[@]}"
+          fi
