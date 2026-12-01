@@ -164,7 +164,7 @@ jobs:
           # install the new name.
           Copy-Item -LiteralPath "gui\build\bin\nekogo_core.exe" `
             -Destination "release-assets\nekobox_core.exe" -Force
-          $lines = foreach ($file (Get-ChildItem -LiteralPath release-assets -File | Sort-Object Name)) {
+          $lines = foreach ($file in (Get-ChildItem -LiteralPath release-assets -File | Sort-Object Name)) {
             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash *$($file.Name)"
           }
