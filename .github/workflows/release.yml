@@ -143,7 +143,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           $assets = @(
-            "gui\build\bin\nekobox_core.exe",
+            "gui\build\bin\nekogo_core.exe",
             "dist\nekogo.exe",
             "dist\NekoGo-Setup-v$env:VERSION.exe",
             "dist\NekoGo-Portable-v$env:VERSION.zip"
@@ -158,6 +158,12 @@ jobs:
             }
             Copy-Item -LiteralPath $asset -Destination release-assets -Force
           }
+          # The bundled core was renamed from nekobox_core.exe to
+          # nekogo_core.exe. Keep publishing the old name as a one-release
+          # alias so older updaters/mirrors still resolve it; packages always
+          # install the new name.
+          Copy-Item -LiteralPath "gui\build\bin\nekogo_core.exe" `
+            -Destination "release-assets\nekobox_core.exe" -Force
           $lines = foreach ($file (Get-ChildItem -LiteralPath release-assets -File | Sort-Object Name)) {
             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash *$($file.Name)"

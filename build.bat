@@ -236,18 +236,22 @@ echo.
 echo [2/9] Xray core...
 if not exist "%XRAY_EXE%" (
     if exist "%XRAY_SRC%\go.mod" (
-        echo   building Xray-core from the local source tree...
-        cd /d "%XRAY_SRC%\main"
-        go build -trimpath -ldflags="-s -w" -o "%XRAY_EXE%" .
-        if errorlevel 1 (echo   [ERR] xray build failed & goto :fail)
+        call :build_xray_from_source
+        if errorlevel 1 goto :fail
     ) else (
         if not exist "%BUILDBIN%" mkdir "%BUILDBIN%" >nul 2>nul
         call :fetch_github_release XTLS/Xray-core "Xray-windows-64.zip" "%BUILDBIN%" "xray.exe"
         if errorlevel 1 (
-            echo   [ERR] cannot obtain xray.exe: the XTLS/Xray-core release download failed.
+            echo   [warn] release download failed; trying the Xray source tree instead.
             echo         Tried: !FETCH_URL!
-            echo         Fix the network, or clone the source: git clone --depth 1 https://github.com/XTLS/Xray-core.git "%XRAY_SRC%"
-            goto :fail
+            call :fetch_xray_source
+            if errorlevel 1 (
+                echo   [ERR] cannot obtain xray.exe: the release download and the source build both failed.
+                echo         Tried: !FETCH_URL!
+                echo         Fix the network, or clone the source manually:
+                echo         git clone --depth 1 https://github.com/XTLS/Xray-core.git "%XRAY_SRC%"
+                goto :fail
+            )
         )
     )
 )
@@ -806,7 +810,26 @@ REM The API Accept header must NOT go to the asset host: with it,
 REM Invoke-WebRequest dies mid-stream ("unexpected EOF or 0 bytes").
 set "FGR_PS=!FGR_PS! $dlHdr = @{ 'User-Agent' = 'NekoGo-build' };"
 REM GitHub resets large asset streams occasionally; retry before giving up.
-set "FGR_PS=!FGR_PS! function Get-Asset($u, $o) { for ($i = 1; $i -le 3; $i++) { try { Invoke-WebRequest -UseBasicParsing -Headers $dlHdr -Uri $u -OutFile $o -TimeoutSec 300; return } catch { if ($i -eq 3) { throw }; Write-Host ('[warn] download attempt ' + $i + ' failed, retrying: ' + $_.Exception.Message); Start-Sleep -Seconds 2 } } };"
+set "FGR_PS=!FGR_PS! function Get-Asset($u, $o) {"
+set "FGR_PS=!FGR_PS! for ($i = 1; $i -le 6; $i++) {"
+set "FGR_PS=!FGR_PS!   try {"
+set "FGR_PS=!FGR_PS!     if (Get-Command curl.exe -ErrorAction SilentlyContinue) {"
+set "FGR_PS=!FGR_PS!       & curl.exe -L --fail --silent --show-error --retry 2 --retry-delay 3 --connect-timeout 30 --max-time 900 -o $o $u;"
+set "FGR_PS=!FGR_PS!       if ($LASTEXITCODE -ne 0) { throw ('curl failed with exit code ' + $LASTEXITCODE) }"
+set "FGR_PS=!FGR_PS!     } else {"
+set "FGR_PS=!FGR_PS!       Invoke-WebRequest -UseBasicParsing -Headers $dlHdr -Uri $u -OutFile $o -TimeoutSec 300"
+set "FGR_PS=!FGR_PS!     };"
+set "FGR_PS=!FGR_PS!     if (-not (Test-Path -LiteralPath $o)) { throw 'download produced no file' };"
+set "FGR_PS=!FGR_PS!     return"
+set "FGR_PS=!FGR_PS!   } catch {"
+set "FGR_PS=!FGR_PS!     if (Test-Path -LiteralPath $o) { Remove-Item -LiteralPath $o -Force -ErrorAction SilentlyContinue };"
+set "FGR_PS=!FGR_PS!     if ($i -eq 6) { throw };"
+set "FGR_PS=!FGR_PS!     $wait = [Math]::Min(30, 3 * $i);"
+set "FGR_PS=!FGR_PS!     Write-Host ('[warn] download attempt ' + $i + ' failed, retrying in ' + $wait + 's: ' + $_.Exception.Message);"
+set "FGR_PS=!FGR_PS!     Start-Sleep -Seconds $wait"
+set "FGR_PS=!FGR_PS!   }"
+set "FGR_PS=!FGR_PS! }"
+set "FGR_PS=!FGR_PS! };"
 set "FGR_PS=!FGR_PS! if ($env:GITHUB_TOKEN) { $hdr['Authorization'] = 'Bearer ' + $env:GITHUB_TOKEN };"
 set "FGR_PS=!FGR_PS! $urlFile = Join-Path $env:TEMP 'nekogo-fetch-url.txt';"
 set "FGR_PS=!FGR_PS! $tmp = Join-Path $env:TEMP ('nekogo-fetch-' + [guid]::NewGuid().ToString('N'));"
@@ -902,6 +925,54 @@ if defined SETUP_TMP if exist "%SETUP_TMP%" del /f /q "%SETUP_TMP%" >nul 2>nul
 if defined NSIS_LOG if exist "%NSIS_LOG%" del /f /q "%NSIS_LOG%" >nul 2>nul
 exit /b 0
 
+REM ---------- helper: build Xray from the source tree ----------
+REM Used when xray.exe is absent and xray\ has go.mod (local checkout), or
+REM after :fetch_xray_source cloned it when the release asset download
+REM failed. The caller checks errorlevel.
+:build_xray_from_source
+if not exist "%XRAY_SRC%\go.mod" (
+    echo   [ERR] Xray source tree is missing: %XRAY_SRC%\go.mod
+    exit /b 1
+)
+echo   building Xray-core from the local source tree...
+cd /d "%XRAY_SRC%\main"
+if errorlevel 1 (
+    echo   [ERR] cannot enter %XRAY_SRC%\main
+    exit /b 1
+)
+go build -trimpath -ldflags="-s -w" -o "%XRAY_EXE%" .
+if errorlevel 1 (
+    echo   [ERR] xray build failed
+    exit /b 1
+)
+if not exist "%XRAY_EXE%" (
+    echo   [ERR] xray.exe not produced
+    exit /b 1
+)
+exit /b 0
+
+REM ---------- helper: clone Xray source fallback ----------
+:fetch_xray_source
+where git >nul 2>nul || (
+    echo   [ERR] git not found - cannot clone Xray-core
+    exit /b 1
+)
+if not exist "%XRAY_SRC%\go.mod" (
+    if exist "%XRAY_SRC%" (
+        echo   [ERR] %XRAY_SRC% exists but has no go.mod - remove it and retry.
+        exit /b 1
+    )
+    echo   cloning Xray-core source...
+    git clone --depth 1 https://github.com/XTLS/Xray-core.git "%XRAY_SRC%"
+    if errorlevel 1 (
+        echo   [ERR] git clone Xray-core failed
+        exit /b 1
+    )
+)
+call :build_xray_from_source
+if errorlevel 1 exit /b 1
+exit /b 0
+
 REM ---------- helper: WinDivert embedded driver ----------
 REM third_party/sing-box/common/windivert/embed_amd64.go embeds
 REM assets/WinDivert64.sys. The driver is a build input, not committed
@@ -941,7 +1012,23 @@ set "WD_PS=!WD_PS! $code = 1;"
 set "WD_PS=!WD_PS! try {"
 set "WD_PS=!WD_PS! New-Item -ItemType Directory -Force -Path $tmp | Out-Null;"
 set "WD_PS=!WD_PS! $zip = Join-Path $tmp 'WinDivert-2.2.2-A.zip';"
-set "WD_PS=!WD_PS! for ($i = 1; $i -le 3; $i++) { try { Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -TimeoutSec 300; break } catch { if ($i -eq 3) { throw }; Write-Host ('[warn] download attempt ' + $i + ' failed, retrying: ' + $_.Exception.Message); Start-Sleep -Seconds 2 } }"
+set "WD_PS=!WD_PS! for ($i = 1; $i -le 6; $i++) {"
+set "WD_PS=!WD_PS!   try {"
+set "WD_PS=!WD_PS!     if (Get-Command curl.exe -ErrorAction SilentlyContinue) {"
+set "WD_PS=!WD_PS!       & curl.exe -L --fail --silent --show-error --retry 2 --retry-delay 3 --connect-timeout 30 --max-time 300 -o $zip $url;"
+set "WD_PS=!WD_PS!       if ($LASTEXITCODE -ne 0) { throw ('curl failed with exit code ' + $LASTEXITCODE) }"
+set "WD_PS=!WD_PS!     } else {"
+set "WD_PS=!WD_PS!       Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -TimeoutSec 300"
+set "WD_PS=!WD_PS!     };"
+set "WD_PS=!WD_PS!     break"
+set "WD_PS=!WD_PS!   } catch {"
+set "WD_PS=!WD_PS!     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue };"
+set "WD_PS=!WD_PS!     if ($i -eq 6) { throw };"
+set "WD_PS=!WD_PS!     $wait = [Math]::Min(30, 3 * $i);"
+set "WD_PS=!WD_PS!     Write-Host ('[warn] download attempt ' + $i + ' failed, retrying in ' + $wait + 's: ' + $_.Exception.Message);"
+set "WD_PS=!WD_PS!     Start-Sleep -Seconds $wait"
+set "WD_PS=!WD_PS!   }"
+set "WD_PS=!WD_PS! }"
 set "WD_PS=!WD_PS! $ex = Join-Path $tmp 'extract';"
 set "WD_PS=!WD_PS! New-Item -ItemType Directory -Force -Path $ex | Out-Null;"
 set "WD_PS=!WD_PS! Expand-Archive -LiteralPath $zip -DestinationPath $ex -Force;"
