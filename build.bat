@@ -973,40 +973,49 @@ call :build_xray_from_source
 if errorlevel 1 exit /b 1
 exit /b 0
 
-REM ---------- helper: WinDivert embedded driver ----------
+REM ---------- helper: WinDivert embedded driver + runtime DLL ----------
 REM third_party/sing-box/common/windivert/embed_amd64.go embeds
 REM assets/WinDivert64.sys. The driver is a build input, not committed
 REM source, so fetch the pinned official archive, extract the 64-bit
-REM driver, verify its published SHA-256, and install it before STEP 1.
-REM The runtime copy stays in place: STEP 7 still stages runtime\WinDivert*
-REM into gui\build\bin and the portable package.
+REM driver and DLL, verify their published SHA-256 values, and install
+REM them before STEP 1. STEP 7 then stages runtime\WinDivert.dll and
+REM runtime\WinDivert64.sys into gui\build\bin and the portable package.
 :ensure_windivert
 set "WD_URL=https://github.com/basil00/WinDivert/releases/download/v2.2.2/WinDivert-2.2.2-A.zip"
-set "WD_SHA=8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2"
+set "WD_SYS_SHA=8da085332782708d8767bcace5327a6ec7283c17cfb85e40b03cd2323a90ddc2"
+set "WD_DLL_SHA=c1e060ee19444a259b2162f8af0f3fe8c4428a1c6f694dce20de194ac8d7d9a2"
 set "WD_ASSET_DIR=%ROOT%\third_party\sing-box\common\windivert\assets"
 set "WD_SYS=%WD_ASSET_DIR%\WinDivert64.sys"
+set "WD_DLL=%RUNTIME%\WinDivert.dll"
 if not exist "%WD_ASSET_DIR%" mkdir "%WD_ASSET_DIR%" >nul 2>nul
 if not exist "%WD_ASSET_DIR%" (
     echo   [ERR] cannot create %WD_ASSET_DIR%
     exit /b 1
 )
-
-REM Idempotent: a correct copy needs no network (this also keeps repeated
-REM local builds fast). A wrong copy is replaced, never trusted.
-if exist "%WD_SYS%" (
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-FileHash -Algorithm SHA256 -LiteralPath $env:WD_SYS).Hash -ne $env:WD_SHA) { exit 1 }"
-    if not errorlevel 1 (
-        echo   [ok] WinDivert64.sys already present ^(SHA256 verified^)
-        goto :ensure_windivert_runtime
-    )
-    echo   [warn] existing WinDivert64.sys SHA256 mismatch - replacing it
+if not exist "%RUNTIME%" mkdir "%RUNTIME%" >nul 2>nul
+if not exist "%RUNTIME%" (
+    echo   [ERR] cannot create %RUNTIME%
+    exit /b 1
 )
 
-echo   fetching WinDivert 2.2.2 (WinDivert64.sys)...
+REM Idempotent: correct copies need no network (this also keeps repeated
+REM local builds fast). A wrong or missing copy is replaced, never trusted.
+set "WD_NEED=1"
+if exist "%WD_SYS%" if exist "%WD_DLL%" (
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-FileHash -Algorithm SHA256 -LiteralPath $env:WD_SYS).Hash -ne $env:WD_SYS_SHA) { exit 1 }; if ((Get-FileHash -Algorithm SHA256 -LiteralPath $env:WD_DLL).Hash -ne $env:WD_DLL_SHA) { exit 1 }"
+    if not errorlevel 1 (
+        set "WD_NEED="
+        echo   [ok] WinDivert64.sys and WinDivert.dll already present ^(SHA256 verified^)
+    )
+)
+if not defined WD_NEED goto :ensure_windivert_runtime
+
+echo   fetching WinDivert 2.2.2 ^(WinDivert64.sys + WinDivert.dll^)...
 set "WD_PS="
 set "WD_PS=!WD_PS!$ErrorActionPreference = 'Stop';"
 set "WD_PS=!WD_PS! [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12;"
-set "WD_PS=!WD_PS! $url = $env:WD_URL; $dest = $env:WD_DEST; $sha = ([string]$env:WD_SHA).ToUpperInvariant();"
+set "WD_PS=!WD_PS! $url = $env:WD_URL; $sysDest = $env:WD_SYS; $dllDest = $env:WD_DLL;"
+set "WD_PS=!WD_PS! $sysSha = ([string]$env:WD_SYS_SHA).ToUpperInvariant(); $dllSha = ([string]$env:WD_DLL_SHA).ToUpperInvariant();"
 set "WD_PS=!WD_PS! $tmp = Join-Path $env:TEMP ('nekogo-windivert-' + [guid]::NewGuid().ToString('N'));"
 set "WD_PS=!WD_PS! $code = 1;"
 set "WD_PS=!WD_PS! try {"
@@ -1032,41 +1041,50 @@ set "WD_PS=!WD_PS! }"
 set "WD_PS=!WD_PS! $ex = Join-Path $tmp 'extract';"
 set "WD_PS=!WD_PS! New-Item -ItemType Directory -Force -Path $ex | Out-Null;"
 set "WD_PS=!WD_PS! Expand-Archive -LiteralPath $zip -DestinationPath $ex -Force;"
-set "WD_PS=!WD_PS! $picks = @(Get-ChildItem -LiteralPath $ex -Recurse -File -Filter 'WinDivert64.sys');"
-set "WD_PS=!WD_PS! if ($picks.Count -eq 0) { throw 'WinDivert64.sys is not in the archive' };"
-set "WD_PS=!WD_PS! $pick = $picks | Where-Object { (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash -eq $sha } | Select-Object -First 1;"
-set "WD_PS=!WD_PS! if (-not $pick) { $hashes = ($picks | ForEach-Object { (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash }) -join ', '; throw ('no WinDivert64.sys with the expected SHA256 in the archive (found: ' + $hashes + ')') };"
-set "WD_PS=!WD_PS! $dir = Split-Path -Parent $dest;"
-set "WD_PS=!WD_PS! New-Item -ItemType Directory -Force -Path $dir | Out-Null;"
-set "WD_PS=!WD_PS! Copy-Item -LiteralPath $pick.FullName -Destination $dest -Force;"
-set "WD_PS=!WD_PS! $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $dest).Hash;"
-set "WD_PS=!WD_PS! if ($got -ne $sha) { throw ('installed WinDivert64.sys SHA256 mismatch: ' + $got + ' != ' + $sha) };"
-set "WD_PS=!WD_PS! Write-Host ('[windivert] installed and verified ' + $dest);"
+set "WD_PS=!WD_PS! $sysPicks = @(Get-ChildItem -LiteralPath $ex -Recurse -File -Filter 'WinDivert64.sys');"
+set "WD_PS=!WD_PS! $dllPicks = @(Get-ChildItem -LiteralPath $ex -Recurse -File -Filter 'WinDivert.dll');"
+set "WD_PS=!WD_PS! if ($sysPicks.Count -eq 0) { throw 'WinDivert64.sys is not in the archive' };"
+set "WD_PS=!WD_PS! if ($dllPicks.Count -eq 0) { throw 'WinDivert.dll is not in the archive' };"
+set "WD_PS=!WD_PS! $sysPick = $sysPicks | Where-Object { (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash -eq $sysSha } | Select-Object -First 1;"
+set "WD_PS=!WD_PS! $dllPick = $dllPicks | Where-Object { (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash -eq $dllSha } | Select-Object -First 1;"
+set "WD_PS=!WD_PS! if (-not $sysPick) { $hashes = ($sysPicks | ForEach-Object { (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash }) -join ', '; throw ('no WinDivert64.sys with the expected SHA256 in the archive (found: ' + $hashes + ')') };"
+set "WD_PS=!WD_PS! if (-not $dllPick) { $hashes = ($dllPicks | ForEach-Object { (Get-FileHash -Algorithm SHA256 -LiteralPath $_.FullName).Hash }) -join ', '; throw ('no WinDivert.dll with the expected SHA256 in the archive (found: ' + $hashes + ')') };"
+set "WD_PS=!WD_PS! New-Item -ItemType Directory -Force -Path (Split-Path -Parent $sysDest) | Out-Null;"
+set "WD_PS=!WD_PS! New-Item -ItemType Directory -Force -Path (Split-Path -Parent $dllDest) | Out-Null;"
+set "WD_PS=!WD_PS! Copy-Item -LiteralPath $sysPick.FullName -Destination $sysDest -Force;"
+set "WD_PS=!WD_PS! Copy-Item -LiteralPath $dllPick.FullName -Destination $dllDest -Force;"
+set "WD_PS=!WD_PS! $sysGot = (Get-FileHash -Algorithm SHA256 -LiteralPath $sysDest).Hash;"
+set "WD_PS=!WD_PS! $dllGot = (Get-FileHash -Algorithm SHA256 -LiteralPath $dllDest).Hash;"
+set "WD_PS=!WD_PS! if ($sysGot -ne $sysSha) { throw ('installed WinDivert64.sys SHA256 mismatch: ' + $sysGot + ' != ' + $sysSha) };"
+set "WD_PS=!WD_PS! if ($dllGot -ne $dllSha) { throw ('installed WinDivert.dll SHA256 mismatch: ' + $dllGot + ' != ' + $dllSha) };"
+set "WD_PS=!WD_PS! Write-Host ('[windivert] installed and verified ' + $sysDest + ' and ' + $dllDest);"
 set "WD_PS=!WD_PS! $code = 0 }"
 set "WD_PS=!WD_PS! catch { Write-Host ('[ERR] ' + $_.Exception.Message) }"
 set "WD_PS=!WD_PS! finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue } }"
 set "WD_PS=!WD_PS! exit $code"
-set "WD_DEST=%WD_SYS%"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "!WD_PS!"
 set "WD_RC=!errorlevel!"
 set "WD_PS="
 if not "!WD_RC!"=="0" (
-    echo   [ERR] cannot prepare WinDivert64.sys ^(download, extraction, or SHA256 verification failed^).
-    echo         URL:    %WD_URL%
-    echo         SHA256: %WD_SHA%
-    echo         Target: %WD_SYS%
+    echo   [ERR] cannot prepare WinDivert ^(download, extraction, or SHA256 verification failed^).
+    echo         URL:      %WD_URL%
+    echo         sys SHA:  %WD_SYS_SHA%
+    echo         DLL SHA:  %WD_DLL_SHA%
+    echo         Target:   %WD_SYS%
+    echo         Target:   %WD_DLL%
     exit /b 1
 )
 
-REM Independent final check of the installed file, so a bad archive can
-REM never reach the Go compiler even if the script above regressed.
-powershell -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-FileHash -Algorithm SHA256 -LiteralPath $env:WD_SYS).Hash -ne $env:WD_SHA) { exit 1 }"
+REM Independent final check of both installed files, so a bad archive can
+REM never reach the Go compiler (or a package) even if the script regressed.
+powershell -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-FileHash -Algorithm SHA256 -LiteralPath $env:WD_SYS).Hash -ne $env:WD_SYS_SHA) { exit 1 }; if ((Get-FileHash -Algorithm SHA256 -LiteralPath $env:WD_DLL).Hash -ne $env:WD_DLL_SHA) { exit 1 }"
 if errorlevel 1 (
-    echo   [ERR] WinDivert64.sys SHA256 verification failed after installation.
-    echo         Expected: %WD_SHA%
+    echo   [ERR] WinDivert SHA256 verification failed after installation.
+    echo         Expected sys: %WD_SYS_SHA%
+    echo         Expected DLL: %WD_DLL_SHA%
     exit /b 1
 )
-echo   [ok] WinDivert64.sys verified
+echo   [ok] WinDivert64.sys and WinDivert.dll verified
 
 :ensure_windivert_runtime
 REM Keep the existing runtime/package path current. STEP 7 copies these
@@ -1076,9 +1094,20 @@ if not exist "%RUNTIME%" (
     echo   [ERR] cannot create %RUNTIME%
     exit /b 1
 )
+if not exist "%WD_DLL%" (
+    echo   [ERR] runtime WinDivert.dll is missing after preparation.
+    echo         Target: %WD_DLL%
+    exit /b 1
+)
 copy /Y "%WD_SYS%" "%RUNTIME%\WinDivert64.sys" >nul 2>nul
 if errorlevel 1 (
     echo   [ERR] cannot stage WinDivert64.sys into %RUNTIME%
+    exit /b 1
+)
+powershell -NoProfile -ExecutionPolicy Bypass -Command "if ((Get-FileHash -Algorithm SHA256 -LiteralPath $env:WD_SYS).Hash -ne $env:WD_SYS_SHA) { exit 1 }"
+if errorlevel 1 (
+    echo   [ERR] staged runtime WinDivert64.sys has the wrong SHA256.
+    echo         Expected: %WD_SYS_SHA%
     exit /b 1
 )
 exit /b 0
