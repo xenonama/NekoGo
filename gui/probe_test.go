@@ -175,7 +175,7 @@ func testCoreBins(t *testing.T) (core, xray string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	core = filepath.Join(binDir, "nekobox_core.exe")
+	core = filepath.Join(binDir, "nekogo_core.exe")
 	xray = filepath.Join(binDir, "xray.exe")
 	if _, err := os.Stat(core); err != nil {
 		t.Skipf("missing %s", core)

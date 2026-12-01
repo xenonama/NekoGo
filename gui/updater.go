@@ -928,6 +928,30 @@ func pickNekoGoAsset(assets []ghAsset) *ghAsset {
 	return pickAssetExact(assets, "nekogo.exe")
 }
 
+// forkCoreAssetNames are the release asset names accepted for the bundled
+// sing-box fork. New releases publish nekogo_core.exe; nekobox_core.exe is
+// kept as a one-transition alias so older updaters can still find the core.
+var forkCoreAssetNames = []string{"nekogo_core.exe", "nekobox_core.exe"}
+
+// pickForkCoreAsset selects the bundled-core asset, preferring the new name
+// and falling back to the legacy one. Asset names are matched exactly and
+// case-insensitively, like the other binary assets.
+func pickForkCoreAsset(assets []ghAsset) *ghAsset {
+	for _, name := range forkCoreAssetNames {
+		if a := pickAssetExact(assets, name); a != nil {
+			return a
+		}
+	}
+	return nil
+}
+
+// forkCoreInstallPath is where a downloaded bundled core belongs. It always
+// uses the new name, even when the matched release asset still carries the
+// legacy one.
+func forkCoreInstallPath() string {
+	return filepath.Join(coreExeDir(), coreExeName(coreExeBase))
+}
+
 // normTag strips a leading "v" for comparison ("v1.14.1" vs "1.14.1").
 func normTag(tag string) string {
 	return strings.TrimPrefix(strings.TrimSpace(tag), "v")
@@ -1248,7 +1272,7 @@ func geositeMarker() string {
 
 // checkOfficialSingBox resolves the singbox row against SagerNet's
 // stable releases. The official CLI is a separate binary from
-// nekobox_core.exe; only the Windows zip is unpacked in-app, so other
+// nekogo_core.exe; only the Windows zip is unpacked in-app, so other
 // platforms stay on the manual note.
 func (a *App) checkOfficialSingBox(c *UpdatableComponent) {
 	rel, err := a.githubLatest(officialSingBoxOwnerRepo)
@@ -2342,7 +2366,7 @@ func (a *App) upstreamCoreInstallPath() (string, error) {
 // coreImageOwner reports which updater row owns a binary file name, "" when
 // none does. Rows install by name into the same directory, so a
 // destination that names another row's binary would clobber it (the
-// sing-box / nekobox_core conflation this split exists to prevent).
+// sing-box / nekogo_core conflation this split exists to prevent).
 func coreImageOwner(path string) string {
 	base := strings.ToLower(filepath.Base(strings.TrimSpace(path)))
 	// resolveMihomo also accepts the release's own asset name
@@ -2353,7 +2377,8 @@ func coreImageOwner(path string) string {
 	switch base {
 	case strings.ToLower(coreExeName("sing-box")):
 		return "singbox"
-	case strings.ToLower(coreExeName("nekobox_core")):
+	case strings.ToLower(coreExeName(coreExeBase)), strings.ToLower(coreExeBase),
+		strings.ToLower(coreExeName(legacyCoreExeBase)), strings.ToLower(legacyCoreExeBase):
 		return "nekobox"
 	case strings.ToLower(coreExeName("xray")):
 		return "xray"
@@ -2775,6 +2800,9 @@ func (a *App) updateNekoGo() (*UpdatableComponent, error) {
 		return nil, fmt.Errorf("self-update target must be named nekogo.exe, got %s", filepath.Base(target))
 	}
 	c := UpdatableComponent{ID: "nekogo", Name: "NekoGo", Current: appVersionValue(), Latest: rel.TagName}
+	if coreAsset := pickForkCoreAsset(rel.Assets); coreAsset != nil {
+		a.updateLog("nekogo", "info", fmt.Sprintf("[update:nekogo] release ships core asset %s; installed core name is %s", coreAsset.Name, filepath.Base(forkCoreInstallPath())))
+	}
 	a.setUpdaterTotal("nekogo", asset.Size)
 	a.updateLog("nekogo", "info", fmt.Sprintf("[update:nekogo] downloading %s from %s", asset.Name, rel.TagName))
 	data, err := a.downloadFile("nekogo", asset.BrowserDownloadURL)

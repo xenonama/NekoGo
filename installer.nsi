@@ -90,7 +90,7 @@ FunctionEnd
 retry:
   ; /C: patterns must stay unquoted: findstr keeps quotes as part of the
   ; pattern, so /C:"nekogo.exe" never matches. Full path avoids PATH shadowing.
-  nsExec::ExecToStack 'cmd /c tasklist /NH | %SystemRoot%\System32\findstr.exe /I /C:nekogo.exe /C:nekobox_core.exe /C:sni-spoof.exe /C:psiphon-tunnel-core.exe /C:lyrebird.exe'
+  nsExec::ExecToStack 'cmd /c tasklist /NH | %SystemRoot%\System32\findstr.exe /I /C:nekogo.exe /C:nekogo_core.exe /C:nekobox_core.exe /C:sni-spoof.exe /C:psiphon-tunnel-core.exe /C:lyrebird.exe'
   Pop $0 ; exit code (0 = a process matched)
   Pop $1 ; matching tasklist lines
   StrCmp $0 "0" 0 done
@@ -117,7 +117,10 @@ Section "Install"
   ; Every engine lives in bin\ (PattN-style layout) so the GUI resolves
   ; them from one place and updates install there too.
   SetOutPath "$INSTDIR\bin"
-  File "${PORTABLE_STAGE}\bin\nekobox_core.exe"
+  ; Upgrade transition: the bundled core was renamed from nekobox_core.exe
+  ; to nekogo_core.exe. Remove the old copy so two engines cannot coexist.
+  Delete "$INSTDIR\bin\nekobox_core.exe"
+  File "${PORTABLE_STAGE}\bin\nekogo_core.exe"
   File "${PORTABLE_STAGE}\bin\xray.exe"
   ; SNI-spoof engine (required for CoreSpoof profiles)
   File /nonfatal "${PORTABLE_STAGE}\bin\sni-spoof.exe"
@@ -185,6 +188,7 @@ Section "Uninstall"
   SetRegView 64
   ; Config lives in %APPDATA%\NekoGo; keep it (do not delete user data).
   Delete "$INSTDIR\nekogo.exe"
+  Delete "$INSTDIR\bin\nekogo_core.exe"
   Delete "$INSTDIR\bin\nekobox_core.exe"
   Delete "$INSTDIR\bin\sing-box.exe"
   Delete "$INSTDIR\bin\mihomo.exe"
@@ -207,6 +211,7 @@ Section "Uninstall"
   Delete "$INSTDIR\bin\GeoLite2-Country.mmdb"
   RMDir  "$INSTDIR\bin"
   ; Legacy (pre-bin) engine layout, in case this install upgraded one.
+  Delete "$INSTDIR\nekogo_core.exe"
   Delete "$INSTDIR\nekobox_core.exe"
   Delete "$INSTDIR\sing-box.exe"
   Delete "$INSTDIR\mihomo.exe"

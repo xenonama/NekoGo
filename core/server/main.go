@@ -128,12 +128,12 @@ func main() {
 				switch first_arg {
 				case "launch-server-mode":
 					if len_os_args > 2 {
-						fmt.Printf("nekobox_core launcher mode")
+						fmt.Printf("nekogo_core launcher mode")
 						doRun(os.Args[2])
 						return
 					}
 				case "-installer-mode":
-					fmt.Println("nekobox_core installer mode")
+					fmt.Println("nekogo_core installer mode")
 					InstallerMode()
 					return
 				}

@@ -551,7 +551,7 @@ func TestSpoofXrayConfigPreviewUsesXrayTransport(t *testing.T) {
 func TestCoreEngineSelectorOffersFourChoices(t *testing.T) {
 	src := readGuiFile(t, "frontend/src/components/SettingsPanel.vue")
 	for _, option := range []string{
-		`{ value: 'custom', label: 'NekoBox Core' }`,
+		`{ value: 'custom', label: 'NekoGo Core' }`,
 		`{ value: 'upstream', label: 'sing-box' }`,
 		`{ value: 'xray', label: 'Xray' }`,
 		`{ value: 'mihomo', label: 'Mihomo' }`,

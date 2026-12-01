@@ -144,6 +144,8 @@ func (s *server) CacheHTTP(ctx context.Context, in *gen.CacheURLRequest) (*gen.C
 // case-insensitive on Windows): the patched core itself and xray.
 // Any other basename is rejected (BUG-002).
 var allowedExtraProcessBinaries = map[string]bool{
+	"nekogo_core":      true,
+	"nekogo_core.exe":  true,
 	"nekobox_core":     true,
 	"nekobox_core.exe": true,
 	"xray":             true,
@@ -604,6 +606,12 @@ func isUninformativeConnection(process, dest, protocol, outbound string) bool {
 }
 
 func isNekoboxCoreConnection(process, outbound string) bool {
+	// The bundled core was renamed nekobox_core -> nekogo_core; accept
+	// both while old installs are still in the transition window.
+	isCore := func(n string) bool {
+		return n == "nekobox_core" || n == "nekoboxcore" ||
+			n == "nekogo_core" || n == "nekogocore"
+	}
 	normalize := func(raw string) string {
 		base := strings.ToLower(filepath.Base(raw))
 		base = strings.TrimSuffix(base, ".exe")
@@ -612,8 +620,7 @@ func isNekoboxCoreConnection(process, outbound string) bool {
 	}
 	p := normalize(process)
 	o := normalize(outbound)
-	return p == "nekobox_core" || p == "nekoboxcore" ||
-		o == "nekobox_core" || o == "nekoboxcore"
+	return isCore(p) || isCore(o)
 }
 
 // maxListConnections caps a ListConnections response. The GUI renders

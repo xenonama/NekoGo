@@ -101,7 +101,7 @@ type CoreManager struct {
 	spoofXray bool
 	// spoofUpstream records which sing-box binary the committed CoreSpoof
 	// group's transport runs: the official CLI (Settings.CoreEngine
-	// == "upstream") or the custom nekobox_core. Only meaningful when
+	// == "upstream") or the custom nekogo_core. Only meaningful when
 	// spoofXray is false.
 	spoofUpstream bool
 	// upstreamMgr owns the official sing-box.exe CLI child process when
@@ -114,7 +114,7 @@ type CoreManager struct {
 	// stats, connection table and latency probes.
 	mihomoMgr *MihomoManager
 	// upstreamActive records whether the active group's sing-box leg is
-	// the upstream CLI instead of the custom nekobox_core: a CoreSingBox
+	// the upstream CLI instead of the custom nekogo_core: a CoreSingBox
 	// connect, the transport of a CoreSpoof group, or the transport of an
 	// aether connect.
 	upstreamActive bool
@@ -794,7 +794,7 @@ func (m *CoreManager) startSpoofLocked(profile *Profile, settings Settings) erro
 	// spoofed traffic: the official CLI (upstream) or the custom core.
 	// The engine choice applies to every sing-box leg, not just plain
 	// profiles — otherwise selecting the official sing-box would still
-	// spawn nekobox_core for the SNI transport.
+	// spawn nekogo_core for the SNI transport.
 	useUpstream := !useXray && settings.CoreEngine == "upstream"
 	if useXray && xrayMgr == nil {
 		return fmt.Errorf("xray manager is nil")
@@ -1833,6 +1833,11 @@ func startEphemeralProbe(ctx context.Context, prepare func() (func(), error), st
 // owner-scoped context, so StopEphemeralTests(owner) aborts exactly the
 // probes it owns.
 func (m *CoreManager) EphemeralURLTest(profile *Profile, settings Settings, url string, timeoutMs int, owner string) (*TestResult, error) {
+	// Match Connect: a stale sing-box import that Connect rescues to the
+	// spoof engine is probed through that engine, not its dead local port
+	// or its DPI-blocked direct address. The rescue is probe-only; the
+	// stored row keeps the core the user sees until a Connect converts it.
+	profile = spoofProbeProfile(profile, settings)
 	choice, err := resolveProfileCore(profile, settings)
 	if err != nil {
 		return nil, err

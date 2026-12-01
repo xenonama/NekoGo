@@ -120,7 +120,7 @@ NekoGo implementation:
 PattN: `pid + startTicks (+ bootTicks)` ledger; reaping cannot kill an
 innocent PID-reused process.
 
-NekoGo today: `gui/orphans.go` sweeps `xray.exe` / `nekobox_core.exe` /
+NekoGo today: `gui/orphans.go` sweeps `xray.exe` / `nekogo_core.exe` /
 `sing-box.exe` by image name + app dir + dead parent. It does not know
 `aether.exe`, and a parent-PID check cannot prove ownership after PID
 reuse.

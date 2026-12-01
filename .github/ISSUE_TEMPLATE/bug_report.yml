@@ -1,5 +1,5 @@
 name: Bug report
-description: "Report NekoBox bug"
+description: "Report NekoGo bug"
 body:
   - type: dropdown
     attributes:
@@ -20,7 +20,7 @@ body:
   - type: dropdown
     attributes:
       label: Installation type
-      description: Please provide the NekoBox installation type
+      description: Please provide the NekoGo installation type
       options:
         - zip
         - exe
@@ -31,7 +31,7 @@ body:
   - type: input
     attributes:
       label: Version
-      description: NekoBox version.
+      description: NekoGo version.
     validations:
       required: true
   - type: textarea

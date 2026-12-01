@@ -862,7 +862,7 @@ func TestCheckNekoGoNoReleases(t *testing.T) {
 // missing binary stays "Not installed". Real versions pass through.
 func TestCoreDisplayVersionUnknownFallback(t *testing.T) {
 	a := newUpdaterTestApp(t)
-	exe := filepath.Join(t.TempDir(), "nekobox_core.exe")
+	exe := filepath.Join(t.TempDir(), "nekogo_core.exe")
 	if err := os.WriteFile(exe, []byte("unstamped-bytes"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -2058,11 +2058,11 @@ func TestCoreUpdateNeededHashStamp(t *testing.T) {
 	payload := []byte("installed-core-bytes")
 	sum := sha256Hex(payload)
 	stamp := "sha:" + sum[:12]
-	raw := &ghAsset{Name: "nekobox_core.exe", Digest: "sha256:" + sum}
+	raw := &ghAsset{Name: "nekogo_core.exe", Digest: "sha256:" + sum}
 	if coreUpdateNeeded(stamp, "v9.9.9", raw) {
 		t.Fatal("an installed binary whose bytes ARE the published asset still offers an update")
 	}
-	other := &ghAsset{Name: "nekobox_core.exe", Digest: "sha256:" + sha256Hex([]byte("different-bytes"))}
+	other := &ghAsset{Name: "nekogo_core.exe", Digest: "sha256:" + sha256Hex([]byte("different-bytes"))}
 	if !coreUpdateNeeded(stamp, "v9.9.9", other) {
 		t.Fatal("a changed asset was not offered")
 	}
@@ -2072,7 +2072,7 @@ func TestCoreUpdateNeededHashStamp(t *testing.T) {
 	if !coreUpdateNeeded(stamp, "v9.9.9", archive) {
 		t.Fatal("an archive digest was compared against the extracted exe's hash")
 	}
-	if !coreUpdateNeeded(stamp, "v9.9.9", &ghAsset{Name: "nekobox_core.exe"}) {
+	if !coreUpdateNeeded(stamp, "v9.9.9", &ghAsset{Name: "nekogo_core.exe"}) {
 		t.Fatal("a digest-less asset stopped offering the update")
 	}
 	// Real version banners keep ordering normally, digest or not.

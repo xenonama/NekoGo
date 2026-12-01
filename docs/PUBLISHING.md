@@ -16,9 +16,12 @@ project that publishes its binary or data.
 
 Names are matched case-insensitively. The NekoGo row accepts only the raw
 `nekogo.exe` asset; setup executables, portable archives, and similarly named
-files are not updater assets. There is no NekoBox core updater row and no
-legacy GUI-installer row. Tor is runtime/diagnostics only and has no updater
-row.
+files are not updater assets. There is no separate core updater row and no
+legacy GUI-installer row: the bundled sing-box fork travels with the NekoGo
+package. Its release asset is named `nekogo_core.exe`; during the rename
+transition the workflow also publishes a `nekobox_core.exe` alias, and the
+updater's asset matcher accepts either name; packages always install
+`nekogo_core.exe`. Tor is runtime/diagnostics only and has no updater row.
 
 All rows except NekoGo resolve from their own upstream or data sources and
 need no assets in the NekoGo release.
@@ -46,7 +49,8 @@ continue to use their independent sources.
 
 `.github/workflows/release.yml` is the preferred release path. It runs the
 existing `build.bat --yes` on `windows-latest`, collects the installer,
-portable ZIP, updater binaries (`nekogo.exe` and `nekobox_core.exe`), and
+portable ZIP, updater binaries (`nekogo.exe` and `nekogo_core.exe`, plus the
+transitional `nekobox_core.exe` alias), and
 `SHA256SUMS.txt`, then uploads a 14-day build artifact. `xray.exe` stays in
 each package's `bin\` folder and is not a standalone release asset. The
 release job attests provenance and creates or updates the GitHub release.
@@ -88,7 +92,7 @@ portable, updater binaries, checksum, and provenance assets.
 3. **Upload the required release asset:**
    - `dist\nekogo.exe`
 
-   Keep the filename exactly `nekogo.exe`. No `nekobox_core.exe`,
+   Keep the filename exactly `nekogo.exe`. No `nekogo_core.exe`,
    `NekoGo-Setup-*.exe`, or `NekoGo-Portable-*.zip` upload is needed by the
    Updates panel.
 

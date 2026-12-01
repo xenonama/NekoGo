@@ -256,31 +256,6 @@ func TestConsoleContentKeepsNaturalHeight(t *testing.T) {
 	}
 }
 
-func TestRoutingRulesContainsItsOwnWideContent(t *testing.T) {
-	src := readFrontendSrc(t, filepath.Join("components", "RoutingRules.vue"))
-	if !strings.Contains(src, `class="panel routing-rules"`) {
-		t.Error("RoutingRules has no scoped layout class")
-	}
-	if !strings.Contains(src, `class="routing-rules-scroll"`) {
-		t.Error("the connections table has no local horizontal scroll container")
-	}
-	css := withoutComments(readFrontendSrc(t, filepath.Join("styles", "theme.css")))
-	root := cssRuleBody(t, css, ".routing-rules")
-	if !strings.Contains(root, "overflow: hidden") {
-		t.Error("RoutingRules can still establish page-wide horizontal overflow")
-	}
-	code := cssRuleBody(t, css, ".routing-rules code")
-	if !strings.Contains(code, "overflow-wrap: anywhere") {
-		t.Error("long config tokens cannot wrap inside the Routing Rules card")
-	}
-	scroll := cssRuleBody(t, css, ".routing-rules-scroll")
-	for _, want := range []string{"max-width: 100%", "overflow-x: auto"} {
-		if !strings.Contains(scroll, want) {
-			t.Errorf(".routing-rules-scroll does not declare %q", want)
-		}
-	}
-}
-
 func TestProfileCoreControlMatchesBackendResolution(t *testing.T) {
 	form := withoutComments(readFrontendSrc(t, filepath.Join("components", "ProfileForm.vue")))
 	if !strings.Contains(form, `v-if="model.rawOutbound?.trim()"`) {

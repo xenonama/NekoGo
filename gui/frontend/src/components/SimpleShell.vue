@@ -140,7 +140,6 @@
         <!-- Settings -->
         <template v-else-if="view === 'settings'">
           <SettingsPanel />
-          <RoutingRules />
           <template v-if="advanced">
             <h4 class="nb-adv-div">Backup &amp; reset</h4>
             <BackupWorkspace />
@@ -268,7 +267,6 @@ import ServersPanel from './ServersPanel.vue'
 import ProxiesTable from './ProxiesTable.vue'
 import ImportModal from './ImportModal.vue'
 import ProfileForm from './ProfileForm.vue'
-import RoutingRules from './RoutingRules.vue'
 import SettingsPanel from './SettingsPanel.vue'
 import ConsolePanel from './ConsolePanel.vue'
 import SNIPanel from './SNIPanel.vue'

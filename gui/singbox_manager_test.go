@@ -54,10 +54,13 @@ func TestSingboxStartDetectsImmediateDeath(t *testing.T) {
 	t.Logf("fail-fast after %v: %v", elapsed, err)
 }
 
-// coreBinaryForTest locates a real nekobox_core for the Stop test;
-// empty when absent (the test then skips).
+// coreBinaryForTest locates a real nekogo_core (legacy nekobox_core is
+// accepted during the rename transition) for the Stop test; empty when
+// absent (the test then skips).
 func coreBinaryForTest() string {
 	for _, c := range []string{
+		filepath.Join("build", "bin", "nekogo_core.exe"),
+		filepath.Join("build", "bin", "nekogo_core"),
 		filepath.Join("build", "bin", "nekobox_core.exe"),
 		filepath.Join("build", "bin", "nekobox_core"),
 	} {
@@ -69,11 +72,10 @@ func coreBinaryForTest() string {
 			return c
 		}
 	}
-	if p, err := exec.LookPath("nekobox_core"); err == nil {
-		return p
-	}
-	if p, err := exec.LookPath("nekobox_core.exe"); err == nil {
-		return p
+	for _, name := range []string{"nekogo_core", "nekogo_core.exe", "nekobox_core", "nekobox_core.exe"} {
+		if p, err := exec.LookPath(name); err == nil {
+			return p
+		}
 	}
 	return ""
 }
@@ -83,7 +85,7 @@ func coreBinaryForTest() string {
 func TestSingboxStopWaitsForChild(t *testing.T) {
 	bin := coreBinaryForTest()
 	if bin == "" {
-		t.Skip("nekobox_core binary absent")
+		t.Skip("nekogo_core binary absent")
 	}
 	mixed, err := freePort()
 	if err != nil {

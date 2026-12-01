@@ -28,11 +28,11 @@ import (
 // client-side legs (documented below), so they work with any core — and
 // even with no core running.
 
-// errSingBoxOnly is returned for legs that need the nekobox_core RPCs.
+// errSingBoxOnly is returned for legs that need the nekogo_core RPCs.
 var errSingBoxOnly = fmt.Errorf("only available with the sing-box core")
 
 // noCoreRPCs reports whether the active engine exposes none of the
-// nekobox_core Thrift RPCs: xray speaks only its stats gRPC, mihomo only
+// nekogo_core Thrift RPCs: xray speaks only its stats gRPC, mihomo only
 // its Clash REST controller. Their system legs run locally instead.
 func noCoreRPCs(core CoreType) bool {
 	return core == CoreXray || core == CoreMihomo

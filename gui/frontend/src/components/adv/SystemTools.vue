@@ -195,7 +195,7 @@ function show(...keys: string[]): boolean {
 const connection = useConnectionStore()
 
 // --- Phase D tool cards: system-level RPCs. ---
-/** xray and mihomo expose no nekobox_core RPCs (Go: noCoreRPCs), so the
+/** xray and mihomo expose no nekogo_core RPCs (Go: noCoreRPCs), so the
  *  sing-box-only cards stay disabled on both instead of offering a call
  *  that would dial a core which is not running. */
 const coreWithoutRPCs = computed(

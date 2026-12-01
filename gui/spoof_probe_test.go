@@ -19,18 +19,25 @@ package main
 // Proxies rows showed for every spoof config.
 
 import (
+	"bufio"
+	"crypto/sha1"
 	"crypto/sha256"
 	"crypto/tls"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -142,6 +149,185 @@ func serveTrojanConn(conn net.Conn, cert tls.Certificate, password string) {
 	if err := tconn.Handshake(); err != nil {
 		return
 	}
+	serveTrojanStream(tconn, password)
+}
+
+// startTrojanWSTLSServer is startTrojanTLSServer with the transport a
+// real spoof profile carries: TLS, then the sing-box ws transport's
+// HTTP Upgrade and masked binary frames, then the same trojan stream.
+// Rescue candidates must be tls+ws to be engine-eligible
+// (spoofEligibilityIssue), so the rescue probes need this layer.
+func startTrojanWSTLSServer(t *testing.T, password string) (port int) {
+	t.Helper()
+	certSrv := httptest.NewTLSServer(http.NotFoundHandler())
+	t.Cleanup(certSrv.Close)
+	cert := certSrv.TLS.Certificates[0]
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen ws trojan: %v", err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				tconn := tls.Server(conn, &tls.Config{Certificates: []tls.Certificate{cert}})
+				if err := tconn.Handshake(); err != nil {
+					return
+				}
+				ws, err := acceptWebSocket(tconn)
+				if err != nil {
+					return
+				}
+				serveTrojanStream(ws, password)
+			}(conn)
+		}
+	}()
+	return ln.Addr().(*net.TCPAddr).Port
+}
+
+// acceptWebSocket completes the server side of the sing-box ws
+// transport's upgrade. The returned conn reads masked client frames and
+// writes unmasked binary frames.
+func acceptWebSocket(conn net.Conn) (net.Conn, error) {
+	br := bufio.NewReader(conn)
+	var key string
+	for {
+		line, err := br.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		line = strings.TrimRight(line, "\r\n")
+		if line == "" {
+			break
+		}
+		if name, value, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(name), "Sec-WebSocket-Key") {
+			key = strings.TrimSpace(value)
+		}
+	}
+	if key == "" {
+		return nil, fmt.Errorf("ws upgrade without Sec-WebSocket-Key")
+	}
+	sum := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	resp := "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+		base64.StdEncoding.EncodeToString(sum[:]) + "\r\n\r\n"
+	if _, err := io.WriteString(conn, resp); err != nil {
+		return nil, err
+	}
+	return &wsConn{conn: conn, br: br}, nil
+}
+
+type wsConn struct {
+	conn net.Conn
+	br   *bufio.Reader
+	mu   sync.Mutex
+	buf  []byte
+}
+
+func (c *wsConn) Read(p []byte) (int, error) {
+	for len(c.buf) == 0 {
+		opcode, payload, err := c.readFrame()
+		if err != nil {
+			return 0, err
+		}
+		switch opcode {
+		case 0x8: // close
+			return 0, io.EOF
+		case 0x9: // ping
+			if err := c.writeFrame(0xA, payload); err != nil {
+				return 0, err
+			}
+		case 0xA: // pong
+		default: // text/binary/continuation
+			c.buf = payload
+		}
+	}
+	n := copy(p, c.buf)
+	c.buf = c.buf[n:]
+	return n, nil
+}
+
+func (c *wsConn) readFrame() (byte, []byte, error) {
+	hdr := make([]byte, 2)
+	if _, err := io.ReadFull(c.br, hdr); err != nil {
+		return 0, nil, err
+	}
+	opcode := hdr[0] & 0x0f
+	masked := hdr[1]&0x80 != 0
+	n := int(hdr[1] & 0x7f)
+	switch n {
+	case 126:
+		ext := make([]byte, 2)
+		if _, err := io.ReadFull(c.br, ext); err != nil {
+			return 0, nil, err
+		}
+		n = int(binary.BigEndian.Uint16(ext))
+	case 127:
+		ext := make([]byte, 8)
+		if _, err := io.ReadFull(c.br, ext); err != nil {
+			return 0, nil, err
+		}
+		n = int(binary.BigEndian.Uint64(ext))
+	}
+	var mask [4]byte
+	if masked {
+		if _, err := io.ReadFull(c.br, mask[:]); err != nil {
+			return 0, nil, err
+		}
+	}
+	payload := make([]byte, n)
+	if _, err := io.ReadFull(c.br, payload); err != nil {
+		return 0, nil, err
+	}
+	if masked {
+		for i := range payload {
+			payload[i] ^= mask[i%4]
+		}
+	}
+	return opcode, payload, nil
+}
+
+func (c *wsConn) writeFrame(opcode byte, payload []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	hdr := []byte{0x80 | opcode}
+	switch {
+	case len(payload) < 126:
+		hdr = append(hdr, byte(len(payload)))
+	case len(payload) <= 65535:
+		hdr = append(hdr, 126, byte(len(payload)>>8), byte(len(payload)))
+	default:
+		hdr = append(hdr, 127)
+		var ext [8]byte
+		binary.BigEndian.PutUint64(ext[:], uint64(len(payload)))
+		hdr = append(hdr, ext[:]...)
+	}
+	if _, err := c.conn.Write(append(hdr, payload...)); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c *wsConn) Write(p []byte) (int, error) {
+	if err := c.writeFrame(0x2, p); err != nil {
+		return 0, err
+	}
+	return len(p), nil
+}
+
+func (c *wsConn) Close() error                       { return c.conn.Close() }
+func (c *wsConn) LocalAddr() net.Addr                { return c.conn.LocalAddr() }
+func (c *wsConn) RemoteAddr() net.Addr               { return c.conn.RemoteAddr() }
+func (c *wsConn) SetDeadline(t time.Time) error      { return c.conn.SetDeadline(t) }
+func (c *wsConn) SetReadDeadline(t time.Time) error  { return c.conn.SetReadDeadline(t) }
+func (c *wsConn) SetWriteDeadline(t time.Time) error { return c.conn.SetWriteDeadline(t) }
+
+func serveTrojanStream(tconn net.Conn, password string) {
 	sum := sha256.Sum224([]byte(password))
 	want := hex.EncodeToString(sum[:])
 	got := make([]byte, 56)
@@ -384,5 +570,204 @@ func TestSpoofProbeTeardownKeepsAConnectionsFrontPort(t *testing.T) {
 	}
 	if p, ok := currentSpoofFrontPort(); !ok || p != connectPort {
 		t.Fatalf("the probe's teardown took the connect's front port down: %d/%v, want %d still published", p, ok, connectPort)
+	}
+}
+
+// readSpoofRelayConfig parses the config the relay mock was spawned with.
+// The mock writes it synchronously before binding, and Start only returns
+// after the readiness line, so it exists by the time a probe finishes.
+func readSpoofRelayConfig(t *testing.T, path string) map[string]any {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read engine config: %v", err)
+	}
+	var cfg map[string]any
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		t.Fatalf("parse engine config: %v\n%s", err, raw)
+	}
+	return cfg
+}
+
+func endpointOf(t *testing.T, cfg map[string]any) (string, int) {
+	t.Helper()
+	eps, ok := cfg["ENDPOINTS"].([]any)
+	if !ok || len(eps) == 0 {
+		t.Fatalf("ENDPOINTS = %v, want at least one entry", cfg["ENDPOINTS"])
+	}
+	ep, ok := eps[0].(map[string]any)
+	if !ok {
+		t.Fatalf("ENDPOINTS[0] = %v, want an object", eps[0])
+	}
+	ip, _ := ep["ip"].(string)
+	port, _ := ep["port"].(float64)
+	return ip, int(port)
+}
+
+func fakeSNIsOf(cfg map[string]any) []string {
+	raw, _ := cfg["FAKE_SNIS"].([]any)
+	out := make([]string, 0, len(raw))
+	for _, v := range raw {
+		if s, ok := v.(string); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// TestSpoofEligibleDirectProfilePingUsesEngineSettings is the Proxies
+// ping path for a stale direct-domain import: Connect rescues it to the
+// spoof engine, so the ping must do the same and render the SNI tab's
+// current Plan A/manual-endpoint/engine options — not dial the domain
+// directly.
+func TestSpoofEligibleDirectProfilePingUsesEngineSettings(t *testing.T) {
+	cfgOut := filepath.Join(t.TempDir(), "engine-config.json")
+	t.Setenv("SPOOFRELAY_CONFIG_OUT", cfgOut)
+	buildSpoofRelayMock(t)
+	coreBin, xrayBin := testCoreBins(t)
+
+	var hits int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		fmt.Fprint(w, "direct-rescue-probe-ok")
+	}))
+	defer origin.Close()
+
+	trojanPort := startTrojanWSTLSServer(t, "pw")
+	settings := DefaultSettings()
+	settings.SNIConfig = SNIConfig{
+		Plan: "A", ManualIP: "127.0.0.1", Method: "padding",
+		Fingerprint: "chrome", QUICMode: "block", IPMode: "ipv4",
+		HandshakeTimeout: 2.5, MaxConnections: 77, FakeDelay: 0.25,
+		SeqOverlap: 3, PaddingSize: 17,
+	}
+	settings.SNISelectedSNI = "decoy.example.test"
+	profile := &Profile{
+		ID: "direct-rescue", Name: "direct-rescue", Core: CoreSingBox,
+		Protocol: "trojan", Address: "decoy.example.test", Port: trojanPort,
+		IDOrPassword: "pw", TLS: true, Network: "ws",
+		ServerName: "decoy.example.test", AllowInsecure: true,
+	}
+
+	logs := make(chan LogEntry, 2048)
+	cm := NewCoreManager(NewSingBoxManager(coreBin, logs), NewXrayManager(xrayBin, "", logs))
+	cm.SetSpoofManager(NewSpoofManager(logs))
+
+	res, err := cm.EphemeralURLTest(profile, settings, origin.URL+"/", 15000, probeOwnerProxies)
+	if err != nil {
+		if raw, readErr := os.ReadFile(cfgOut); readErr == nil {
+			t.Logf("engine config: %s", raw)
+		}
+		drainLogs(t, logs)
+		t.Fatalf("EphemeralURLTest: %v", err)
+	}
+	if res == nil || res.Error != "" || res.LatencyMs < 0 {
+		drainLogs(t, logs)
+		t.Fatalf("bad probe result: %+v", res)
+	}
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		drainLogs(t, logs)
+		t.Fatalf("origin hits = %d, want 1 (the probe did not ride the spoof engine)", got)
+	}
+	if profile.Core != CoreSingBox {
+		t.Fatalf("probe mutated the stored profile's core to %v", profile.Core)
+	}
+
+	cfg := readSpoofRelayConfig(t, cfgOut)
+	if cfg["BYPASS_METHOD"] != "padding" || cfg["TLS_FINGERPRINT"] != "chrome" ||
+		cfg["QUIC_MODE"] != "block" || cfg["IP_MODE"] != "ipv4" ||
+		cfg["HANDSHAKE_TIMEOUT"] != 2.5 || cfg["MAX_CONNECTIONS"] != float64(77) ||
+		cfg["FAKE_DELAY"] != 0.25 || cfg["SEQ_OVERLAP"] != float64(3) ||
+		cfg["PADDING_SIZE"] != float64(17) {
+		t.Fatalf("probe rendered %v, want the SNI tab's engine options", cfg)
+	}
+	if cfg["CONNECT_OVERRIDE"] != "127.0.0.1" {
+		t.Fatalf("CONNECT_OVERRIDE = %v, want Plan A's manual endpoint", cfg["CONNECT_OVERRIDE"])
+	}
+	if _, ok := cfg["RESOLVE_SNI"]; ok {
+		t.Fatalf("probe rendered RESOLVE_SNI with a manual IP: %v", cfg)
+	}
+	if ip, port := endpointOf(t, cfg); ip != "127.0.0.1" || port != trojanPort {
+		t.Fatalf("endpoint = %s:%d, want 127.0.0.1:%d (Plan A manual endpoint)", ip, port, trojanPort)
+	}
+	found := false
+	for _, sni := range fakeSNIsOf(cfg) {
+		if sni == "decoy.example.test" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("FAKE_SNIS = %v, want the SNI tab's pinned decoy", fakeSNIsOf(cfg))
+	}
+}
+
+// TestSpoofEligibleLoopbackProfilePingUsesEngine covers the legacy
+// chained shape: nothing listens on its 127.0.0.1 port, Connect rescues
+// it to the spoof engine, and the ping must too (previously it dialled
+// the dead local port). The mock relays to the real trojan stand-in via
+// SPOOFRELAY_TARGET because the engine's loopback target is always 443.
+func TestSpoofEligibleLoopbackProfilePingUsesEngine(t *testing.T) {
+	probe, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for a dead port: %v", err)
+	}
+	deadPort := probe.Addr().(*net.TCPAddr).Port
+	_ = probe.Close()
+
+	trojanPort := startTrojanWSTLSServer(t, "pw")
+	cfgOut := filepath.Join(t.TempDir(), "engine-config.json")
+	t.Setenv("SPOOFRELAY_CONFIG_OUT", cfgOut)
+	t.Setenv("SPOOFRELAY_TARGET", fmt.Sprintf("127.0.0.1:%d", trojanPort))
+	buildSpoofRelayMock(t)
+	coreBin, xrayBin := testCoreBins(t)
+
+	var hits int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		fmt.Fprint(w, "loopback-rescue-probe-ok")
+	}))
+	defer origin.Close()
+
+	settings := DefaultSettings()
+	settings.SNIConfig = SNIConfig{Plan: "B", Method: "wrong_seq", Fingerprint: "firefox"}
+	settings.SNISelectedIP = "127.0.0.1"
+	settings.SNISelectedSNI = "decoy.example.test"
+	profile := &Profile{
+		ID: "loopback-rescue", Name: "loopback-rescue", Core: CoreSingBox,
+		Protocol: "trojan", Address: "127.0.0.1", Port: deadPort,
+		IDOrPassword: "pw", TLS: true, Network: "ws",
+		ServerName: "decoy.example.test", AllowInsecure: true,
+	}
+
+	logs := make(chan LogEntry, 2048)
+	cm := NewCoreManager(NewSingBoxManager(coreBin, logs), NewXrayManager(xrayBin, "", logs))
+	cm.SetSpoofManager(NewSpoofManager(logs))
+
+	res, err := cm.EphemeralURLTest(profile, settings, origin.URL+"/", 15000, probeOwnerProxies)
+	if err != nil {
+		drainLogs(t, logs)
+		t.Fatalf("EphemeralURLTest: %v", err)
+	}
+	if res == nil || res.Error != "" || res.LatencyMs < 0 {
+		drainLogs(t, logs)
+		t.Fatalf("bad probe result: %+v", res)
+	}
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		drainLogs(t, logs)
+		t.Fatalf("origin hits = %d, want 1 (the probe dialled the dead local port instead of the engine)", got)
+	}
+	if profile.Core != CoreSingBox {
+		t.Fatalf("probe mutated the stored profile's core to %v", profile.Core)
+	}
+
+	cfg := readSpoofRelayConfig(t, cfgOut)
+	if cfg["BYPASS_METHOD"] != "wrong_seq" || cfg["TLS_FINGERPRINT"] != "firefox" {
+		t.Fatalf("probe rendered %v, want Plan B's engine options", cfg)
+	}
+	if _, ok := cfg["CONNECT_OVERRIDE"]; ok {
+		t.Fatalf("Plan B rendered CONNECT_OVERRIDE: %v", cfg)
+	}
+	if ip, port := endpointOf(t, cfg); ip != "127.0.0.1" || port != 443 {
+		t.Fatalf("endpoint = %s:%d, want the loopback shape's 127.0.0.1:443", ip, port)
 	}
 }

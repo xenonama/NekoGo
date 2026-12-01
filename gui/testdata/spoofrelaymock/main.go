@@ -13,6 +13,11 @@
 //     happen after process spawn).
 //   - SPOOFRELAY_DELAY_MS = -1: print an [ERROR] line and exit right
 //     away, reproducing a failed engine (e.g. WinDivert access denied).
+//   - SPOOFRELAY_CONFIG_OUT: write the loaded config JSON to this path,
+//     so a test can assert which SNI-tab options the probe rendered.
+//   - SPOOFRELAY_TARGET: relay to this host:port instead of ENDPOINTS[0]
+//     (lets a loopback probe, whose engine port is always 443, reach a
+//     local stand-in).
 //
 // This directory is testdata, so the normal `go build ./...` ignores it.
 package main
@@ -53,6 +58,9 @@ func main() {
 		fmt.Fprintf(os.Stderr, "[ERROR] invalid config: %v\n", err)
 		os.Exit(1)
 	}
+	if out := os.Getenv("SPOOFRELAY_CONFIG_OUT"); out != "" {
+		_ = os.WriteFile(out, data, 0o600)
+	}
 	if len(cfg.Endpoints) == 0 {
 		fmt.Fprintln(os.Stderr, "[ERROR] no endpoints configured")
 		os.Exit(1)
@@ -69,6 +77,9 @@ func main() {
 		}
 	}
 	target := net.JoinHostPort(cfg.Endpoints[0].IP, strconv.Itoa(cfg.Endpoints[0].Port))
+	if override := os.Getenv("SPOOFRELAY_TARGET"); override != "" {
+		target = override
+	}
 	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.ListenHost, strconv.Itoa(cfg.ListenPort)))
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "[ERROR] listen: %v\n", err)

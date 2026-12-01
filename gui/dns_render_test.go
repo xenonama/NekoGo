@@ -348,7 +348,7 @@ func TestDnsRemoteMigration(t *testing.T) {
 func TestDnsShapesPassEngineCheck(t *testing.T) {
 	cores := []string{}
 	for _, candidate := range []string{
-		filepath.Join("build", "bin", "nekobox_core.exe"),
+		filepath.Join("build", "bin", "nekogo_core.exe"),
 		filepath.Join("build", "bin", "sing-box.exe"),
 		filepath.Join("bin", "sing-box.exe"),
 	} {

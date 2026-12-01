@@ -270,7 +270,7 @@ func TestOrphanFilterCoversEveryEngineImage(t *testing.T) {
 			t.Fatalf("powershell filter %q is missing %q", ps, name)
 		}
 	}
-	for _, want := range []string{"sni-spoof.exe", "lyrebird.exe", "psiphon-tunnel-core.exe", "nekobox_core.exe"} {
+	for _, want := range []string{"sni-spoof.exe", "lyrebird.exe", "psiphon-tunnel-core.exe", "nekogo_core.exe"} {
 		if !isOrphanImage(want) {
 			t.Fatalf("%s must be reaped after a GUI crash", want)
 		}

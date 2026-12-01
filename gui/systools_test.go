@@ -90,7 +90,7 @@ func TestEnableSystemProxyValidatesPort(t *testing.T) {
 }
 
 // TestNoCoreRPCs pins which engines the system legs may dial: only the
-// nekobox_core Thrift server has these RPCs. xray speaks stats gRPC and
+// nekogo_core Thrift server has these RPCs. xray speaks stats gRPC and
 // mihomo its Clash REST controller, so both take the local legs.
 func TestNoCoreRPCs(t *testing.T) {
 	for _, c := range []struct {

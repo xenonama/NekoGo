@@ -142,6 +142,50 @@ func TestLegacyMigrationOnlyRewritesFilesystemSettings(t *testing.T) {
 	}
 }
 
+func TestMigrateCorePathRename(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "nekobox_core.exe")
+	newPath := filepath.Join(dir, "nekogo_core.exe")
+	if err := os.WriteFile(newPath, []byte("new"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Old path gone, new sibling present: the saved override follows the
+	// installed binary.
+	s := DefaultSettings()
+	s.CorePath = oldPath
+	if !migrateCorePathRename(&s) {
+		t.Fatal("expected the missing old path to migrate")
+	}
+	if s.CorePath != newPath {
+		t.Fatalf("corePath = %q, want %q", s.CorePath, newPath)
+	}
+
+	// A working old binary wins: never take a custom override away.
+	if err := os.WriteFile(oldPath, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s = DefaultSettings()
+	s.CorePath = oldPath
+	if migrateCorePathRename(&s) || s.CorePath != oldPath {
+		t.Fatalf("working old core was changed: %q (migrated=%v)", s.CorePath, migrateCorePathRename(&s))
+	}
+
+	// Neither file exists: leave the user's setting alone.
+	s = DefaultSettings()
+	s.CorePath = filepath.Join(dir, "missing", "nekobox_core.exe")
+	if migrateCorePathRename(&s) {
+		t.Fatalf("missing path without a sibling migrated: %q", s.CorePath)
+	}
+
+	// A non-core path is never rewritten, even if it happens to be absent.
+	s = DefaultSettings()
+	s.CorePath = filepath.Join(dir, "custom.exe")
+	if migrateCorePathRename(&s) || s.CorePath != filepath.Join(dir, "custom.exe") {
+		t.Fatalf("unrelated core path changed: %q", s.CorePath)
+	}
+}
+
 func TestSaveProfileRollsBackMemoryOnPersistenceFailure(t *testing.T) {
 	store, err := NewConfigStore(t.TempDir())
 	if err != nil {

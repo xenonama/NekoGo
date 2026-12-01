@@ -25,7 +25,7 @@ func readFrontendSrc(t *testing.T, rel string) string {
 // and only one of them reports a sing-box version. build.bat stamps the
 // NekoBox Thrift fork's sing-box/constant.Version with the NekoGo build
 // version so the updater can compare it against NekoGo release tags, so
-// `nekobox_core sing-box version` prints "sing-box version 1.0.0-beta.3"
+// `nekogo_core sing-box version` prints "sing-box version 1.0.0-beta.3"
 // — NekoGo's own version. The card fed that line to a row labelled
 // "sing-box core", telling users their sing-box was the GUI version.
 // The official sing-box.exe is the only binary whose version line means
@@ -68,8 +68,8 @@ func TestAboutSingBoxRowReadsTheOfficialCore(t *testing.T) {
 		t.Error("About builds its rows without telling versionStatRows the mode")
 	}
 	for label, field := range map[string]string{
-		"sing-box core":   "singBox",
-		"NekoBox version": "nekoBox",
+		"sing-box core":       "singBox",
+		"NekoGo Core version": "nekoBox",
 	} {
 		// The value may sit behind bareVersion()'s banner-trimming call, so
 		// only the field it ultimately reads is pinned here; which shape it
@@ -110,7 +110,7 @@ func TestVersionStatsDropsTheGoRuntime(t *testing.T) {
 // versions are facts a Simple-mode user is asked for ("what version is
 // your core?") and they cost nothing to read, so they show in both modes.
 // What stays advanced-only is the "Engine" row: Simple mode picks no
-// engine and shows no core path, so a sing-box.exe/NekoBox_core.exe
+// engine and shows no core path, so a sing-box.exe/nekogo_core.exe
 // read-out describes a screen its user cannot reach. Placement inside the
 // `if (advanced)` branch is what gates a row, so that is what gets
 // checked, braces balanced: reordering the list must not quietly move a
@@ -121,7 +121,7 @@ func TestVersionStatRowsGateEngineFactsToAdvancedMode(t *testing.T) {
 	if want := []string{"Engine"}; !sameLabels(gated, want) {
 		t.Errorf("advanced-only rows = %v, want %v", gated, want)
 	}
-	want := []string{"NekoGo", "sing-box core", "NekoBox version", "Xray core", "mihomo core", "Aether core", "OS"}
+	want := []string{"NekoGo", "sing-box core", "NekoGo Core version", "Xray core", "mihomo core", "Aether core", "OS"}
 	if !sameLabels(always, want) {
 		t.Errorf("rows Simple mode shows = %v, want %v", always, want)
 	}
@@ -207,7 +207,7 @@ func TestVersionStatCopyKeepsEveryFact(t *testing.T) {
 		t.Fatal("diag.ts no longer exports formatDiagText")
 	}
 	for _, line := range []string{
-		"NekoBox version ${v.nekoBox}", "sing-box ${v.singBox}",
+		"NekoGo Core version ${v.nekoBox}", "sing-box ${v.singBox}",
 		"Xray ${v.xray}", "mihomo ${v.mihomo}", "aether ${v.aether}", "Core ${v.core}",
 	} {
 		if !strings.Contains(body, line) {

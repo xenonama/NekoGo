@@ -158,7 +158,7 @@ jobs:
             }
             Copy-Item -LiteralPath $asset -Destination release-assets -Force
           }
-          $lines = foreach ($file in (Get-ChildItem -LiteralPath release-assets -File | Sort-Object Name)) {
+          $lines = foreach ($file (Get-ChildItem -LiteralPath release-assets -File | Sort-Object Name)) {
             $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash *$($file.Name)"
           }
@@ -184,6 +184,11 @@ jobs:
       id-token: write
       attestations: write
     steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
       - name: Download build artifact
         uses: actions/download-artifact@v8
         with:

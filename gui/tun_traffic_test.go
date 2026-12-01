@@ -227,7 +227,7 @@ func TestTunConfigPassesOfficialCheck(t *testing.T) {
 		}
 		checked := 0
 		for _, core := range []string{
-			filepath.Join("build", "bin", "nekobox_core.exe"),
+			filepath.Join("build", "bin", "nekogo_core.exe"),
 			filepath.Join("build", "bin", "sing-box.exe"),
 		} {
 			if _, err := os.Stat(core); err != nil {

@@ -7,7 +7,7 @@ REM ============================================================
 REM  NekoGo - build script (Wails3 + Go, no Qt/CMake/MSVC)
 REM  Produces:
 REM    - gui\build\bin\nekogo.exe            (dev test)
-REM    - gui\build\bin\nekobox_core.exe      (sing-box engine)
+REM    - gui\build\bin\nekogo_core.exe       (sing-box engine)
 REM    - gui\build\bin\sing-box.exe          (official CLI, optional)
 REM    - gui\build\bin\mihomo.exe            (Clash Meta core, optional)
 REM    - gui\build\bin\xray.exe              (Xray-core)
@@ -70,7 +70,7 @@ set "PORTABLE_FALLBACK=%ROOT%\dist\portable-staging"
 set "PORTABLE_STAGE=%PORTABLE_DIR%"
 set "SETUP_BUILT="
 set "EXE=%ROOT%\gui\build\bin\nekogo.exe"
-set "CORE_EXE=%ROOT%\gui\build\bin\nekobox_core.exe"
+set "CORE_EXE=%ROOT%\gui\build\bin\nekogo_core.exe"
 set "XRAY_EXE=%ROOT%\gui\build\bin\xray.exe"
 set "XRAY_SRC=%ROOT%\xray"
 
@@ -204,20 +204,23 @@ REM reported there, so only confirm it when the installer is selected.
 if defined WANT_SETUP echo   [ok] makensis
 
 REM ============================================================
-REM  STEP 1 - NekoBox core (sing-box engine, Go, no CMake)
+REM  STEP 1 - NekoGo core (sing-box engine, Go, no CMake)
 REM ============================================================
 echo.
-echo [1/9] NekoBox core...
+echo [1/9] NekoGo core...
 cd /d "%CORE%"
 REM Stamp the sing-box version into the binary: without the -X below,
-REM `nekobox_core sing-box version` prints "sing-box version unknown"
+REM `nekogo_core sing-box version` prints "sing-box version unknown"
 REM (constant.Version default) and the in-app update manager cannot
 REM tell the core version. Stamped with the NekoGo build version so
 REM the updater can compare it against release tags.
 go build -trimpath -ldflags="-s -w -checklinkname=0 -X internal/godebug.defaultGODEBUG=multipathtcp=0 -X github.com/sagernet/sing-box/constant.Version=%APP_VERSION%" -tags "with_clash_api,with_gvisor,with_quic,with_wireguard,with_utls,with_dhcp,with_shadowtls,with_grpc,with_acme,with_awg,with_tailscale,with_naive,with_naive_outbound,with_purego" -o "%CORE_EXE%" .
-if errorlevel 1 (echo   [ERR] nekobox_core build failed & goto :fail)
-if not exist "%CORE_EXE%" (echo   [ERR] nekobox_core.exe not produced & goto :fail)
-echo   [ok] nekobox_core.exe
+if errorlevel 1 (echo   [ERR] nekogo_core build failed & goto :fail)
+if not exist "%CORE_EXE%" (echo   [ERR] nekogo_core.exe not produced & goto :fail)
+echo   [ok] nekogo_core.exe
+REM The old output name is no longer built. Remove a stale copy so the
+REM staging/install steps can never pick it up by accident.
+if exist "%ROOT%\gui\build\bin\nekobox_core.exe" del "%ROOT%\gui\build\bin\nekobox_core.exe" >nul 2>nul
 
 REM ============================================================
 REM  STEP 2 - Xray core (local source tree, else official release)
@@ -500,14 +503,14 @@ if exist "%RUNTIME%\WinDivert.dll"   copy /Y "%RUNTIME%\WinDivert.dll"   "%BUILD
 if exist "%RUNTIME%\WinDivert64.sys" copy /Y "%RUNTIME%\WinDivert64.sys" "%BUILDBIN%\" >nul 2>nul
 
 REM PattN-style layout: nekogo.exe in the root, every engine binary in
-REM bin\ (nekobox_core, sing-box, mihomo, xray, sni-spoof, aether + pt\,
+REM bin\ (nekogo_core, sing-box, mihomo, xray, sni-spoof, aether + pt\,
 REM tor + its pluggable_transports\, and the WinDivert runtime the cores
 REM load).
 set "PORTABLE_BIN=%PORTABLE_STAGE%\bin"
 mkdir "%PORTABLE_BIN%" >nul 2>nul
 
 copy /Y "%BUILDBIN%\nekogo.exe"         "%PORTABLE_STAGE%\" >nul 2>nul
-copy /Y "%BUILDBIN%\nekobox_core.exe" "%PORTABLE_BIN%\" >nul 2>nul
+copy /Y "%BUILDBIN%\nekogo_core.exe" "%PORTABLE_BIN%\" >nul 2>nul
 REM The official sing-box CLI is a separate binary (Upstream core engine),
 REM fetched by STEP 2d when missing and still optional at packaging.
 if exist "%BUILDBIN%\sing-box.exe" (
@@ -547,7 +550,7 @@ REM silently on that file and the zip + installer ship the PREVIOUS build.
 REM Compare every staged file with the fresh one and fail loudly instead.
 call :same "%BUILDBIN%\nekogo.exe" "%PORTABLE_STAGE%\nekogo.exe"
 if errorlevel 1 goto :fail
-call :same "%BUILDBIN%\nekobox_core.exe" "%PORTABLE_BIN%\nekobox_core.exe"
+call :same "%BUILDBIN%\nekogo_core.exe" "%PORTABLE_BIN%\nekogo_core.exe"
 if errorlevel 1 goto :fail
 call :same "%BUILDBIN%\xray.exe" "%PORTABLE_BIN%\xray.exe"
 if errorlevel 1 goto :fail
@@ -589,7 +592,7 @@ REM README
     echo.
     echo CONTENTS:
     echo   nekogo.exe         - Wails3 GUI ^(sing-box + Xray^)
-    echo   bin\nekobox_core.exe - custom sing-box core ^(Thrift RPC; the bundled engine^)
+    echo   bin\nekogo_core.exe  - NekoGo Core ^(NekoBox-based sing-box fork; Thrift RPC; the bundled engine^)
     echo   bin\sing-box.exe     - official sing-box CLI ^(Upstream core engine; optional^)
     echo   bin\mihomo.exe       - mihomo / Clash Meta core ^(mihomo profiles; optional^)
     echo   bin\xray.exe         - Xray-core engine ^(gRPC stats^)

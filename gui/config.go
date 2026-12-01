@@ -70,6 +70,33 @@ func migrateCorePathSplit(s *Settings) {
 	s.CorePath = ""
 }
 
+// migrateCorePathRename moves a saved core override from the legacy
+// nekobox_core basename to nekogo_core after the bundled-core rename. It
+// only rewrites the value when the old path no longer exists and the new
+// sibling does, so a working custom override is never taken away from the
+// user. resolveCore still accepts the old name in the other direction.
+// Known filesystem-path setting only; profile names, URLs and raw outbound
+// JSON are never touched.
+func migrateCorePathRename(s *Settings) bool {
+	p := strings.TrimSpace(s.CorePath)
+	if p == "" {
+		return false
+	}
+	alt, ok := corePathAlias(p)
+	if !ok || alt == p {
+		return false
+	}
+	if _, err := os.Stat(p); err == nil {
+		return false
+	}
+	if _, err := os.Stat(alt); err != nil {
+		return false
+	}
+	s.CorePath = alt
+	log.Printf("[config] corePath %q -> %q after the core rename", p, alt)
+	return true
+}
+
 // migrateEmptyCoreOverrides drops stored section overrides that hold
 // nothing ({} or []). mergeCoreOverrides skips those, so this is not what
 // keeps a connect alive — it is about not leaving a lie in the file: the
@@ -197,13 +224,14 @@ func NewConfigStore(dir string) (*ConfigStore, error) {
 		}
 		migrateLegacyAetherPath(&c.settings, data)
 		migrateCorePathSplit(&c.settings)
+		corePathRenamed := migrateCorePathRename(&c.settings)
 		// One-time: a saved DNS upstream the parser rejects would fail
 		// every Connect, so it is reset (and the reset written back, or
 		// the same error line would print on every launch). Same for an
 		// empty section override, which used to delete the rendered block.
 		dnsMigrated := migrateDNSServers(&c.settings)
 		overridesMigrated := migrateEmptyCoreOverrides(&c.settings)
-		if (dnsMigrated || overridesMigrated || themeMigrated) && loaded {
+		if (dnsMigrated || overridesMigrated || themeMigrated || corePathRenamed) && loaded {
 			if err := c.saveConfigLocked(); err != nil {
 				log.Printf("[config] settings migration: save failed: %v", err)
 			}

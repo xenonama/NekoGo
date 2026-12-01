@@ -58,7 +58,7 @@ const coreLabel = computed(() => {
     case 'upstream sing-box':
       return 'sing-box'
     case 'sing-box':
-      return 'NekoBox Core'
+      return 'NekoGo Core'
     case 'xray':
       return 'Xray'
     case 'spoof':

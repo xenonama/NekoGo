@@ -6,11 +6,28 @@ import (
 )
 
 // binDirName is the PattN-style folder the engine binaries live in,
-// next to nekogo.exe: nekobox_core.exe, sing-box.exe, xray.exe,
+// next to nekogo.exe: nekogo_core.exe, sing-box.exe, xray.exe,
 // sni-spoof.exe, aether.exe (+ its pt\ payload) and the WinDivert
 // runtime. Keeping them in bin/ leaves the portable root readable and
 // treats every engine the same way.
 const binDirName = "bin"
+
+// The bundled sing-box fork was renamed from nekobox_core to nekogo_core.
+// The legacy base name stays here for one transition release: existing
+// installs, configs and custom core overrides may still point at it.
+const (
+	coreExeBase       = "nekogo_core"
+	legacyCoreExeBase = "nekobox_core"
+)
+
+// coreExeCandidates lists the bundled-core file names in preference order:
+// the new name first, then the legacy one, each with and without ".exe".
+func coreExeCandidates() []string {
+	return []string{
+		coreExeName(coreExeBase), coreExeBase,
+		coreExeName(legacyCoreExeBase), legacyCoreExeBase,
+	}
+}
 
 // exeDir is the folder holding nekogo.exe, "" when unknown.
 func exeDir() string {

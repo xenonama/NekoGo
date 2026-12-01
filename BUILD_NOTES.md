@@ -1,7 +1,7 @@
 # NekoGo Build Notes
 
 ## sing-box build tags
-nekobox_core must be compiled with these tags (matching build.bat step 1):
+nekogo_core must be compiled with these tags (matching build.bat step 1):
 with_clash_api, with_gvisor, with_quic, with_wireguard, with_utls, with_dhcp,
 with_shadowtls, with_grpc, with_acme, with_awg, with_tailscale, with_naive,
 with_naive_outbound, with_purego
@@ -25,7 +25,7 @@ When it changes:
   5. Run: cd gui && go build ./...   (must succeed).
 
 ## Cores
-- nekobox_core.exe — sing-box engine, built from core/server/, talks Thrift on a random localhost port.
+- nekogo_core.exe — sing-box engine, built from core/server/, talks Thrift on a random localhost port.
 - xray.exe — Xray-core, cloned into xray/ by build.bat, talks gRPC StatsService on 127.0.0.1:10085.
 
 ## Original Qt build (removed)

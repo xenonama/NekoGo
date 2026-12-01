@@ -286,7 +286,7 @@ export interface Settings {
   activeProfileId: string
   xrayApiAddress: string
   singboxRpcAddr: string
-  /** Custom-core override: nekobox_core.exe ONLY (the official CLI is
+  /** Custom-core override: nekogo_core.exe ONLY (the official CLI is
    *  upstreamCorePath — the two binaries are never interchangeable). */
   corePath: string
   /** Official sing-box.exe CLI override (upstream engine); never shared
@@ -296,7 +296,7 @@ export interface Settings {
   /** mihomo.exe (Clash Meta) override; never shared with corePath or
    *  xrayPath. Omitted by Go while empty. */
   mihomoPath?: string
-  /** Preferred core: 'custom' (nekobox_core, default), 'upstream'
+  /** Preferred core: 'custom' (nekogo_core, default), 'upstream'
    *  (official sing-box), 'xray', or 'mihomo'. Unsupported protocols fall
    *  back to custom; raw outbound formats and SNI spoof keep their special
    *  routing. Omitted by Go for legacy configs — GetSettings reports 'custom'. */

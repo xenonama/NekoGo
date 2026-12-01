@@ -485,7 +485,7 @@ func TestProfileLatency(t *testing.T) {
 	}))
 	defer origin.Close()
 	app := newLatencyTestApp(t)
-	coreBin := filepath.Join("build", "bin", "nekobox_core.exe")
+	coreBin := filepath.Join("build", "bin", "nekogo_core.exe")
 	if _, err := os.Stat(coreBin); err != nil {
 		t.Skipf("missing %s", coreBin)
 	}

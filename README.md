@@ -10,16 +10,16 @@ Current version: **1.0.0-beta.4** (see the [changelog](#changelog)).
 - Wails3 wrapper (`v3.0.0-beta.20`) exposing a bound `NekoGo` service to the frontend.
 - Vue 3 + TypeScript frontend with Pinia stores and Vite builds.
 - Every engine runs out of process. Settings → Connection → Core engine
-  selects the preferred engine for normal profiles: NekoBox Core, sing-box,
+  selects the preferred engine for normal profiles: NekoGo Core, sing-box,
   Xray or Mihomo. If that engine cannot render the profile's protocol,
-  NekoBox Core handles that connection without changing the saved preference.
+  NekoGo Core handles that connection without changing the saved preference.
   Missing binaries and startup failures never trigger this fallback. Raw
   outbound formats and SNI spoof keep their required engine; TUN remains
   sing-box-only.
 
 | Engine | Binary | Notes |
 | --- | --- | --- |
-| sing-box (fork) | `nekobox_core.exe` | Default and compatibility fallback. Carries the NekoBox Thrift RPC server. |
+| sing-box (fork) | `nekogo_core.exe` | Default and compatibility fallback. Carries the NekoBox Thrift RPC server. |
 | sing-box (upstream) | `sing-box.exe` | Preferred sing-box option. Cannot run Mieru, Juicity or TrustTunnel profiles. |
 | Xray | `xray.exe` | Preferred engine option with gRPC stats; also carries REALITY/flow under the spoof core. |
 | Clash Meta | `mihomo.exe` | Preferred engine option. Renders the profile as a single-member select group. |
@@ -47,7 +47,7 @@ JSON** field:
   upstream sing-box build cannot run them (custom core only)
 
 The core is compiled with more than the form exposes: `build.bat` builds
-`nekobox_core` with the ShadowTLS, Naive, AmneziaWG, Tailscale and gRPC
+`nekogo_core` with the ShadowTLS, Naive, AmneziaWG, Tailscale and gRPC
 sing-box tags, so those protocols work the same way — through raw outbound
 JSON.
 
@@ -74,7 +74,7 @@ The `VERSION` file at the repo root is the only place the version is
 written; `build.bat` reads it and stamps the GUI, the core, the installer
 metadata and the artifact names.
 
-Output: `gui/build/bin/nekogo.exe` with `nekobox_core.exe`, `xray.exe`,
+Output: `gui/build/bin/nekogo.exe` with `nekogo_core.exe`, `xray.exe`,
 `sni-spoof.exe` and the optional engines beside it; `dist/*.zip` and
 `dist/*.exe`.
 
@@ -92,7 +92,7 @@ before `go build`, so a clone still builds in one command.
 ## Updating and releasing
 
 In-app **Updates** takes each binary from the repo that publishes it: this
-fork's releases supply `nekobox_core.exe`, `xray.exe` and the GUI, while
+fork's releases supply `nekogo_core.exe`, `xray.exe` and the GUI, while
 the upstream sing-box, mihomo, GeoIP and GeoSite rows resolve from their
 own projects. See [docs/PUBLISHING.md](docs/PUBLISHING.md) for the release
 procedure and the asset-name rules the updater matches on.
@@ -151,17 +151,16 @@ replacing `source\`.
   once per node; subscription repointing updates only live matches under one
   lock.
 
-- Settings → Connection → Core engine now offers NekoBox Core, sing-box,
+- Settings → Connection → Core engine now offers NekoGo Core, sing-box,
   Xray and Mihomo. The selection is a preference: a normal profile whose
-  protocol the selected engine cannot render uses NekoBox Core for that
+  protocol the selected engine cannot render uses NekoGo Core for that
   connection only. Missing binaries and startup failures never switch cores
   or overwrite the preference; raw outbound formats and SNI spoof keep their
   required engine, and TUN remains sing-box-only.
 
 - Windowed Console and Settings layouts no longer collapse their content.
-  Traffic, Logs and Connections keep usable heights in Advanced mode, Routing
-  Rules stays fully readable in both modes, and wide table content scrolls
-  inside its own card instead of widening the page.
+  Traffic, Logs and Connections keep usable heights in Advanced mode, and wide
+  table content scrolls inside its own card instead of widening the page.
 
 - The NekoGo and Aether logos could be dragged out of the window and dropped
   on the Desktop as image files. Every app-logo render now opts out of native

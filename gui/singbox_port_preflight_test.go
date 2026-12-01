@@ -1,6 +1,6 @@
 package main
 
-// Port pre-flight for the two sing-box paths (custom nekobox_core and
+// Port pre-flight for the two sing-box paths (custom nekogo_core and
 // the upstream CLI).
 //
 // A user reported that Connect failed, that they clicked it many times,

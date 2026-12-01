@@ -105,6 +105,8 @@ func TestCoreImageOwner(t *testing.T) {
 		`C:\app\sing-box.exe`:           "singbox",
 		`C:\app\SING-BOX.EXE`:           "singbox",
 		`C:\app\nekobox_core.exe`:       "nekobox",
+		`C:\app\nekogo_core.exe`:        "nekobox",
+		`C:\app\NEKOGO_CORE.EXE`:        "nekobox",
 		`C:\app\xray.exe`:               "xray",
 		`C:\app\aether.exe`:             "psiphon",
 		`C:\app\tor.exe`:                "tor",

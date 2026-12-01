@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,12 +22,12 @@ import (
 	gen "nekogo/thriftgen"
 )
 
-// SingBoxManager starts nekobox_core.exe as a child process and talks to it
+// SingBoxManager starts nekogo_core.exe as a child process and talks to it
 // over its Apache Thrift RPC interface (core/server/gen/libcore.thrift).
 //
 // The core is launched as:
 //
-//	nekobox_core core -address 127.0.0.1 -port <free-port>
+//	nekogo_core core -address 127.0.0.1 -port <free-port>
 //
 // and serves LibcoreService on that TCP address.
 type SingBoxManager struct {
@@ -196,31 +198,64 @@ func (m *SingBoxManager) setCorePath(p string) {
 	m.corePath = p
 }
 
-// resolveCore finds nekobox_core.exe (the custom Thrift core): the
+// resolveCore finds nekogo_core.exe (the custom Thrift core): the
 // settings override, then bin\ next to nekogo.exe (shipped layout), then
-// the exe's own folder (legacy portable copies), then PATH. It never
-// resolves the official sing-box CLI: that binary answers no Thrift RPC
-// and belongs to Settings.UpstreamCorePath.
+// the exe's own folder (legacy portable copies), then PATH. During the
+// rename transition it also accepts the old nekobox_core name, so configs
+// and folders from older installs keep working.
+//
+// It never resolves the official sing-box CLI: that binary answers no
+// Thrift RPC and belongs to Settings.UpstreamCorePath.
 func (m *SingBoxManager) resolveCore() (string, error) {
 	if p := m.getCorePath(); p != "" {
 		if _, err := os.Stat(p); err == nil {
 			if isOfficialSingBoxName(p) {
-				return "", fmt.Errorf("corePath %q is the official sing-box CLI; the custom engine needs nekobox_core.exe (use upstreamCorePath for the official binary)", p)
+				return "", fmt.Errorf("corePath %q is the official sing-box CLI; the custom engine needs nekogo_core.exe (use upstreamCorePath for the official binary)", p)
 			}
 			return p, nil
 		}
+		// The installer may have replaced an old-named binary with the new
+		// one while the saved override still names the old path. Try the
+		// sibling name before declaring the core missing.
+		if alt, ok := corePathAlias(p); ok {
+			if _, err := os.Stat(alt); err == nil {
+				log.Printf("[core] corePath %q is missing; using %q", p, alt)
+				return alt, nil
+			}
+		}
 		return "", fmt.Errorf("core not found at %q", p)
 	}
-	if c, ok := firstEngineFile("nekobox_core.exe", "nekobox_core"); ok {
+	if c, ok := firstEngineFile(coreExeName(coreExeBase), coreExeBase); ok {
 		return c, nil
 	}
-	if p, err := exec.LookPath("nekobox_core"); err == nil {
-		return p, nil
+	if c, ok := firstEngineFile(coreExeName(legacyCoreExeBase), legacyCoreExeBase); ok {
+		log.Printf("[core] using legacy core %q; the bundled binary is now %s", c, coreExeName(coreExeBase))
+		return c, nil
 	}
-	if p, err := exec.LookPath("nekobox_core.exe"); err == nil {
-		return p, nil
+	for _, name := range coreExeCandidates() {
+		if p, err := exec.LookPath(name); err == nil {
+			if strings.Contains(strings.ToLower(filepath.Base(p)), legacyCoreExeBase) {
+				log.Printf("[core] using legacy core %q from PATH; the bundled binary is now %s", p, coreExeName(coreExeBase))
+			}
+			return p, nil
+		}
 	}
-	return "", fmt.Errorf("nekobox_core executable not found (place it in bin\\ next to nekogo.exe or set corePath in settings)")
+	return "", fmt.Errorf("nekogo_core executable not found (place it in bin\\ next to nekogo.exe or set corePath in settings)")
+}
+
+// corePathAlias maps a configured core path to its renamed sibling in the
+// same directory: old -> new and new -> old. Only recognised core basenames
+// are rewritten; arbitrary files are left alone.
+func corePathAlias(p string) (string, bool) {
+	dir, base := filepath.Split(p)
+	name := strings.ToLower(base)
+	switch name {
+	case strings.ToLower(coreExeName(legacyCoreExeBase)), strings.ToLower(legacyCoreExeBase):
+		return filepath.Join(dir, coreExeName(coreExeBase)), true
+	case strings.ToLower(coreExeName(coreExeBase)), strings.ToLower(coreExeBase):
+		return filepath.Join(dir, coreExeName(legacyCoreExeBase)), true
+	}
+	return "", false
 }
 
 // freePort implements bind-then-handover: bind 127.0.0.1:0, capture the
@@ -373,7 +408,7 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 	m.startedAt = time.Now()
 	if err := cmd.Start(); err != nil {
 		m.mu.Unlock()
-		return fmt.Errorf("start nekobox_core: %w", err)
+		return fmt.Errorf("start nekogo_core: %w", err)
 	}
 	// watchChild owns Wait() from here on; no other path may Wait on
 	// this cmd. The exited channel turns an instant crash into a fast
@@ -396,7 +431,7 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 			if m.startAborted(epoch) {
 				return fmt.Errorf("sing-box start aborted (concurrent stop)")
 			}
-			return fmt.Errorf("nekobox_core exited during startup: %v", err)
+			return fmt.Errorf("nekogo_core exited during startup: %v", err)
 		default:
 		}
 		c, err := net.DialTimeout("tcp", addr, 500*time.Millisecond)
@@ -409,7 +444,7 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 			if m.startAborted(epoch) {
 				return fmt.Errorf("sing-box start aborted (concurrent stop)")
 			}
-			return fmt.Errorf("nekobox_core RPC not ready at %s", addr)
+			return fmt.Errorf("nekogo_core RPC not ready at %s", addr)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -459,7 +494,7 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 	// A new core session starts a new traffic ledger: the counters of
 	// the previous session are gone with the previous process.
 	m.traffic.reset()
-	m.log("info", fmt.Sprintf("nekobox_core started (profile %q)", profile.Name))
+	m.log("info", fmt.Sprintf("nekogo_core started (profile %q)", profile.Name))
 	return nil
 }
 
@@ -495,7 +530,7 @@ func (m *SingBoxManager) watchChild(cmd *exec.Cmd, exited chan<- error) {
 		}
 	}
 	if !current {
-		m.log("info", "nekobox_core stopped")
+		m.log("info", "nekogo_core stopped")
 		return
 	}
 	ev := newEngineExit("sing-box", cmd, err, started, m.recent.tail(engineLastLines))
@@ -560,7 +595,7 @@ func (m *SingBoxManager) Stop() error {
 	m.mu.Lock()
 	m.running = false
 	m.mu.Unlock()
-	m.log("info", "nekobox_core stopped")
+	m.log("info", "nekogo_core stopped")
 	return nil
 }
 
@@ -592,7 +627,7 @@ func (m *SingBoxManager) watchEphemeral(cmd *exec.Cmd) {
 	}
 	m.mu.Unlock()
 	if current {
-		m.log("warn", fmt.Sprintf("ephemeral nekobox_core exited unexpectedly: %v", err))
+		m.log("warn", fmt.Sprintf("ephemeral nekogo_core exited unexpectedly: %v", err))
 	}
 }
 
@@ -652,7 +687,7 @@ func (m *SingBoxManager) EphemeralRun(profile *Profile, settings Settings, mixed
 	cmd.Stderr = &logWriter{ch: m.logCh, source: "sing-box"}
 	if err := cmd.Start(); err != nil {
 		m.mu.Unlock()
-		return 0, fmt.Errorf("start ephemeral nekobox_core: %w", err)
+		return 0, fmt.Errorf("start ephemeral nekogo_core: %w", err)
 	}
 	// epoch was bumped by stopEphemeralLocked at entry and the lock has
 	// been held since setup, so capturing it here is both fresh and
@@ -682,7 +717,7 @@ func (m *SingBoxManager) EphemeralRun(profile *Profile, settings Settings, mixed
 			if m.ephAborted(epoch) {
 				return 0, abortErr
 			}
-			return 0, fmt.Errorf("ephemeral nekobox_core RPC not ready at %s", addr)
+			return 0, fmt.Errorf("ephemeral nekogo_core RPC not ready at %s", addr)
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
@@ -1288,7 +1323,7 @@ const dnsBootstrapTag = "dns-bootstrap"
 // block lists more than one server, sing-box 1.14 requires
 // route.default_domain_resolver before it will start at all — verified
 // against both engines: sing-box 1.14.4 fails the check, the custom
-// nekobox_core only warns and then fails the first lookup.
+// nekogo_core only warns and then fails the first lookup.
 func singDNSBlock(s Settings, detour string) (map[string]any, string, bool, error) {
 	remote := strings.TrimSpace(s.DnsRemote)
 	direct := strings.TrimSpace(s.DnsDirect)

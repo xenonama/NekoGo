@@ -42,7 +42,7 @@ func TestIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings := DefaultSettings()
-	settings.CorePath = filepath.Join(binDir, "nekobox_core.exe")
+	settings.CorePath = filepath.Join(binDir, "nekogo_core.exe")
 	settings.XrayPath = filepath.Join(binDir, "xray.exe")
 	settings.MixedPort = 18080
 	settings.XrayAPIAddress = "127.0.0.1:18085"
@@ -79,7 +79,7 @@ func TestIntegration(t *testing.T) {
 			t.Fatalf("connections: %v", err)
 		}
 		t.Logf("sing-box stats=%+v conns=%d truncated=%v", st, len(cl.Connections), cl.Truncated)
-		assertCoreProcess(t, "nekobox_core")
+		assertCoreProcess(t, "nekogo_core")
 		if err := app.Disconnect(); err != nil {
 			t.Fatalf("disconnect: %v", err)
 		}

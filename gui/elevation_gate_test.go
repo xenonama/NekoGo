@@ -228,3 +228,41 @@ func TestElevationPromptIsNekoGoOwnDialog(t *testing.T) {
 		}
 	}
 }
+
+// TestProfilePingRefusesUnelevatedSpoof: the Proxies latency probe used
+// to spawn the engine first and surface the raw WinDivert error a second
+// later. It has to use Connect's/SpoofStart's gate, before any spawn, so
+// the row tooltip carries the remedy the UI already knows how to act on.
+func TestProfilePingRefusesUnelevatedSpoof(t *testing.T) {
+	app := spoofElevationFixture(t, false)
+	res, err := app.TestProfile("spoof1", 3000)
+	if err != nil {
+		t.Fatalf("TestProfile returned a call error: %v", err)
+	}
+	if res == nil || res.LatencyMs != -1 || res.Error != spoofRequiresAdminMessage {
+		t.Fatalf("TestProfile = %+v, want -1 and the admin remedy", res)
+	}
+	if app.spoofMgr.IsRunning() {
+		t.Fatal("the spoof engine is running after a refused ping")
+	}
+}
+
+// TestProfilePingRunsWhenElevated: the ping gate must not become a wall.
+// An elevated probe goes on to start the engine, which here fails on the
+// deliberately missing mock exe instead of being refused for elevation.
+func TestProfilePingRunsWhenElevated(t *testing.T) {
+	app := spoofElevationFixture(t, true)
+	res, err := app.TestProfile("spoof1", 3000)
+	if err != nil {
+		t.Fatalf("TestProfile returned a call error: %v", err)
+	}
+	if res == nil {
+		t.Fatal("TestProfile returned no result")
+	}
+	if strings.Contains(res.Error, "administrator") {
+		t.Fatalf("an elevated ping was refused for elevation: %q", res.Error)
+	}
+	if !strings.Contains(res.Error, "missing-sni-spoof.exe") {
+		t.Fatalf("TestProfile error = %q, want it to reach the engine start", res.Error)
+	}
+}

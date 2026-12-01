@@ -72,7 +72,7 @@ export function formatDiagText(v: DiagVersions): string {
   return [
     `NekoGo ${v.app}`,
     `sing-box ${v.singBox}`,
-    `NekoBox version ${v.nekoBox}`,
+    `NekoGo Core version ${v.nekoBox}`,
     `Xray ${v.xray}`,
     `mihomo ${v.mihomo}`,
     `aether ${v.aether}`,
@@ -112,7 +112,7 @@ export function versionStatRows(v: DiagVersions, advanced: boolean): StatRow[] {
   const rows: StatRow[] = [
     { label: 'NekoGo', value: v.app },
     { label: 'sing-box core', value: bareVersion(v.singBox) },
-    { label: 'NekoBox version', value: bareVersion(v.nekoBox) },
+    { label: 'NekoGo Core version', value: bareVersion(v.nekoBox) },
     { label: 'Xray core', value: bareVersion(v.xray) },
     { label: 'mihomo core', value: bareVersion(v.mihomo) },
     { label: 'Aether core', value: bareVersion(v.aether) },

@@ -70,7 +70,7 @@ func run() error {
 	appSvc := NewApp(store, logCh)
 
 	// HOTFIX (zombie xray): a crashed session leaves xray.exe /
-	// nekobox_core.exe holding the ports and blocking the next Connect.
+	// nekogo_core.exe holding the ports and blocking the next Connect.
 	// Reap strays before the first Connect is possible. Conservative by
 	// construction (bin-dir + dead-parent checks inside); never fails
 	// startup — failures degrade to a [startup] log line.
@@ -80,7 +80,7 @@ func run() error {
 	// the scan (bounded, see App.waitOrphanScan), so a stray core can
 	// still never hold a port into the first Connect.
 	// HOTFIX (zombie xray): a crashed session leaves xray.exe /
-	// nekobox_core.exe holding the ports and blocking the next Connect.
+	// nekogo_core.exe holding the ports and blocking the next Connect.
 	// Reap strays before the first Connect is possible. Conservative by
 	// construction (bin-dir + dead-parent checks inside); never fails
 	// startup — failures degrade to a [startup] log line.

@@ -52,7 +52,7 @@ type orphanProc struct {
 // SOCKS listener and, unlike aether's arti, keeps running with no
 // supervisor once the GUI is gone.
 var orphanImageNames = []string{
-	"xray.exe", "nekobox_core.exe", "sing-box.exe",
+	"xray.exe", "nekogo_core.exe", "nekobox_core.exe", "sing-box.exe",
 	"mihomo.exe", "mihomo-windows-amd64.exe",
 	"aether.exe", "psiphon-tunnel-core.exe",
 	"sni-spoof.exe", "lyrebird.exe", "tor.exe",

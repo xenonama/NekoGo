@@ -784,15 +784,15 @@ func (a *App) SaveSettings(s Settings) error {
 	}
 	s.CoreEngine = engine
 	// The two sing-box engines are two binaries with two settings:
-	// corePath is the custom nekobox_core.exe, upstreamCorePath the
+	// corePath is the custom nekogo_core.exe, upstreamCorePath the
 	// official sing-box.exe. A setting naming the other engine's binary
 	// is refused at save time instead of failing (or, worse, launching
 	// the wrong file) at connect.
 	if p := strings.TrimSpace(s.CorePath); p != "" && isOfficialSingBoxName(p) {
-		return fmt.Errorf("corePath points at the official sing-box CLI; that binary belongs in upstreamCorePath — corePath is the custom nekobox_core.exe")
+		return fmt.Errorf("corePath points at the official sing-box CLI; that binary belongs in upstreamCorePath — corePath is the custom nekogo_core.exe")
 	}
 	if p := strings.TrimSpace(s.UpstreamCorePath); p != "" && coreImageOwner(p) == "nekobox" {
-		return fmt.Errorf("upstreamCorePath points at nekobox_core.exe; the official CLI belongs there — use corePath for the custom core")
+		return fmt.Errorf("upstreamCorePath points at the custom core; the official CLI belongs there — use corePath for the custom core")
 	}
 	// Chain Psiphon options (Chain tab, advanced mode): same BUG-019
 	// discipline — a country aether cannot read is refused at save time,
@@ -922,7 +922,7 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 	p = choice.Profile
 	a.emitLog("gui", "info", fmt.Sprintf("Connect: starting %q via %s", p.Name, p.Core.String()))
 	if choice.Fallback {
-		a.emitLog("gui", "warn", fmt.Sprintf("Connect: %s; using NekoBox Core for this connection", choice.Reason))
+		a.emitLog("gui", "warn", fmt.Sprintf("Connect: %s; using NekoGo Core for this connection", choice.Reason))
 	}
 	// Elevation pre-flight (Windows): the TUN inbound creates a Wintun
 	// adapter and the SNI spoof engine loads WinDivert — both need an
@@ -1640,9 +1640,21 @@ func (a *App) TestProfile(id string, timeoutMs int) (*TestResult, error) {
 	}
 	settings := a.store.GetSettings()
 	url := resolveTestURL(&p, settings)
+	// Spoof probes need the same elevation gate as Connect and the SNI
+	// tab's Start: WinDivert is a kernel driver, so an unelevated engine
+	// exits with "Access denied (code 5)" in about a second. Report the
+	// actionable message those paths already use instead of a raw driver
+	// error in the row tooltip.
+	if probe := spoofProbeProfile(&p, settings); spoofConnectEnabled(probe, settings) && guiUnelevated() {
+		res := &TestResult{LatencyMs: -1, Error: spoofRequiresAdminMessage}
+		a.emitLog("gui", "warn", fmt.Sprintf("Test %q: %s", p.Name, res.Error))
+		return res, nil
+	}
 	res, err := a.cores.EphemeralURLTest(&p, settings, url, timeoutMs, probeOwnerProxies)
 	if err != nil {
-		return &TestResult{LatencyMs: -1, Error: err.Error()}, nil
+		res := &TestResult{LatencyMs: -1, Error: err.Error()}
+		a.emitLog("gui", "warn", fmt.Sprintf("Test %q: %s", p.Name, res.Error))
+		return res, nil
 	}
 	if res != nil && res.Error == "" && res.LatencyMs >= 0 {
 		// BUG-021: a sub-ms success measures 0 ms, which encoding/json
@@ -1659,6 +1671,13 @@ func (a *App) TestProfile(id string, timeoutMs int) (*TestResult, error) {
 		}); err != nil {
 			a.emitLog("gui", "error", fmt.Sprintf("Test: save latency failed: %v", err))
 		}
+	}
+	if res == nil || res.Error != "" || res.LatencyMs < 0 {
+		msg := "failed"
+		if res != nil && res.Error != "" {
+			msg = res.Error
+		}
+		a.emitLog("gui", "warn", fmt.Sprintf("Test %q: %s", p.Name, msg))
 	}
 	return res, nil
 }
@@ -2705,7 +2724,7 @@ type versionCache struct {
 
 // --- About diagnostics ---
 
-// CoreVersion runs "<resolved nekobox_core path> sing-box version" and
+// CoreVersion runs "<resolved nekogo_core path> sing-box version" and
 // returns the first non-empty stdout line ("" on any error). Only
 // non-empty results are cached per resolved core path (BUG-015: a
 // transient failure retries on the next call); changing corePath in
@@ -2886,7 +2905,7 @@ func (a *App) RuntimeInfo() map[string]string {
 
 // runVersionQuery runs bin with args, kills it after 3 seconds, and parses
 // the first non-empty stdout line. Returns "" on any error (callers show
-// "unknown"). Stdout only: nekobox_core logs to stderr on every launch.
+// "unknown"). Stdout only: nekogo_core logs to stderr on every launch.
 func runVersionQuery(bin string, args ...string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()

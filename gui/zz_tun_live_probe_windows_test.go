@@ -97,7 +97,7 @@ func TestZZTunLiveProbe(t *testing.T) {
 		r.say("NOTE: rerun from an elevated shell for the routing and DNS stages below.")
 	}
 
-	core, err := filepath.Abs(filepath.Join("build", "bin", "nekobox_core.exe"))
+	core, err := filepath.Abs(filepath.Join("build", "bin", "nekogo_core.exe"))
 	if err != nil {
 		t.Fatal(err)
 	}

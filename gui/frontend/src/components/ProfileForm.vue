@@ -77,7 +77,7 @@ import Icon from './Icon.vue'
 import PickSelect from './PickSelect.vue'
 
 const coreOptions = [
-  { value: '0', label: 'sing-box (nekobox_core)' },
+  { value: '0', label: 'sing-box (nekogo_core)' },
   { value: '1', label: 'xray' },
   { value: '3', label: 'mihomo (Clash Meta)' },
 ]

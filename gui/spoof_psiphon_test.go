@@ -147,7 +147,7 @@ func TestSpoofPsiphonChainRendering(t *testing.T) {
 // to the real core's `check`, catching a route/inbound schema regression
 // the JSON assertions above cannot see. Skips without the built core.
 func TestSpoofPsiphonChainPassesCoreCheck(t *testing.T) {
-	core := filepath.Join("build", "bin", "nekobox_core.exe")
+	core := filepath.Join("build", "bin", "nekogo_core.exe")
 	if _, err := os.Stat(core); err != nil {
 		t.Skipf("missing %s", core)
 	}

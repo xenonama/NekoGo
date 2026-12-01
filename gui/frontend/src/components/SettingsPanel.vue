@@ -914,10 +914,10 @@ const tabs: TabDef[] = [
     rows: [
       {
         key: 'core', icon: 'gear', title: 'Core engine',
-        sub: 'Applies on reconnect. Raw outbounds keep their required core; unsupported protocols use NekoBox Core. TUN remains sing-box-only.',
+        sub: 'Applies on reconnect. Raw outbounds keep their required core; unsupported protocols use NekoGo Core. TUN remains sing-box-only.',
         kind: 'select', field: 'coreEngine',
         options: [
-          { value: 'custom', label: 'NekoBox Core' },
+          { value: 'custom', label: 'NekoGo Core' },
           { value: 'upstream', label: 'sing-box' },
           { value: 'xray', label: 'Xray' },
           { value: 'mihomo', label: 'Mihomo' },
@@ -934,7 +934,7 @@ const tabs: TabDef[] = [
       { key: 'auto', icon: 'power', title: 'Auto-connect', sub: 'Connect last profile on launch', kind: 'toggle', field: 'autoConnect' },
       { key: 'sysproxy', icon: 'globe', title: 'System proxy on connect', sub: 'Point the OS proxy at NekoGo in proxy mode — ignored in TUN mode (including the SNI spoof + Psiphon chain), where TUN carries all traffic', kind: 'toggle', field: 'systemProxy' },
       { key: 'spoof', icon: 'shield', title: 'SNI spoofing', sub: 'Run the spoof engine for SNI Spoofing profiles. Off = dial their own address with the normal transport (e.g. your own 127.0.0.1 tunnel).', kind: 'toggle', field: 'spoofEnabled' },
-      { key: 'spoofxray', icon: 'layers', title: 'Xray for SNI spoofing', sub: 'Run SNI spoofing connects on the Xray transport instead of the NekoBox Core (applies on reconnect). The SNI spoof + Psiphon chain stays on sing-box: its TUN inbound exists there only.', kind: 'toggle', field: 'spoofXray' },
+      { key: 'spoofxray', icon: 'layers', title: 'Xray for SNI spoofing', sub: 'Run SNI spoofing connects on the Xray transport instead of the NekoGo Core (applies on reconnect). The SNI spoof + Psiphon chain stays on sing-box: its TUN inbound exists there only.', kind: 'toggle', field: 'spoofXray' },
       { key: 'testurl', icon: 'bolt', title: 'Test URL', sub: 'Latency probe target (empty = default)', kind: 'text', field: 'testUrl' },
     ],
   },

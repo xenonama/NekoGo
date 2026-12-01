@@ -15,7 +15,7 @@
     <!-- Card 2 — Version stats. The bottom-right app card shows the same
          app version; this adds the engines, all read from the backend so
          neither place can drift from the running build. sing-box and
-         NekoBox are separate rows because they are separate binaries:
+         NekoGo Core are separate rows because they are separate binaries:
          the fork is stamped with the NekoGo build version, so only the
          official sing-box.exe reports a sing-box version. The versions
          show in both modes, trimmed to the number a report asks for; the

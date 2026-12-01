@@ -9,7 +9,7 @@ import (
 type CoreType int
 
 const (
-	// CoreSingBox runs the profile with nekobox_core (sing-box engine).
+	// CoreSingBox runs the profile with nekogo_core (sing-box engine).
 	CoreSingBox CoreType = iota
 	// CoreXray runs the profile with xray.exe (Xray-core).
 	CoreXray
@@ -333,7 +333,7 @@ type Settings struct {
 	ActiveProfileID string `json:"activeProfileId"` // last used profile
 	XrayAPIAddress  string `json:"xrayApiAddress"`  // e.g. 127.0.0.1:10085
 	SingBoxRPCAddr  string `json:"singboxRpcAddr"`  // e.g. 127.0.0.1 (port auto)
-	CorePath        string `json:"corePath"`        // custom core override (nekobox_core.exe only)
+	CorePath        string `json:"corePath"`        // custom core override (nekogo_core.exe only)
 	// UpstreamCorePath is the dedicated override for the OFFICIAL
 	// sing-box CLI (sing-box.exe). It is never shared with CorePath: the
 	// two engines are separate binaries and must never resolve to each
@@ -345,7 +345,7 @@ type Settings struct {
 	// override: the binaries are separate and must not resolve to each
 	// other's file.
 	MihomoPath string `json:"mihomoPath,omitempty"`
-	// CoreEngine is the preferred core: custom (nekobox_core), upstream
+	// CoreEngine is the preferred core: custom (nekogo_core), upstream
 	// (official sing-box), xray, or mihomo. Unsupported protocols fall back
 	// to custom; raw outbound formats and SNI spoof keep their special routing.
 	CoreEngine string `json:"coreEngine,omitempty"`
@@ -430,7 +430,7 @@ type Settings struct {
 	// was already there and says which one it dropped.
 	SpoofTor bool `json:"spoofTor,omitempty"`
 	// SpoofXray runs a plain CoreSpoof connect on the Xray transport
-	// instead of sing-box (nekobox_core). The spoof engine stays the
+	// instead of sing-box (nekogo_core). The spoof engine stays the
 	// route; only the transport core changes. The SNI spoof + Psiphon
 	// chain is exempt: its TUN inbound exists only on sing-box.
 	SpoofXray bool `json:"spoofXray,omitempty"`

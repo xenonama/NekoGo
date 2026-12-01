@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -185,6 +186,26 @@ func shouldRescueDirectSpoofProfile(p *Profile, settings Settings) bool {
 		return false
 	}
 	return isDomainAddress(p.Address)
+}
+
+// spoofProbeProfile mirrors Connect's rescue rule for latency probes: a
+// stale sing-box import that Connect would convert to the spoof engine
+// (dead loopback port, or an eligible direct domain) must be measured
+// through that engine too. Testing its own address would either dial a
+// dead local port or take the DPI-blocked direct route, so the ping said
+// nothing about the path Connect actually uses. The stored profile is
+// never mutated — only the throwaway probe renders the copy as
+// CoreSpoof.
+func spoofProbeProfile(p *Profile, settings Settings) *Profile {
+	if p == nil || runtime.GOOS != "windows" {
+		return p
+	}
+	if !shouldRescueLoopbackProfile(p, settings) && !shouldRescueDirectSpoofProfile(p, settings) {
+		return p
+	}
+	clone := *p
+	clone.Core = CoreSpoof
+	return &clone
 }
 
 // resolveSNITarget returns the (CF IP, decoy SNI, remote port) triple

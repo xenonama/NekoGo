@@ -952,12 +952,6 @@ input.nb-field:not([type="checkbox"]):not([type="radio"]):focus {
 }
 .stg .nb-icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--accent); }
 
-/* Routing guidance stays in the page flow; only its wide table scrolls. */
-.routing-rules { min-width: 0; overflow: hidden; }
-.routing-rules p, .routing-rules li { overflow-wrap: anywhere; }
-.routing-rules code { white-space: normal; overflow-wrap: anywhere; }
-.routing-rules-scroll { max-width: 100%; overflow-x: auto; }
-
 /* ---------- Console tab (Traffic + Logs) ---------- */
 .console-tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; flex: 0 0 auto; min-width: 0; }
 .console-fill { display: flex; flex-direction: column; flex: 0 0 auto; min-width: 0; }

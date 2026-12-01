@@ -688,7 +688,7 @@ func upstreamUnsupportedReason(p *Profile) string {
 
 // isOfficialSingBoxName reports whether [p] names the official sing-box
 // CLI by file name. The name is what tells the two engines apart: the
-// custom core is nekobox_core.exe, the official CLI sing-box.exe, and a
+// custom core is nekogo_core.exe, the official CLI sing-box.exe, and a
 // setting pointing at the wrong one must fail instead of launching it.
 func isOfficialSingBoxName(p string) bool {
 	base := strings.ToLower(filepath.Base(strings.TrimSpace(p)))

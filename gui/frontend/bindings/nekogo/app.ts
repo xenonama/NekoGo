@@ -294,7 +294,7 @@ export function Connect(id: string): $CancellablePromise<void> {
 }
 
 /**
- * CoreVersion runs "<resolved nekobox_core path> sing-box version" and
+ * CoreVersion runs "<resolved nekogo_core path> sing-box version" and
  * returns the first non-empty stdout line ("" on any error). Only
  * non-empty results are cached per resolved core path (BUG-015: a
  * transient failure retries on the next call); changing corePath in

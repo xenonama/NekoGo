@@ -261,7 +261,7 @@ export enum CoreType {
     $zero = 0,
 
     /**
-     * CoreSingBox runs the profile with nekobox_core (sing-box engine).
+     * CoreSingBox runs the profile with nekogo_core (sing-box engine).
      */
     CoreSingBox = 0,
 
@@ -1166,7 +1166,7 @@ export class Settings {
     "singboxRpcAddr": string;
 
     /**
-     * custom core override (nekobox_core.exe only)
+     * custom core override (nekogo_core.exe only)
      */
     "corePath": string;
 
@@ -1192,7 +1192,7 @@ export class Settings {
     "mihomoPath"?: string;
 
     /**
-     * CoreEngine is the preferred core: custom (nekobox_core), upstream
+     * CoreEngine is the preferred core: custom (nekogo_core), upstream
      * (official sing-box), xray, or mihomo. Unsupported protocols fall back
      * to custom; raw outbound formats and SNI spoof keep their special routing.
      */
@@ -1348,7 +1348,7 @@ export class Settings {
 
     /**
      * SpoofXray runs a plain CoreSpoof connect on the Xray transport
-     * instead of sing-box (nekobox_core). The spoof engine stays the
+     * instead of sing-box (nekogo_core). The spoof engine stays the
      * route; only the transport core changes. The SNI spoof + Psiphon
      * chain is exempt: its TUN inbound exists only on sing-box.
      */
