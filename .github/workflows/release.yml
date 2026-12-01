@@ -236,8 +236,10 @@ jobs:
           if [[ "$VERSION" == *-* ]]; then
             args+=(--prerelease)
           fi
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" release-assets/* --clobber
-          else
+          if ! gh release view "$tag" >/dev/null 2>&1; then
             gh "${args[@]}"
           fi
+          # `gh release create` does not take assets here, so always upload.
+          # This runs for both new and pre-existing releases, which also makes
+          # re-runs repair a release that was created without assets.
+          gh release upload "$tag" release-assets/* --clobber
