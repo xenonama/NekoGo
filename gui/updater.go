@@ -929,8 +929,9 @@ func pickNekoGoAsset(assets []ghAsset) *ghAsset {
 }
 
 // forkCoreAssetNames are the release asset names accepted for the bundled
-// sing-box fork. New releases publish nekogo_core.exe; nekobox_core.exe is
-// kept as a one-transition alias so older updaters can still find the core.
+// sing-box fork. New releases publish only nekogo_core.exe; nekobox_core.exe
+// is accepted only so a release published before the rename can still be
+// read. Nothing publishes that old name anymore.
 var forkCoreAssetNames = []string{"nekogo_core.exe", "nekobox_core.exe"}
 
 // pickForkCoreAsset selects the bundled-core asset, preferring the new name

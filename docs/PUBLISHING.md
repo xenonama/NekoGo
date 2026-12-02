@@ -18,9 +18,9 @@ Names are matched case-insensitively. The NekoGo row accepts only the raw
 `nekogo.exe` asset; setup executables, portable archives, and similarly named
 files are not updater assets. There is no separate core updater row and no
 legacy GUI-installer row: the bundled sing-box fork travels with the NekoGo
-package. Its release asset is named `nekogo_core.exe`; during the rename
-transition the workflow also publishes a `nekobox_core.exe` alias, and the
-updater's asset matcher accepts either name; packages always install
+package. Its release asset is named `nekogo_core.exe`, and packages install
+that name. The updater still accepts the old `nekobox_core.exe` name from
+releases published before the rename, but new releases publish only
 `nekogo_core.exe`. Tor is runtime/diagnostics only and has no updater row.
 
 All rows except NekoGo resolve from their own upstream or data sources and
@@ -49,8 +49,7 @@ continue to use their independent sources.
 
 `.github/workflows/release.yml` is the preferred release path. It runs the
 existing `build.bat --yes` on `windows-latest`, collects the installer,
-portable ZIP, updater binaries (`nekogo.exe` and `nekogo_core.exe`, plus the
-transitional `nekobox_core.exe` alias), and
+portable ZIP, updater binaries (`nekogo.exe` and `nekogo_core.exe`), and
 `SHA256SUMS.txt`, then uploads a 14-day build artifact. `xray.exe` stays in
 each package's `bin\` folder and is not a standalone release asset. The
 release job attests provenance and creates or updates the GitHub release.
