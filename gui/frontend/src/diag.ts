@@ -34,6 +34,19 @@ async function orEmpty<T>(call: () => Promise<T>, fallback: T): Promise<T> {
   }
 }
 
+type EngineVersions = Omit<DiagVersions, 'app' | 'core'>
+
+// Engine version lines are session facts: a binary reports the same line
+// until it is replaced. Keeping them here means leaving and re-entering
+// About reuses the answer instead of running six backend queries and
+// flashing "Reading versions…" again. A core update drops the cache, so
+// the next visit still sees the new binary. (The Go side caches per path
+// too, but the IPC round-trips and the placeholder flash are frontend
+// work this removes.)
+let engineVersions: EngineVersions | null = null
+let engineRead: Promise<EngineVersions> | null = null
+let engineEpoch = 0
+
 /** Reads every version from the backend. The core queries are cached on
  *  the Go side and run in parallel here: each one spawns a binary with a
  *  3s kill, so six sequential calls could stall the card for 18s.
@@ -47,7 +60,7 @@ async function orEmpty<T>(call: () => Promise<T>, fallback: T): Promise<T> {
  *  aether is the engine that carries Tor (arti is linked into it) and
  *  Psiphon; an empty answer means the folder has no aether.exe, so no
  *  Aether profile and neither exit chain can run. */
-export async function collectVersions(f: DiagFacts): Promise<DiagVersions> {
+async function readEngineVersions(): Promise<EngineVersions> {
   const [singBox, nekoBox, xray, mihomo, aether, info] = await Promise.all([
     orEmpty(() => backend.upstreamSingBoxVersion(), ''),
     orEmpty(() => backend.coreVersion(), ''),
@@ -57,15 +70,56 @@ export async function collectVersions(f: DiagFacts): Promise<DiagVersions> {
     orEmpty(() => backend.runtimeInfo(), {} as Record<string, string>),
   ])
   return {
-    app: f.version || unknown,
     singBox: singBox || unknown,
     nekoBox: nekoBox || unknown,
     xray: xray || unknown,
     mihomo: mihomo || unknown,
     aether: aether || unknown,
     os: info['goos'] && info['goarch'] ? `${info['goos']}/${info['goarch']}` : unknown,
+  }
+}
+
+function mergeVersions(f: DiagFacts, engines: EngineVersions): DiagVersions {
+  return {
+    app: f.version || unknown,
+    ...engines,
     core: f.coreText || unknown,
   }
+}
+
+/** Drops the session cache after a core binary was replaced, so the next
+ *  About visit reads the new version instead of the old one. */
+export function invalidateVersionCache(): void {
+  engineEpoch++
+  engineVersions = null
+  engineRead = null
+}
+
+/** The cached rows for the given facts, available synchronously once the
+ *  first read has finished. About seeds its state from this on remount so
+ *  the card never falls back to the "Reading versions…" placeholder. */
+export function cachedVersions(f: DiagFacts): DiagVersions | null {
+  return engineVersions ? mergeVersions(f, engineVersions) : null
+}
+
+export async function collectVersions(f: DiagFacts): Promise<DiagVersions> {
+  if (engineVersions) return mergeVersions(f, engineVersions)
+  let pending = engineRead
+  if (!pending) {
+    const epoch = engineEpoch
+    pending = readEngineVersions().then(
+      (v) => {
+        if (epoch === engineEpoch) engineVersions = v
+        return v
+      },
+      (e) => {
+        if (epoch === engineEpoch) engineRead = null
+        throw e
+      },
+    )
+    engineRead = pending
+  }
+  return mergeVersions(f, await pending)
 }
 
 export function formatDiagText(v: DiagVersions): string {

@@ -117,6 +117,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { backend } from '../api'
+import { invalidateVersionCache } from '../diag'
 import Icon from './Icon.vue'
 import type { UpdatableComponent } from '../types'
 
@@ -321,6 +322,9 @@ async function updateOne(id: string): Promise<boolean> {
   syncProgressPolling()
   try {
     const row = await backend.updateComponent(id)
+    // About caches the engine version lines for the session; a replaced
+    // binary makes them stale, so drop the cache now.
+    invalidateVersionCache()
     cardMsg.value = {
       ...cardMsg.value,
       [id]: id === 'nekogo'

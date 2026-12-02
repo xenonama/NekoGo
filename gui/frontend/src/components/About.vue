@@ -94,14 +94,13 @@ import appIcon from '../assets/app.png'
 import { backend } from '../api'
 import { useSettingsStore } from '../stores/settings'
 import { useConnectionStore } from '../stores/connection'
-import { collectVersions, formatDiagText, versionStatRows, type DiagVersions } from '../diag'
+import { cachedVersions, collectVersions, formatDiagText, versionStatRows, type DiagVersions } from '../diag'
 import { copyText } from '../clipboard'
 
 const props = defineProps<{ version: string }>()
 const settings = useSettingsStore()
 const connection = useConnectionStore()
 
-const versions = ref<DiagVersions | null>(null)
 const copyState = ref<'' | 'ok' | 'fail'>('')
 const copyLabel = computed(() =>
   copyState.value === 'ok' ? 'Copied' : copyState.value === 'fail' ? 'Copy failed' : 'Copy diagnostics',
@@ -117,6 +116,13 @@ const coreText = computed(() =>
     : `${settings.settings.coreEngine || 'custom'} (idle)`,
 )
 
+// Re-entering this tab must not re-read versions: seed from the session
+// cache when there is one, so the card renders immediately instead of
+// flashing "Reading versions…". Only a replaced core clears it.
+const versions = ref<DiagVersions | null>(
+  cachedVersions({ version: props.version, coreText: coreText.value }),
+)
+
 const statRows = computed(() => {
   const v = versions.value
   if (!v) return []
@@ -129,6 +135,8 @@ async function loadVersions() {
 
 // About can mount before App.vue's version call resolves, and the engine
 // changes on connect/disconnect — neither may leave a stale card behind.
+// The engine lines come from diag.ts's session cache, so this only costs
+// backend calls on the first visit (or after a core update).
 watch([() => props.version, coreText], loadVersions, { immediate: true })
 
 async function copyDiag() {

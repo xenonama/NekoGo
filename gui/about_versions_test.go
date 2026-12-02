@@ -216,6 +216,36 @@ func TestVersionStatCopyKeepsEveryFact(t *testing.T) {
 	}
 }
 
+// TestVersionStatsAreReadOncePerSession: About is destroyed and recreated
+// on every tab switch, so its immediate watcher used to run six backend
+// queries each time even though a core's version line cannot change while
+// the app is running. The engine lines are cached for the session and
+// seeded synchronously on remount; replacing a core drops that cache so
+// the next visit still reports the new binary.
+func TestVersionStatsAreReadOncePerSession(t *testing.T) {
+	diag := readFrontendSrc(t, "diag.ts")
+	for _, want := range []string{
+		"let engineVersions: EngineVersions | null = null",
+		"export function cachedVersions(",
+		"export function invalidateVersionCache(",
+		"if (engineVersions) return mergeVersions(f, engineVersions)",
+	} {
+		if !strings.Contains(diag, want) {
+			t.Errorf("diag.ts has no %q: a tab switch would query the backend again", want)
+		}
+	}
+
+	about := readFrontendSrc(t, filepath.Join("components", "About.vue"))
+	if !strings.Contains(about, "cachedVersions({ version: props.version, coreText: coreText.value })") {
+		t.Error("About does not seed its rows from the session cache on remount")
+	}
+
+	updates := readFrontendSrc(t, filepath.Join("components", "UpdatesPanel.vue"))
+	if !strings.Contains(updates, "invalidateVersionCache()") {
+		t.Error("a core update does not drop the cached version lines")
+	}
+}
+
 // versionStatRowPlacement splits versionStatRows' labels into the ones
 // behind its `if (advanced)` branch and the ones Simple mode still sees.
 func versionStatRowPlacement(t *testing.T, diag string) (gated, always []string) {
