@@ -153,10 +153,11 @@ func installedXrayVersion(t *testing.T, a *App, path, line string) {
 
 // TestCheckXrayResolvesTheUpstreamRelease — the xray row follows
 // XTLS/Xray-core. The local banner (25.9.11) is OLDER than the Xray
-// release served here (26.11.9) and NEWER than the NekoGo app tag
-// (1.0.0-beta.5), so the row can only report an update by reading the
-// right repo. The nekogo row keeps following the app repo, which is
-// the point of the shared lookups map.
+// release served here (26.11.9) and NEWER than the NekoGo app tag,
+// so the row can only report an update by reading the right repo. The
+// nekogo row keeps following the app repo, which is the point of the
+// shared lookups map. The fake app tag is derived from VERSION so it
+// stays newer than this build across version bumps.
 func TestCheckXrayResolvesTheUpstreamRelease(t *testing.T) {
 	saveUpdateBaseURL(t)
 	if runtime.GOOS != "windows" {
@@ -166,6 +167,9 @@ func TestCheckXrayResolvesTheUpstreamRelease(t *testing.T) {
 	if name == "" {
 		t.Skip("no Xray Windows asset for " + runtime.GOARCH)
 	}
+	// A semver prerelease with an extra identifier ranks above the
+	// build's own VERSION, so the app row always has an update.
+	appTag := versionFileWant(t) + ".1"
 	xrayZip := makeXrayZipBytes(t, []byte("new-xray"))
 	srv := fakeXrayServer(t,
 		fakeRelease{tag: "v26.11.9", assets: map[string][]byte{
@@ -174,7 +178,7 @@ func TestCheckXrayResolvesTheUpstreamRelease(t *testing.T) {
 			// contains the zip's: a substring match takes it.
 			name + ".dgst": []byte("sha256-just-a-text-file"),
 		}, digests: map[string]string{name: "sha256:" + sha256Hex(xrayZip)}},
-		fakeRelease{tag: "1.0.0-beta.5", assets: map[string][]byte{
+		fakeRelease{tag: appTag, assets: map[string][]byte{
 			"nekogo.exe": []byte("portable-nekogo"),
 		}})
 	defer srv.Close()
@@ -212,7 +216,7 @@ func TestCheckXrayResolvesTheUpstreamRelease(t *testing.T) {
 		t.Fatalf("Current = %q, want the installed banner", xr.Current)
 	}
 	if xr.Latest != "v26.11.9" {
-		t.Fatalf("Latest = %q, want the XTLS tag; %q is the NekoGo app tag", xr.Latest, "1.0.0-beta.5")
+		t.Fatalf("Latest = %q, want the XTLS tag; %q is the NekoGo app tag", xr.Latest, appTag)
 	}
 	if !xr.UpdateAvail {
 		t.Fatalf("row = %+v, want UpdateAvail=true (25.9.11 is older than 26.11.9)", *xr)
@@ -221,8 +225,8 @@ func TestCheckXrayResolvesTheUpstreamRelease(t *testing.T) {
 		t.Fatalf("LastError = %q, want empty", xr.LastError)
 	}
 	// The app row must not drift with this change.
-	if app.Latest != "1.0.0-beta.5" || !app.UpdateAvail || app.LastError != "" {
-		t.Fatalf("nekogo row = %+v, want Latest=1.0.0-beta.5 UpdateAvail=true", *app)
+	if app.Latest != appTag || !app.UpdateAvail || app.LastError != "" {
+		t.Fatalf("nekogo row = %+v, want Latest=%s UpdateAvail=true", *app, appTag)
 	}
 }
 

@@ -2,7 +2,7 @@
 
 A fork of NekoBox with a completely new GUI (Go + Wails3 + Vue 3).
 
-Current version: **1.0.0-beta.4** (see the [changelog](#changelog)).
+Current version: **1.0.0-beta.5** (see the [changelog](#changelog)).
 
 ## Tech stack
 
@@ -106,6 +106,15 @@ test the include/exclude rules against a scratch output instead of
 replacing `source\`.
 
 ## Changelog
+
+### 1.0.0-beta.5
+
+- About → Version stats reads the engine versions once per session. Leaving
+  and re-entering the tab reuses the cached lines instead of firing six
+  backend queries and flashing "Reading versions…" again. The rows still
+  refresh when the app version or the selected/running core changes, and
+  installing a core update from Settings → Updates drops the cache so the
+  new binary is reported.
 
 ### 1.0.0-beta.4
 
