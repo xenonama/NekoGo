@@ -2,7 +2,7 @@
 
 A fork of NekoBox with a completely new GUI (Go + Wails3 + Vue 3).
 
-Current version: **1.0.0-beta.5** (see the [changelog](#changelog)).
+Current version: **1.0.0-beta.6** (see the [changelog](#changelog)).
 
 ## Tech stack
 
@@ -106,6 +106,19 @@ test the include/exclude rules against a scratch output instead of
 replacing `source\`.
 
 ## Changelog
+
+### 1.0.0-beta.6
+
+- Self-update reopens NekoGo with a visible window. The helper no longer
+  starts the updated app with `SW_HIDE`, which Win32 applied to the first
+  `ShowWindow` call, and the new build re-shows itself once at startup if an
+  older helper still launched it hidden. Updating from beta.5 therefore
+  recovers instead of leaving the app running invisibly.
+
+- Settings → Updates lists **NekoGo Core** (`nekogo_core.exe`) as its own row
+  next to NekoGo. It installs from the same release with the usual backup,
+  digest check, smoke verification and rollback, and shares one GitHub release
+  fetch with the NekoGo row.
 
 ### 1.0.0-beta.5
 

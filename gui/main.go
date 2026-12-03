@@ -141,6 +141,10 @@ func run() error {
 	})
 
 	instance.watchWindow(window)
+	// An older self-update helper starts the new build with SW_HIDE, which
+	// Win32 applies to the first ShowWindow and leaves the window invisible.
+	// Re-show it once the runtime is ready so that update still recovers.
+	selfHealHiddenLaunch(window)
 
 	// CASE A (beta.20): RegisterHook runs synchronously before the
 	// framework's internal destroy-listener; event.Cancel() aborts the
