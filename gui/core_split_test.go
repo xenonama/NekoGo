@@ -104,9 +104,9 @@ func TestCoreImageOwner(t *testing.T) {
 	cases := map[string]string{
 		`C:\app\sing-box.exe`:           "singbox",
 		`C:\app\SING-BOX.EXE`:           "singbox",
-		`C:\app\nekobox_core.exe`:       "nekobox",
-		`C:\app\nekogo_core.exe`:        "nekobox",
-		`C:\app\NEKOGO_CORE.EXE`:        "nekobox",
+		`C:\app\nekobox_core.exe`:       "nekogo_core",
+		`C:\app\nekogo_core.exe`:        "nekogo_core",
+		`C:\app\NEKOGO_CORE.EXE`:        "nekogo_core",
 		`C:\app\xray.exe`:               "xray",
 		`C:\app\aether.exe`:             "psiphon",
 		`C:\app\tor.exe`:                "tor",

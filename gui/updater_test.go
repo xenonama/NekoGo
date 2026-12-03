@@ -67,7 +67,7 @@ func newUpdaterTestApp(t *testing.T) *App {
 	return app
 }
 
-// TestListUpdatablesNoFiles — no DBs, no cores, no externals: 8 rows,
+// TestListUpdatablesNoFiles — no DBs, no cores, no externals: 9 rows,
 // empty Current, no panic, no network.
 func TestListUpdatablesNoFiles(t *testing.T) {
 	a := newUpdaterTestApp(t)
@@ -75,10 +75,10 @@ func TestListUpdatablesNoFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListUpdatables: %v", err)
 	}
-	if len(rows) != 8 {
-		t.Fatalf("got %d rows, want 8", len(rows))
+	if len(rows) != 9 {
+		t.Fatalf("got %d rows, want 9", len(rows))
 	}
-	want := map[string]bool{"geoip": true, "geosite": true, "singbox": true, "xray": true, "mihomo": true, "psiphon": true, "psiphon-servers": true, "nekogo": true}
+	want := map[string]bool{"geoip": true, "geosite": true, "singbox": true, "xray": true, "mihomo": true, "psiphon": true, "psiphon-servers": true, "nekogo_core": true, "nekogo": true}
 	for _, r := range rows {
 		if !want[r.ID] {
 			t.Fatalf("unexpected component %q", r.ID)
@@ -789,8 +789,8 @@ func TestCheckNekoGoRelease(t *testing.T) {
 	if got.LastError != "" {
 		t.Fatalf("LastError=%q, want empty", got.LastError)
 	}
-	if len(rows) != 8 {
-		t.Fatalf("selected check returned %d rows, want all 8", len(rows))
+	if len(rows) != 9 {
+		t.Fatalf("selected check returned %d rows, want all 9", len(rows))
 	}
 	found := false
 	for _, row := range rows {
@@ -853,6 +853,99 @@ func TestCheckNekoGoNoReleases(t *testing.T) {
 	}
 	if !strings.Contains(got.Notes, "No NekoGo release") {
 		t.Fatalf("Notes=%q, want no-release note", got.Notes)
+	}
+}
+
+func TestCheckNekoGoCoreRelease(t *testing.T) {
+	saveUpdateBaseURL(t)
+	srv := fakeForkServer(t, "v9.9.9", map[string][]byte{
+		"nekogo.exe":      []byte("nk"),
+		"nekogo_core.exe": []byte("core"),
+	})
+	defer srv.Close()
+	updateBaseURL["github-api"] = srv.URL
+	updateBaseURL["jsdelivr"] = srv.URL
+
+	a := newUpdaterTestApp(t)
+	if _, err := a.CheckUpdates([]string{"nekogo_core"}); err != nil {
+		t.Fatalf("CheckUpdates: %v", err)
+	}
+	got := updatableRow(t, a, "nekogo_core")
+	if got.Latest != "v9.9.9" {
+		t.Fatalf("Latest=%q, want v9.9.9", got.Latest)
+	}
+	if !got.UpdateAvail {
+		t.Fatal("UpdateAvail=false for a missing core, want true")
+	}
+	if got.LastError != "" {
+		t.Fatalf("LastError=%q, want empty", got.LastError)
+	}
+	// The core is its own row next to NekoGo; checking it must not check
+	// or overwrite the GUI row.
+	if row := updatableRow(t, a, "nekogo"); row.LastCheck != "" {
+		t.Fatalf("checking nekogo_core also checked nekogo at %s", row.LastCheck)
+	}
+}
+
+func TestCheckNekoGoCoreNoAsset(t *testing.T) {
+	saveUpdateBaseURL(t)
+	srv := fakeForkServer(t, "v9.9.9", map[string][]byte{
+		"nekogo.exe": []byte("nk"),
+	})
+	defer srv.Close()
+	updateBaseURL["github-api"] = srv.URL
+	updateBaseURL["jsdelivr"] = srv.URL
+
+	a := newUpdaterTestApp(t)
+	if _, err := a.CheckUpdates([]string{"nekogo_core"}); err != nil {
+		t.Fatalf("CheckUpdates: %v", err)
+	}
+	got := updatableRow(t, a, "nekogo_core")
+	if got.UpdateAvail {
+		t.Fatal("UpdateAvail=true without nekogo_core.exe")
+	}
+	if !strings.Contains(got.Notes, "nekogo_core.exe is not published") {
+		t.Fatalf("Notes=%q, want missing core asset note", got.Notes)
+	}
+}
+
+func TestUpdateNekoGoCoreInstalls(t *testing.T) {
+	saveUpdateBaseURL(t)
+	coreData := []byte("new-core-bytes")
+	srv := fakeForkServer(t, "v9.9.9", map[string][]byte{
+		"nekogo.exe":      []byte("nk"),
+		"nekogo_core.exe": coreData,
+	})
+	defer srv.Close()
+	updateBaseURL["github-api"] = srv.URL
+	updateBaseURL["jsdelivr"] = srv.URL
+
+	dest := filepath.Join(t.TempDir(), "bin", "nekogo_core.exe")
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dest, []byte("old-core"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := forkCoreInstallPathFn
+	forkCoreInstallPathFn = func() string { return dest }
+	t.Cleanup(func() { forkCoreInstallPathFn = oldPath })
+	stubExeVersion(t, "sing-box version 9.9.9")
+
+	a := newUpdaterTestApp(t)
+	row, err := a.UpdateComponent("nekogo_core")
+	if err != nil {
+		t.Fatalf("UpdateComponent: %v", err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil || !bytes.Equal(got, coreData) {
+		t.Fatalf("installed bytes = %q, %v", got, err)
+	}
+	if row == nil || row.ID != "nekogo_core" || row.Latest != "v9.9.9" || row.UpdateAvail {
+		t.Fatalf("row = %+v", row)
+	}
+	if _, err := os.Stat(dest + ".bak"); !os.IsNotExist(err) {
+		t.Fatalf("backup left behind after a successful install: %v", err)
 	}
 }
 

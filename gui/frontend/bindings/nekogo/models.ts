@@ -1986,7 +1986,7 @@ export class URLTestResult {
  */
 export class UpdatableComponent {
     /**
-     * "geoip" | "geosite" | "singbox" | "xray" | "mihomo" | "psiphon" | "psiphon-servers" | "nekogo"
+     * "geoip" | "geosite" | "singbox" | "xray" | "mihomo" | "psiphon" | "psiphon-servers" | "nekogo_core" | "nekogo"
      */
     "id": string;
     "name": string;

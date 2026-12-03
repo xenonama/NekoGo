@@ -580,9 +580,21 @@ func rollbackSelfUpdateTarget(target, backup string) error {
 	return nil
 }
 
+// selfUpdateRelaunchCommand builds the command that starts the updated GUI.
+//
+// It must NOT set SysProcAttr.HideWindow: Go maps that to
+// STARTF_USESHOWWINDOW with SW_HIDE, and Win32 applies that startup show
+// state to the process's FIRST ShowWindow call (the nCmdShow argument is
+// ignored for that call). Wails then calls ShowWindow(hwnd, SW_SHOW), which
+// would be overridden to SW_HIDE, leaving the relaunched app running with an
+// invisible window — exactly the "update closed and never came back" bug.
+// The target is built with -H windowsgui, so there is no console to hide.
+func selfUpdateRelaunchCommand(target string, args []string) *exec.Cmd {
+	return exec.Command(target, args...)
+}
+
 func relaunchSelfUpdateTarget(target string, args []string) error {
-	cmd := exec.Command(target, args...)
-	setHideWindow(cmd)
+	cmd := selfUpdateRelaunchCommand(target, args)
 	if err := cmd.Start(); err != nil {
 		return err
 	}

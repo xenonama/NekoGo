@@ -187,7 +187,7 @@ const downloadRetryCap = 20 * time.Second
 
 // UpdatableComponent is one row of the Updates panel.
 type UpdatableComponent struct {
-	ID           string `json:"id"` // "geoip" | "geosite" | "singbox" | "xray" | "mihomo" | "psiphon" | "psiphon-servers" | "nekogo"
+	ID           string `json:"id"` // "geoip" | "geosite" | "singbox" | "xray" | "mihomo" | "psiphon" | "psiphon-servers" | "nekogo_core" | "nekogo"
 	Name         string `json:"name"`
 	Current      string `json:"current"`
 	Latest       string `json:"latest"`
@@ -325,6 +325,7 @@ func (a *App) localUpdatables() []UpdatableComponent {
 	mhCurrent, mhNote := a.coreDisplayVersion("mihomo", a.MihomoVersion())
 	psCurrent, psNote := a.coreDisplayVersion("psiphon", a.AetherVersion())
 	psNote = a.psiphonTransportNote(psNote)
+	coreCurrent, coreNote := a.coreDisplayVersion("nekogo_core", a.CoreVersion())
 	out := []UpdatableComponent{
 		{ID: "geoip", Name: "GeoIP Database", Current: dataFileCurrent(geoPath)},
 		{ID: "geosite", Name: "GeoSite Rule-set", Current: dataFileCurrent(geoSitePath)},
@@ -333,6 +334,7 @@ func (a *App) localUpdatables() []UpdatableComponent {
 		{ID: "mihomo", Name: "mihomo Core (Clash Meta)", Current: mhCurrent, Notes: mhNote},
 		{ID: "psiphon", Name: "Aether", Current: psCurrent, Notes: psNote},
 		psiphonServersRow(),
+		{ID: "nekogo_core", Name: "NekoGo Core", Current: coreCurrent, Notes: coreNote},
 		{ID: "nekogo", Name: "NekoGo", Current: appVersionValue()},
 	}
 	if _, err := os.Stat(geoPath); err != nil {
@@ -715,6 +717,26 @@ type ghRelease struct {
 	Assets  []ghAsset `json:"assets"`
 }
 
+// forkReleaseCheck is the per-CheckUpdates-pass cache for the NekoGo
+// release. The nekogo and nekogo_core rows are two views of the same
+// release, so one GitHub request must serve both.
+type forkReleaseCheck struct {
+	once sync.Once
+	rel  *ghRelease
+	err  error
+}
+
+// forkRelease returns the NekoGo release for the current check pass,
+// fetching it once and sharing the result between the two rows.
+func (a *App) forkRelease() (*ghRelease, error) {
+	c := a.forkReleaseCheck
+	if c == nil {
+		return a.githubFirstRelease(forkOwnerRepo)
+	}
+	c.once.Do(func() { c.rel, c.err = a.githubFirstRelease(forkOwnerRepo) })
+	return c.rel, c.err
+}
+
 func (a *App) updateGet(rawURL string) (*http.Response, error) {
 	req, err := http.NewRequest("GET", rawURL, nil)
 	if err != nil {
@@ -952,6 +974,11 @@ func pickForkCoreAsset(assets []ghAsset) *ghAsset {
 func forkCoreInstallPath() string {
 	return filepath.Join(coreExeDir(), coreExeName(coreExeBase))
 }
+
+// forkCoreInstallPathFn is the destination the nekogo_core row installs to.
+// A variable so tests can redirect the install away from the shared
+// test-binary folder (production always uses forkCoreInstallPath).
+var forkCoreInstallPathFn = forkCoreInstallPath
 
 // normTag strips a leading "v" for comparison ("v1.14.1" vs "1.14.1").
 func normTag(tag string) string {
@@ -1469,7 +1496,7 @@ func (a *App) checkXray(c *UpdatableComponent) {
 }
 
 func (a *App) checkNekoGo(c *UpdatableComponent) {
-	rel, err := a.githubFirstRelease(forkOwnerRepo)
+	rel, err := a.forkRelease()
 	if err != nil {
 		if isNotFoundErr(err) || strings.Contains(err.Error(), "no releases published yet") {
 			c.UpdateAvail = false
@@ -1496,12 +1523,45 @@ func (a *App) checkNekoGo(c *UpdatableComponent) {
 	}
 }
 
+// checkNekoGoCore resolves the bundled nekogo_core row against the same
+// NekoGo release that ships the GUI. The core is built and tagged with the
+// app version, so the release tag is the core's latest version; the row's
+// Current is the core's own "sing-box version ..." banner (or a content
+// hash when the binary is unstamped), which coreUpdateNeeded can compare.
+func (a *App) checkNekoGoCore(c *UpdatableComponent) {
+	rel, err := a.forkRelease()
+	if err != nil {
+		if isNotFoundErr(err) || strings.Contains(err.Error(), "no releases published yet") {
+			c.UpdateAvail = false
+			c.Notes = "No NekoGo release published yet."
+			a.updateLog(c.ID, "info", fmt.Sprintf("[update:%s] source=%s latest=(none)", c.ID, forkOwnerRepo))
+			return
+		}
+		c.LastError = err.Error()
+		return
+	}
+	a.updateLog(c.ID, "info", fmt.Sprintf("[update:%s] source=%s latest=%s", c.ID, forkOwnerRepo, rel.TagName))
+	c.Latest = rel.TagName
+	asset := pickForkCoreAsset(rel.Assets)
+	if asset == nil {
+		c.UpdateAvail = false
+		c.Notes = "nekogo_core.exe is not published in this release"
+		return
+	}
+	if coreUpdateNeeded(c.Current, rel.TagName, asset) {
+		c.UpdateAvail = true
+	}
+}
+
 // CheckUpdates queries only the selected components and returns the merged
 // result. A nil selection checks every component for Go callers; an empty
 // non-nil selection checks none. Partial failures land in LastError.
 func (a *App) CheckUpdates(ids []string) ([]UpdatableComponent, error) {
 	a.updaterOpMu.Lock()
 	defer a.updaterOpMu.Unlock()
+	// The nekogo and nekogo_core rows read one shared release this pass.
+	a.forkReleaseCheck = &forkReleaseCheck{}
+	defer func() { a.forkReleaseCheck = nil }()
 	rows := a.localUpdatables()
 	known := make(map[string]bool, len(rows))
 	for _, row := range rows {
@@ -1547,6 +1607,8 @@ func (a *App) CheckUpdates(ids []string) ([]UpdatableComponent, error) {
 				a.checkPsiphon(c)
 			case "psiphon-servers":
 				a.checkPsiphonServers(c)
+			case "nekogo_core":
+				a.checkNekoGoCore(c)
 			case "nekogo":
 				a.checkNekoGo(c)
 			}
@@ -2217,6 +2279,16 @@ func (a *App) profileUsesCoreImage(id string, profile Profile, settings Settings
 			return false
 		}
 		path, err = a.upstreamCoreInstallPath()
+	case "nekogo_core":
+		if choice.Engine != "custom" {
+			return false
+		}
+		// A spoof chain with SpoofXray runs xray.exe instead of the bundled
+		// core, so replacing nekogo_core.exe must not stop that connection.
+		if choice.Profile.Core.IsSpoof() && settings.SpoofXray {
+			return false
+		}
+		path = forkCoreInstallPathFn()
 	case "xray":
 		if choice.Profile.Core.IsSpoof() {
 			if !settings.SpoofXray {
@@ -2380,7 +2452,7 @@ func coreImageOwner(path string) string {
 		return "singbox"
 	case strings.ToLower(coreExeName(coreExeBase)), strings.ToLower(coreExeBase),
 		strings.ToLower(coreExeName(legacyCoreExeBase)), strings.ToLower(legacyCoreExeBase):
-		return "nekobox"
+		return "nekogo_core"
 	case strings.ToLower(coreExeName("xray")):
 		return "xray"
 	case strings.ToLower(aetherExeName):
@@ -2780,6 +2852,65 @@ func selfUpdateUnusedPath(dir, pattern string) (string, error) {
 	return path, nil
 }
 
+// updateNekoGoCore installs the bundled sing-box fork (nekogo_core.exe)
+// from the NekoGo release. The asset is the raw executable, so it lands
+// directly in bin\ next to nekogo.exe with the same backup + smoke-verify
+// + rollback as the other engine rows. A connected profile that runs the
+// bundled core is disconnected first and reconnected afterwards.
+func (a *App) updateNekoGoCore() (*UpdatableComponent, error) {
+	rel, err := a.githubFirstRelease(forkOwnerRepo)
+	if err != nil {
+		return nil, err
+	}
+	asset := pickForkCoreAsset(rel.Assets)
+	if asset == nil {
+		return nil, fmt.Errorf("nekogo_core.exe not found in %s", rel.TagName)
+	}
+	dest := forkCoreInstallPathFn()
+	if owner := coreImageOwner(dest); owner != "" && owner != "nekogo_core" {
+		return nil, fmt.Errorf("NekoGo core update would overwrite %s, which belongs to the %s row", filepath.Base(dest), owner)
+	}
+	a.updateLog("nekogo_core", "info", fmt.Sprintf("[update:nekogo_core] installing %s from %s", asset.Name, rel.TagName))
+	a.setUpdaterTotal("nekogo_core", asset.Size)
+	data, err := a.downloadFile("nekogo_core", asset.BrowserDownloadURL)
+	if err != nil {
+		a.updateLog("nekogo_core", "error", "[update:nekogo_core] ERROR: "+err.Error())
+		return nil, err
+	}
+	if err := a.verifyDigest("nekogo_core", asset.Name, asset.Digest, data); err != nil {
+		a.updateLog("nekogo_core", "error", "[update:nekogo_core] ERROR: "+err.Error())
+		return nil, err
+	}
+	installed, installErr, reconnectErr := a.applyCoreImage("nekogo_core", dest, data, false, func() error {
+		return a.installExeWithBackup("nekogo_core", dest, data, "sing-box", "version")
+	})
+	if installErr != nil {
+		a.updateLog("nekogo_core", "error", "[update:nekogo_core] ERROR: "+installErr.Error())
+		return nil, installErr
+	}
+	if !installed {
+		a.updateLog("nekogo_core", "info", "[update:nekogo_core] already up to date (identical binary)")
+	}
+	a.invalidateCoreVersion("nekogo_core")
+	c := UpdatableComponent{ID: "nekogo_core", Latest: rel.TagName, UpdateAvail: false}
+	for _, base := range a.localUpdatables() {
+		if base.ID == "nekogo_core" {
+			c = base
+			break
+		}
+	}
+	c.Latest = rel.TagName
+	c.UpdateAvail = false
+	c.Notes = ""
+	if !installed {
+		c.Notes = "Already up to date"
+	}
+	if reconnectErr != nil {
+		c.Notes = "Updated, but reconnect failed: " + reconnectErr.Error()
+	}
+	return &c, nil
+}
+
 func (a *App) updateNekoGo() (*UpdatableComponent, error) {
 	rel, err := a.githubFirstRelease(forkOwnerRepo)
 	if err != nil {
@@ -2972,7 +3103,7 @@ func (a *App) currentCorePath(id string) string {
 				return p
 			}
 		}
-	case "nekobox":
+	case "nekobox", "nekogo_core":
 		if p, err := a.singbox.resolveCore(); err == nil {
 			return p
 		}
@@ -3010,7 +3141,7 @@ func (a *App) invalidateCoreVersion(id string) {
 		a.upstreamVer.mu.Lock()
 		a.upstreamVer.version = ""
 		a.upstreamVer.mu.Unlock()
-	case "nekobox":
+	case "nekobox", "nekogo_core":
 		a.coreVer.mu.Lock()
 		a.coreVer.version = ""
 		a.coreVer.mu.Unlock()
@@ -3071,6 +3202,8 @@ func (a *App) UpdateComponent(id string) (row *UpdatableComponent, err error) {
 		return a.updatePsiphon()
 	case "psiphon-servers":
 		return a.updatePsiphonServers()
+	case "nekogo_core":
+		return a.updateNekoGoCore()
 	case "nekogo":
 		return a.updateNekoGo()
 	default:

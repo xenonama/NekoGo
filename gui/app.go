@@ -43,11 +43,14 @@ type App struct {
 	updaterProxyEnabled bool
 	updaterContexts     map[string]context.Context
 	updaterCancels      map[string]context.CancelFunc
-	updaterHTTPOnce     sync.Once
-	updaterHTTPClient   *http.Client
-	cores               *CoreManager
-	singbox             *SingBoxManager
-	xray                *XrayManager
+	// forkReleaseCheck caches the NekoGo release for one CheckUpdates pass
+	// so the nekogo and nekogo_core rows share a single GitHub request.
+	forkReleaseCheck  *forkReleaseCheck
+	updaterHTTPOnce   sync.Once
+	updaterHTTPClient *http.Client
+	cores             *CoreManager
+	singbox           *SingBoxManager
+	xray              *XrayManager
 	// spoofMgr owns the sni-spoof.exe child process (CoreSpoof).
 	// Wired into cores via SetSpoofManager; the SNI tab drives it
 	// directly through the Spoof* bound methods below.
@@ -791,7 +794,7 @@ func (a *App) SaveSettings(s Settings) error {
 	if p := strings.TrimSpace(s.CorePath); p != "" && isOfficialSingBoxName(p) {
 		return fmt.Errorf("corePath points at the official sing-box CLI; that binary belongs in upstreamCorePath — corePath is the custom nekogo_core.exe")
 	}
-	if p := strings.TrimSpace(s.UpstreamCorePath); p != "" && coreImageOwner(p) == "nekobox" {
+	if p := strings.TrimSpace(s.UpstreamCorePath); p != "" && coreImageOwner(p) == "nekogo_core" {
 		return fmt.Errorf("upstreamCorePath points at the custom core; the official CLI belongs there — use corePath for the custom core")
 	}
 	// Chain Psiphon options (Chain tab, advanced mode): same BUG-019

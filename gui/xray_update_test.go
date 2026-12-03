@@ -367,7 +367,7 @@ func TestUpdateXrayRefusesAnotherRowsBinary(t *testing.T) {
 	}
 	setXrayPath(t, a, dest)
 	_, err := a.UpdateComponent("xray")
-	if err == nil || !strings.Contains(err.Error(), "belongs to the nekobox row") {
+	if err == nil || !strings.Contains(err.Error(), "belongs to the nekogo_core row") {
 		t.Fatalf("err = %v, want the cross-row overwrite refusal", err)
 	}
 	raw, err := os.ReadFile(dest)

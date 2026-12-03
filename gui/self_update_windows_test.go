@@ -516,6 +516,22 @@ func TestSelfUpdateDispatchPrecedesNormalStartup(t *testing.T) {
 	}
 }
 
+// The relaunched GUI must not inherit a hidden startup show state: Win32
+// applies STARTF_USESHOWWINDOW/SW_HIDE to the process's FIRST ShowWindow
+// call, so Wails' ShowWindow(SW_SHOW) would be ignored and the updated app
+// would keep an invisible window — the update looked like it never relaunched.
+func TestSelfUpdateRelaunchCommandShowsWindow(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "nekogo.exe")
+	cmd := selfUpdateRelaunchCommand(target, []string{"--connect", "profile-1"})
+	if cmd.SysProcAttr != nil && cmd.SysProcAttr.HideWindow {
+		t.Fatal("relaunch sets HideWindow, which forces the first ShowWindow to SW_HIDE")
+	}
+	want := []string{target, "--connect", "profile-1"}
+	if fmt.Sprint(cmd.Args) != fmt.Sprint(want) {
+		t.Fatalf("relaunch argv = %#v, want %#v", cmd.Args, want)
+	}
+}
+
 func TestSelfUpdateParentPIDValidation(t *testing.T) {
 	selfUpdateTestSeams(t)
 	plan, helper, job := selfUpdateFixture(t, []byte("new"), []byte("old"))
