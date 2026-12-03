@@ -211,6 +211,7 @@ type UpdatableComponent struct {
 
 type updaterRowState struct {
 	CheckEnabled     *bool  `json:"checkEnabled,omitempty"`
+	Current          string `json:"current,omitempty"`
 	Latest           string `json:"latest,omitempty"`
 	UpdateAvail      bool   `json:"updateAvail,omitempty"`
 	Notes            string `json:"notes,omitempty"`
@@ -305,6 +306,18 @@ func (a *App) updateLog(id, level, msg string) {
 
 // localUpdatables builds the rows from local state only.
 func (a *App) localUpdatables() []UpdatableComponent {
+	return a.localUpdatablesWithProbe(true)
+}
+
+// localUpdatablesCached builds the same rows without running any engine
+// binary. Settings → Updates lists from this on open so only the explicit
+// Check / Check and Update press probes installed cores; the last checked
+// Current value comes back from the persisted updater state.
+func (a *App) localUpdatablesCached() []UpdatableComponent {
+	return a.localUpdatablesWithProbe(false)
+}
+
+func (a *App) localUpdatablesWithProbe(probe bool) []UpdatableComponent {
 	dataDir := updaterDataDir()
 	geoPath := filepath.Join(dataDir, "GeoLite2-Country.mmdb")
 	// Report the copy the detector actually opened: the portable layout
@@ -316,16 +329,16 @@ func (a *App) localUpdatables() []UpdatableComponent {
 		}
 	}
 	geoSitePath := filepath.Join(dataDir, "geosite.dat")
-	sbCurrent := a.UpstreamSingBoxVersion()
+	sbCurrent := a.updatableCoreVersion(probe, &a.upstreamVer, a.UpstreamSingBoxVersion)
 	sbNote := ""
-	if sbCurrent == "" {
+	if probe && sbCurrent == "" {
 		sbNote = "Not installed — only the Upstream core engine needs it"
 	}
-	xrCurrent, xrNote := a.coreDisplayVersion("xray", a.XrayVersion())
-	mhCurrent, mhNote := a.coreDisplayVersion("mihomo", a.MihomoVersion())
-	psCurrent, psNote := a.coreDisplayVersion("psiphon", a.AetherVersion())
+	xrCurrent, xrNote := a.coreVersionDisplay(probe, "xray", a.updatableCoreVersion(probe, &a.xrayVer, a.XrayVersion))
+	mhCurrent, mhNote := a.coreVersionDisplay(probe, "mihomo", a.updatableCoreVersion(probe, &a.mihomoVer, a.MihomoVersion))
+	psCurrent, psNote := a.coreVersionDisplay(probe, "psiphon", a.updatableCoreVersion(probe, &a.aetherVer, a.AetherVersion))
 	psNote = a.psiphonTransportNote(psNote)
-	coreCurrent, coreNote := a.coreDisplayVersion("nekogo_core", a.CoreVersion())
+	coreCurrent, coreNote := a.coreVersionDisplay(probe, "nekogo_core", a.updatableCoreVersion(probe, &a.coreVer, a.CoreVersion))
 	out := []UpdatableComponent{
 		{ID: "geoip", Name: "GeoIP Database", Current: dataFileCurrent(geoPath)},
 		{ID: "geosite", Name: "GeoSite Rule-set", Current: dataFileCurrent(geoSitePath)},
@@ -344,6 +357,32 @@ func (a *App) localUpdatables() []UpdatableComponent {
 		out[1].Notes = "Not installed"
 	}
 	return out
+}
+
+// updatableCoreVersion reads a core version only when the caller asked for a
+// live probe; otherwise it returns the in-memory session cache and never
+// spawns the binary.
+func (a *App) updatableCoreVersion(probe bool, cache *versionCache, read func() string) string {
+	if probe {
+		return read()
+	}
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	return cache.version
+}
+
+// coreVersionDisplay is coreDisplayVersion for both paths. Without a probe a
+// missing/unknown line stays empty so overlayUpdaterStateLocked can restore
+// the value saved by the last real check; it must not hash an 80 MB core just
+// to render the panel.
+func (a *App) coreVersionDisplay(probe bool, id, line string) (current, note string) {
+	if !probe {
+		if line != "" && !strings.Contains(strings.ToLower(line), "unknown") {
+			return line, ""
+		}
+		return "", ""
+	}
+	return a.coreDisplayVersion(id, line)
 }
 
 // coreDisplayVersion turns a raw "<exe> version" line into the row's
@@ -488,6 +527,11 @@ func (a *App) overlayUpdaterStateLocked(rows []UpdatableComponent) {
 			if state.CheckEnabled != nil {
 				row.CheckEnabled = *state.CheckEnabled
 			}
+			// A cached list (panel open) runs no version probe; show the
+			// value the last real check saw instead of a blank cell.
+			if row.Current == "" && state.Current != "" {
+				row.Current = state.Current
+			}
 			row.Latest = state.Latest
 			row.CheckUnavailable = state.CheckUnavailable
 			if state.Latest != "" && state.CompletedLatest != state.Latest && updateNeeded(row.Current, state.Latest) {
@@ -514,7 +558,18 @@ func (a *App) overlayUpdaterStateLocked(rows []UpdatableComponent) {
 // ListUpdatables returns the current local state of every updatable
 // component (no network), including remembered checks and live progress.
 func (a *App) ListUpdatables() ([]UpdatableComponent, error) {
-	rows := a.localUpdatables()
+	return a.listUpdatables(a.localUpdatables())
+}
+
+// ListUpdatablesCached is the same list without probing installed engines.
+// Settings → Updates calls it when the tab opens: opening a settings page
+// must not run a check, and a cached Current from the last check is enough to
+// render the rows until the user presses Check or Check and Update.
+func (a *App) ListUpdatablesCached() ([]UpdatableComponent, error) {
+	return a.listUpdatables(a.localUpdatablesCached())
+}
+
+func (a *App) listUpdatables(rows []UpdatableComponent) ([]UpdatableComponent, error) {
 	a.updaterMu.Lock()
 	a.loadUpdaterStateLocked()
 	a.overlayUpdaterStateLocked(rows)
@@ -590,6 +645,9 @@ func (a *App) rememberUpdaterRows(rows []UpdatableComponent) {
 	now := time.Now().Format(time.RFC3339)
 	for _, row := range rows {
 		state := a.updaterRows[row.ID]
+		if row.Current != "" {
+			state.Current = row.Current
+		}
 		if row.CheckUnavailable {
 			if row.Latest != "" {
 				state.Latest = row.Latest

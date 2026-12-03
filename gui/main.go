@@ -49,6 +49,12 @@ func run() error {
 	}
 	defer instance.Close()
 
+	// The self-update helper cannot delete its own running image. Now that
+	// this instance owns startup, sweep the copy it left beside the exe.
+	if exe, err := os.Executable(); err == nil {
+		cleanupStaleSelfUpdateHelpers(filepath.Dir(exe))
+	}
+
 	// GC tuning: the GUI idles at ~35 MB RSS (measured) with a 1 s
 	// poll, so the default GOGC=100 collects more often than it needs
 	// to. A relaxed target trades a little RSS for less GC CPU, and the

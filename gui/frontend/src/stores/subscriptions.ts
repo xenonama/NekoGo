@@ -34,11 +34,14 @@ export const useSubscriptionsStore = defineStore('subscriptions', () => {
     refreshing.value = s
   }
 
-  async function addOrUpdate(url: string) {
+  async function addOrUpdate(url: string, name = '') {
     busy.value = true
     message.value = ''
     try {
-      const r = await backend.importLinks(url)
+      const trimmed = name.trim()
+      const r = trimmed
+        ? await backend.importLinksNamed(url, trimmed)
+        : await backend.importLinks(url)
       message.value = `Imported ${r.profiles.length} profiles, skipped ${r.invalid} invalid links.`
       await load()
       return r

@@ -9,7 +9,7 @@ Unicode true
 ; Fallback for a bare `makensis installer.nsi`; build.bat always passes
 ; /DAPP_VERSION from the VERSION file, so keep this in step with it.
 !ifndef APP_VERSION
-  !define APP_VERSION "1.0.0-beta.6"
+  !define APP_VERSION "1.0.0-beta.7"
 !endif
 ; VIProductVersion only accepts 4 plain numbers; build.bat derives this
 ; from the version tag ("1.0.0-beta.1" -> "1.0.0.0").

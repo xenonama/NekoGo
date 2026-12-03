@@ -1976,6 +1976,18 @@ func (a *App) saveImportedProfiles(candidates []Profile, known map[string]bool) 
 // ImportLinks parses pasted text, records subscription URLs, and saves all
 // new profiles (deduplicated against the existing store).
 func (a *App) ImportLinks(text string) (*LinkImportResult, error) {
+	return a.importLinks(text, "")
+}
+
+// ImportLinksNamed is ImportLinks with a display name for the subscription
+// feed(s) in text. The Subscription tab uses it so a feed can be named while
+// it is first pasted instead of only through Edit afterwards. An empty name
+// keeps the old host-as-name behavior.
+func (a *App) ImportLinksNamed(text, name string) (*LinkImportResult, error) {
+	return a.importLinks(text, strings.TrimSpace(name))
+}
+
+func (a *App) importLinks(text, name string) (*LinkImportResult, error) {
 	if !a.tryBeginImport() {
 		return nil, fmt.Errorf("another import is already running")
 	}
@@ -1996,7 +2008,7 @@ func (a *App) ImportLinks(text string) (*LinkImportResult, error) {
 		candidates = append(candidates, *p)
 	}
 	for _, su := range subs {
-		added, bad, err := a.importSubscription(su)
+		added, bad, err := a.importSubscription(su, name)
 		if err != nil {
 			invalid++
 			continue
@@ -2014,21 +2026,27 @@ func (a *App) ImportLinks(text string) (*LinkImportResult, error) {
 }
 
 // importSubscription fetches one URL, parses it, and records the subscription.
-func (a *App) importSubscription(rawURL string) ([]Profile, int, error) {
+// name, when non-empty, is the feed's display name; otherwise the URL host is
+// used as before.
+func (a *App) importSubscription(rawURL, name string) ([]Profile, int, error) {
 	lines, info, err := fetchSubscription(rawURL)
 	if err != nil {
 		a.emitLog("gui", "warn", "subscription "+subLabel(rawURL)+" failed: "+subFetchError(err))
 		return nil, 0, err
 	}
 	u := urlParseHost(rawURL)
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = u
+	}
 	// Record first, then group: the group is the FEED, and its display
 	// name is what the record carries. UpdateSubscriptions already stamps
 	// sub.Name, so stamping the host here meant that renaming a feed (a
 	// rename regroups the profiles it already imported) and refreshing it
 	// dropped the new nodes back into a second group named
 	// "provider.example.com" next to "My VPN".
-	a.recordSubscription(rawURL, u, info)
-	group := u
+	a.recordSubscription(rawURL, name, info)
+	group := name
 	if group == "" {
 		group = rawURL
 	}
@@ -2177,7 +2195,7 @@ func (a *App) EditSubscription(oldURL, newURL, name string) (*LinkImportResult, 
 				break
 			}
 		}
-		added, invalid, err := a.importSubscription(newURL)
+		added, invalid, err := a.importSubscription(newURL, "")
 		if err != nil {
 			return nil, err
 		}

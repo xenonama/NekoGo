@@ -44,6 +44,9 @@ var (
 	selfUpdateRelaunch           = relaunchSelfUpdateTarget
 	selfUpdateReplaceFile        = replaceSelfUpdateFile
 	selfUpdateWriteResult        = writeSelfUpdateResult
+	selfUpdateRemoveFile         = os.Remove
+	selfUpdateHelperCleanupTries = 10
+	selfUpdateHelperCleanupWait  = 100 * time.Millisecond
 )
 
 func init() {
@@ -83,6 +86,34 @@ func runSelfUpdateHelper(args []string) (bool, error) {
 		return handled, err
 	}
 	return true, applySelfUpdateJob(job)
+}
+
+// cleanupStaleSelfUpdateHelpers removes "<target>.helper-*.exe" images a
+// previous self-update left beside the executable. A running Windows image
+// cannot delete itself, so the helper's own deferred os.Remove always fails
+// and the relaunched GUI has to sweep the copy here. The helper may still be
+// exiting when that new process starts, hence the short retry. Best-effort:
+// a file that stays locked must never block startup.
+func cleanupStaleSelfUpdateHelpers(dir string) {
+	pattern := filepath.Join(dir, "."+selfUpdateExpectedTargetName+".helper-*.exe")
+	for attempt := 0; attempt < selfUpdateHelperCleanupTries; attempt++ {
+		paths, err := filepath.Glob(pattern)
+		if err != nil || len(paths) == 0 {
+			return
+		}
+		left := paths[:0]
+		for _, path := range paths {
+			if err := selfUpdateRemoveFile(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				left = append(left, path)
+			}
+		}
+		if len(left) == 0 {
+			return
+		}
+		if attempt+1 < selfUpdateHelperCleanupTries && selfUpdateHelperCleanupWait > 0 {
+			time.Sleep(selfUpdateHelperCleanupWait)
+		}
+	}
 }
 
 func applySelfUpdateJob(job string) (err error) {

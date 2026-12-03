@@ -240,6 +240,43 @@ func TestSettingsUpdatesUsesOneSelectiveCheck(t *testing.T) {
 	}
 }
 
+// Opening Settings → Updates lists the components from stored state only.
+// The engine probes belong to the explicit Check / Check and Update press;
+// if onMounted reaches either live method, the tab checks on open again.
+func TestSettingsUpdatesDoesNotCheckOnOpen(t *testing.T) {
+	src := readFrontendSrc(t, filepath.Join("components", "UpdatesPanel.vue"))
+
+	load := updatesAsyncFunction(t, src, "load")
+	if !strings.Contains(load, "backend.listUpdatablesCached()") {
+		t.Error("the open path does not use the cached row list")
+	}
+	for _, forbidden := range []string{"backend.listUpdatables()", "backend.checkUpdates("} {
+		if strings.Contains(load, forbidden) {
+			t.Errorf("opening the panel still calls %s", forbidden)
+		}
+	}
+
+	live := updatesAsyncFunction(t, src, "loadLive")
+	if !strings.Contains(live, "backend.listUpdatables()") {
+		t.Error("loadLive no longer refreshes the live Current value after an install")
+	}
+
+	mount := regexp.MustCompile(`(?s)onMounted\(\(\) => \{.*?\n\}\)`).FindString(src)
+	if mount == "" {
+		t.Fatal("UpdatesPanel no longer has an onMounted block")
+	}
+	for _, forbidden := range []string{"loadLive", "checkUpdates", "backend.listUpdatables()"} {
+		if strings.Contains(mount, forbidden) {
+			t.Errorf("onMounted still runs %q", forbidden)
+		}
+	}
+
+	update := updatesAsyncFunction(t, src, "updateOne")
+	if !strings.Contains(update, "await loadLive()") {
+		t.Error("a completed install does not refresh the live Current value")
+	}
+}
+
 func TestSettingsUpdatesOffersCancellationAndProxy(t *testing.T) {
 	src := readFrontendSrc(t, filepath.Join("components", "UpdatesPanel.vue"))
 	for _, want := range []string{

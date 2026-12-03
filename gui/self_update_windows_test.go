@@ -532,6 +532,97 @@ func TestSelfUpdateRelaunchCommandShowsWindow(t *testing.T) {
 	}
 }
 
+func TestCleanupStaleSelfUpdateHelpers(t *testing.T) {
+	oldName := selfUpdateExpectedTargetName
+	oldTries := selfUpdateHelperCleanupTries
+	oldWait := selfUpdateHelperCleanupWait
+	oldRemove := selfUpdateRemoveFile
+	t.Cleanup(func() {
+		selfUpdateExpectedTargetName = oldName
+		selfUpdateHelperCleanupTries = oldTries
+		selfUpdateHelperCleanupWait = oldWait
+		selfUpdateRemoveFile = oldRemove
+	})
+	selfUpdateExpectedTargetName = "nekogo.exe"
+	selfUpdateHelperCleanupTries = 4
+	selfUpdateHelperCleanupWait = time.Millisecond
+	selfUpdateRemoveFile = os.Remove
+
+	dir := t.TempDir()
+	write := func(name string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	helpers := []string{
+		write(".nekogo.exe.helper-1.exe"),
+		write(".nekogo.exe.helper-2.exe"),
+	}
+	kept := []string{
+		write("nekogo.exe"),
+		write(".nekogo.exe.new-3.exe"),
+		write(".nekogo.exe.helper-4.txt"),
+		write("helper-5.exe"),
+	}
+
+	cleanupStaleSelfUpdateHelpers(dir)
+
+	for _, path := range helpers {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("helper %s survived cleanup: %v", filepath.Base(path), err)
+		}
+	}
+	for _, path := range kept {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("cleanup removed unrelated %s: %v", filepath.Base(path), err)
+		}
+	}
+}
+
+func TestCleanupStaleSelfUpdateHelpersRetriesWhileHelperExits(t *testing.T) {
+	oldName := selfUpdateExpectedTargetName
+	oldTries := selfUpdateHelperCleanupTries
+	oldWait := selfUpdateHelperCleanupWait
+	oldRemove := selfUpdateRemoveFile
+	t.Cleanup(func() {
+		selfUpdateExpectedTargetName = oldName
+		selfUpdateHelperCleanupTries = oldTries
+		selfUpdateHelperCleanupWait = oldWait
+		selfUpdateRemoveFile = oldRemove
+	})
+	selfUpdateExpectedTargetName = "nekogo.exe"
+	selfUpdateHelperCleanupTries = 4
+	selfUpdateHelperCleanupWait = time.Millisecond
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, ".nekogo.exe.helper-9.exe")
+	if err := os.WriteFile(path, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	failures := 2
+	calls := 0
+	selfUpdateRemoveFile = func(name string) error {
+		calls++
+		if failures > 0 {
+			failures--
+			return errors.New("helper image is still running")
+		}
+		return os.Remove(name)
+	}
+
+	cleanupStaleSelfUpdateHelpers(dir)
+
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("helper survived after retry: %v", err)
+	}
+	if calls != 3 {
+		t.Fatalf("remove attempts = %d, want 3 (two locked, then success)", calls)
+	}
+}
+
 func TestSelfUpdateParentPIDValidation(t *testing.T) {
 	selfUpdateTestSeams(t)
 	plan, helper, job := selfUpdateFixture(t, []byte("new"), []byte("old"))

@@ -228,7 +228,7 @@ func TestVersionStatsAreReadOncePerSession(t *testing.T) {
 		"let engineVersions: EngineVersions | null = null",
 		"export function cachedVersions(",
 		"export function invalidateVersionCache(",
-		"if (engineVersions) return mergeVersions(f, engineVersions)",
+		"if (engineVersions && !hasUnknownEngines(engineVersions)) return mergeVersions(f, engineVersions)",
 	} {
 		if !strings.Contains(diag, want) {
 			t.Errorf("diag.ts has no %q: a tab switch would query the backend again", want)
@@ -243,6 +243,42 @@ func TestVersionStatsAreReadOncePerSession(t *testing.T) {
 	updates := readFrontendSrc(t, filepath.Join("components", "UpdatesPanel.vue"))
 	if !strings.Contains(updates, "invalidateVersionCache()") {
 		t.Error("a core update does not drop the cached version lines")
+	}
+}
+
+// TestVersionStatsRetryOnlyUnknownRows: a cached known version cannot change
+// while the app runs, so visiting About again must not re-run every core.
+// A row that said "unknown" may answer now (a core was installed, or the
+// first probe raced startup), so each unknown engine fact gets one retry —
+// and only that fact.
+func TestVersionStatsRetryOnlyUnknownRows(t *testing.T) {
+	diag := readFrontendSrc(t, "diag.ts")
+	collect := regexp.MustCompile(`(?s)export async function collectVersions\(.*?\n\}`).FindString(diag)
+	if collect == "" {
+		t.Fatal("diag.ts no longer exports collectVersions")
+	}
+	for _, want := range []string{
+		"if (engineVersions && !hasUnknownEngines(engineVersions)) return mergeVersions(f, engineVersions)",
+		"cached ? refreshUnknownEngines(cached) : readEngineVersions()",
+	} {
+		if !strings.Contains(collect, want) {
+			t.Errorf("collectVersions is missing %q", want)
+		}
+	}
+
+	refresh := regexp.MustCompile(`(?s)async function refreshUnknownEngines\(.*?\n\}`).FindString(diag)
+	if refresh == "" {
+		t.Fatal("diag.ts no longer defines refreshUnknownEngines")
+	}
+	for _, field := range []string{"singBox", "nekoBox", "xray", "mihomo", "aether", "os"} {
+		if !strings.Contains(refresh, "prev."+field+" === unknown") {
+			t.Errorf("refreshUnknownEngines does not gate %s on its unknown value", field)
+		}
+	}
+	for _, forbidden := range []string{"readEngineVersions(", "collectVersions(", "Promise.all(["} {
+		if strings.Contains(refresh, forbidden) {
+			t.Errorf("refreshUnknownEngines re-runs a full read via %q", forbidden)
+		}
 	}
 }
 

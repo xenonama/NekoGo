@@ -93,6 +93,46 @@ func TestListUpdatablesNoFiles(t *testing.T) {
 	}
 }
 
+// Opening Settings → Updates must not probe installed engines. The cached
+// list runs no version query, and the Current value shown comes from the last
+// real check that was persisted with the updater rows.
+func TestListUpdatablesCachedRestoresLastCheckWithoutProbing(t *testing.T) {
+	a := newUpdaterTestApp(t)
+	a.rememberUpdaterRows([]UpdatableComponent{{
+		ID: "xray", Name: "Xray Core", Current: "Xray 25.9.11", Latest: "v26.1.1",
+		UpdateAvail: true, LastCheck: "2026-11-27T10:00:00Z",
+	}})
+
+	old := exeVersionQuery
+	calls := 0
+	exeVersionQuery = func(string, ...string) string {
+		calls++
+		return "aether 9.9.9"
+	}
+	t.Cleanup(func() { exeVersionQuery = old })
+
+	rows, err := a.ListUpdatablesCached()
+	if err != nil {
+		t.Fatalf("ListUpdatablesCached: %v", err)
+	}
+	if calls != 0 {
+		t.Fatalf("opening the panel probed %d engine(s), want none", calls)
+	}
+	for _, row := range rows {
+		if row.ID != "xray" {
+			continue
+		}
+		if row.Current != "Xray 25.9.11" {
+			t.Fatalf("cached Current = %q, want the value remembered by the last check", row.Current)
+		}
+		if row.Latest != "v26.1.1" || !row.UpdateAvail {
+			t.Fatalf("cached check state lost: %+v", row)
+		}
+		return
+	}
+	t.Fatal("missing xray row")
+}
+
 // TestUpdateComponentUnknownID — unknown IDs error cleanly.
 func TestUpdaterProgressAndFoundNoticeSurviveRestart(t *testing.T) {
 	store, err := NewConfigStore(t.TempDir())

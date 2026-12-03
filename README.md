@@ -2,7 +2,7 @@
 
 A fork of NekoBox with a completely new GUI (Go + Wails3 + Vue 3).
 
-Current version: **1.0.0-beta.6** (see the [changelog](#changelog)).
+Current version: **1.0.0-beta.7** (see the [changelog](#changelog)).
 
 ## Tech stack
 
@@ -106,6 +106,23 @@ test the include/exclude rules against a scratch output instead of
 replacing `source\`.
 
 ## Changelog
+
+### 1.0.0-beta.7
+
+- Self-update no longer leaves `.nekogo.exe.helper-*.exe` copies beside the
+  app. The helper cannot delete its own running image, so the relaunched app
+  sweeps those files at startup.
+
+- The Subscription tab accepts an optional name next to the pasted link, so a
+  new feed is named as it is added instead of requiring Edit afterwards.
+
+- About → Version stats retries only the rows that showed `unknown` on an
+  earlier visit. Known versions stay cached until the binary is replaced,
+  which still invalidates the cache after a core update.
+
+- Settings → Updates renders the rows remembered by the last check when the
+  tab opens and probes no engine until **Check** or **Check and Update** is
+  pressed. A completed install refreshes the live version.
 
 ### 1.0.0-beta.6
 

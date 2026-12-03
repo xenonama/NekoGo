@@ -494,6 +494,18 @@ export function ImportLinks(text: string): $CancellablePromise<$models.LinkImpor
 }
 
 /**
+ * ImportLinksNamed is ImportLinks with a display name for the subscription
+ * feed(s) in text. The Subscription tab uses it so a feed can be named while
+ * it is first pasted instead of only through Edit afterwards. An empty name
+ * keeps the old host-as-name behavior.
+ */
+export function ImportLinksNamed(text: string, name: string): $CancellablePromise<$models.LinkImportResult | null> {
+    return $Call.ByID(2159129518, text, name).then(($result: any) => {
+        return $$createType15($result);
+    });
+}
+
+/**
  * IsConnectBusy reports whether a Connect (user, tray, or auto-connect)
  * is currently probing. Bound for the frontend and tray handlers.
  */
@@ -573,6 +585,18 @@ export function ListSubscriptions(): $CancellablePromise<$models.Subscription[]>
  */
 export function ListUpdatables(): $CancellablePromise<$models.UpdatableComponent[]> {
     return $Call.ByID(3240550730).then(($result: any) => {
+        return $$createType12($result);
+    });
+}
+
+/**
+ * ListUpdatablesCached is the same list without probing installed engines.
+ * Settings → Updates calls it when the tab opens: opening a settings page
+ * must not run a check, and a cached Current from the last check is enough to
+ * render the rows until the user presses Check or Check and Update.
+ */
+export function ListUpdatablesCached(): $CancellablePromise<$models.UpdatableComponent[]> {
+    return $Call.ByID(2635851556).then(($result: any) => {
         return $$createType12($result);
     });
 }

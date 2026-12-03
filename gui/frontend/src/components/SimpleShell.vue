@@ -42,8 +42,15 @@
         <template v-else-if="view === 'subscription'">
           <div class="nb-card nb-page">
             <h3>Subscription</h3>
-            <p class="muted">Import servers from a subscription link. Paste your URL below and press Add.</p>
+            <p class="muted">Import servers from a subscription link. Optionally name the feed, then paste your URL and press Add.</p>
             <div class="nb-sub-add">
+              <input
+                v-model="subName"
+                class="stg-text"
+                placeholder="Name (optional)"
+                aria-label="Subscription name"
+                @keydown.enter="importSub"
+              />
               <input
                 v-model="subUrl"
                 class="grow"
@@ -307,6 +314,7 @@ const editing = ref(false)
 const editingProfile = ref<Profile | null>(null)
 const settingsError = ref('')
 const subUrl = ref('')
+const subName = ref('')
 // Subscriptions live in the shared store so mode switches keep the
 // same feeds and in-flight state.
 const subsStore = useSubscriptionsStore()
@@ -543,8 +551,9 @@ async function importSub() {
   const url = subUrl.value
   if (!url.trim()) return
   try {
-    await subsStore.addOrUpdate(url)
+    await subsStore.addOrUpdate(url, subName.value)
     subUrl.value = ''
+    subName.value = ''
     await profiles.load()
   } catch { /* message already stored */ }
 }

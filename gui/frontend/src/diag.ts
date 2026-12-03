@@ -87,6 +87,52 @@ function mergeVersions(f: DiagFacts, engines: EngineVersions): DiagVersions {
   }
 }
 
+function hasUnknownEngines(v: EngineVersions): boolean {
+  return Object.values(v).some((value) => value === unknown)
+}
+
+/** Re-reads only the engine facts that came back unknown on an earlier
+ *  visit. A missing or transiently failing binary can answer later (an
+ *  update may have installed it, or the first probe may have raced
+ *  startup), while a known version line cannot change until the binary is
+ *  replaced — that is what invalidateVersionCache is for. */
+async function refreshUnknownEngines(prev: EngineVersions): Promise<EngineVersions> {
+  const next = { ...prev }
+  const jobs: Promise<void>[] = []
+  if (prev.singBox === unknown) {
+    jobs.push(orEmpty(() => backend.upstreamSingBoxVersion(), '').then((v) => {
+      if (v) next.singBox = v
+    }))
+  }
+  if (prev.nekoBox === unknown) {
+    jobs.push(orEmpty(() => backend.coreVersion(), '').then((v) => {
+      if (v) next.nekoBox = v
+    }))
+  }
+  if (prev.xray === unknown) {
+    jobs.push(orEmpty(() => backend.xrayVersion(), '').then((v) => {
+      if (v) next.xray = v
+    }))
+  }
+  if (prev.mihomo === unknown) {
+    jobs.push(orEmpty(() => backend.mihomoVersion(), '').then((v) => {
+      if (v) next.mihomo = v
+    }))
+  }
+  if (prev.aether === unknown) {
+    jobs.push(orEmpty(() => backend.aetherVersion(), '').then((v) => {
+      if (v) next.aether = v
+    }))
+  }
+  if (prev.os === unknown) {
+    jobs.push(orEmpty(() => backend.runtimeInfo(), {} as Record<string, string>).then((info) => {
+      if (info['goos'] && info['goarch']) next.os = `${info['goos']}/${info['goarch']}`
+    }))
+  }
+  await Promise.all(jobs)
+  return next
+}
+
 /** Drops the session cache after a core binary was replaced, so the next
  *  About visit reads the new version instead of the old one. */
 export function invalidateVersionCache(): void {
@@ -103,11 +149,12 @@ export function cachedVersions(f: DiagFacts): DiagVersions | null {
 }
 
 export async function collectVersions(f: DiagFacts): Promise<DiagVersions> {
-  if (engineVersions) return mergeVersions(f, engineVersions)
+  if (engineVersions && !hasUnknownEngines(engineVersions)) return mergeVersions(f, engineVersions)
   let pending = engineRead
   if (!pending) {
     const epoch = engineEpoch
-    pending = readEngineVersions().then(
+    const cached = engineVersions
+    pending = (cached ? refreshUnknownEngines(cached) : readEngineVersions()).then(
       (v) => {
         if (epoch === engineEpoch) engineVersions = v
         return v

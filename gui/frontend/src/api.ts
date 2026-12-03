@@ -192,6 +192,9 @@ export const backend = {
     Promise.resolve(App.SetStartOnBoot(enabled)),
   listUpdatables: () =>
     Promise.resolve(App.ListUpdatables()) as Promise<UpdatableComponent[]>,
+  /** Rows from stored state only: no engine probe, no network. */
+  listUpdatablesCached: () =>
+    Promise.resolve(App.ListUpdatablesCached()) as Promise<UpdatableComponent[]>,
   checkUpdates: (ids: string[]) =>
     Promise.resolve(App.CheckUpdates(ids)) as Promise<UpdatableComponent[]>,
   setUpdatableEnabled: (id: string, enabled: boolean) =>
@@ -208,6 +211,12 @@ export const backend = {
   },
   importLinks: async (text: string): Promise<LinkImportResult> => {
     const r = await App.ImportLinks(text)
+    if (!r) return { profiles: [], invalid: 0 }
+    return { profiles: (r.profiles ?? []) as unknown as Profile[], invalid: r.invalid ?? 0 }
+  },
+  /** Same as importLinks, with a display name for the subscription feed. */
+  importLinksNamed: async (text: string, name: string): Promise<LinkImportResult> => {
+    const r = await App.ImportLinksNamed(text, name)
     if (!r) return { profiles: [], invalid: 0 }
     return { profiles: (r.profiles ?? []) as unknown as Profile[], invalid: r.invalid ?? 0 }
   },

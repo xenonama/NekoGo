@@ -1,5 +1,6 @@
 <!-- Updates panel: manual per-component update checks + installs.
-      Hosted as the "Updates" tab of SettingsPanel. No auto-check. -->
+      Hosted as the "Updates" tab of SettingsPanel. No auto-check: opening
+      the tab reads stored rows only; Check / Check and Update probe. -->
 <template>
   <div class="upd">
     <div class="upd-top">
@@ -217,7 +218,21 @@ function recordLastCheck(rows: UpdatableComponent[], ids?: string[]) {
   if (checks.length) lastGlobalCheck.value = checks[checks.length - 1]
 }
 
+// Opening the tab must not check anything. This reads the rows (and the
+// Current value remembered by the last real check) without probing engines.
 async function load() {
+  try {
+    items.value = (await backend.listUpdatablesCached()) ?? []
+  } catch {
+    return
+  }
+  recordLastCheck(items.value)
+  syncProgressPolling()
+}
+
+// Only a user action (or a completed install) asks the backend to probe the
+// installed binaries again.
+async function loadLive() {
   try {
     items.value = (await backend.listUpdatables()) ?? []
   } catch {
@@ -342,7 +357,8 @@ async function updateOne(id: string): Promise<boolean> {
     cardOk.value = { ...cardOk.value, [id]: cancelled }
     return !cancelled
   } finally {
-    await load()
+    // The install replaced a binary: refresh the live Current value.
+    await loadLive()
     markBusy(id, false)
     syncProgressPolling()
   }
