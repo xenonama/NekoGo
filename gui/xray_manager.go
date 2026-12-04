@@ -966,15 +966,35 @@ func buildXrayStreamSettings(p *Profile) (map[string]any, error) {
 			if list := alpnList(p.ALPN); len(list) > 0 {
 				tls["alpn"] = list
 			}
+			if cs := strings.TrimSpace(p.CipherSuites); cs != "" {
+				// PattNG `cs=`: Xray parses this colon-separated list
+				// into tls.Config.CipherSuites. Some feeds pin it next
+				// to fp=unsafe to reproduce the expected ClientHello.
+				tls["cipherSuites"] = cs
+			}
 			s["tlsSettings"] = tls
 		}
 	}
-	frag, err := buildXrayFragment(p)
-	if err != nil {
+	if err := validateFinalMask(p); err != nil {
 		return nil, err
 	}
-	if frag != nil {
-		s["finalmask"] = frag
+	if raw := strings.TrimSpace(p.FinalMask); raw != "" {
+		// A link's own `fm=` blob: render it verbatim, preserving every
+		// pass (the F&F configs use two fragment masks and a maxSplit
+		// the single-fragment model cannot express).
+		var mask map[string]any
+		if err := json.Unmarshal([]byte(raw), &mask); err != nil {
+			return nil, fmt.Errorf("invalid finalMask JSON: %w", err)
+		}
+		s["finalmask"] = mask
+	} else {
+		frag, err := buildXrayFragment(p)
+		if err != nil {
+			return nil, err
+		}
+		if frag != nil {
+			s["finalmask"] = frag
+		}
 	}
 	switch valueOr(p.Network, "tcp") {
 	case "tcp", "raw":
@@ -991,6 +1011,18 @@ func buildXrayStreamSettings(p *Profile) (map[string]any, error) {
 		x := map[string]any{"path": valueOr(p.Path, "/")}
 		if p.Host != "" {
 			x["host"] = p.Host
+		}
+		if p.XHTTPMode != "" {
+			x["mode"] = p.XHTTPMode
+		}
+		if extra := strings.TrimSpace(p.XHTTPExtra); extra != "" {
+			// Raw JSON object: render every server knob verbatim so the
+			// imported config behaves exactly like the link author's.
+			var obj map[string]any
+			if err := json.Unmarshal([]byte(extra), &obj); err != nil {
+				return nil, fmt.Errorf("invalid xhttp extra JSON: %w", err)
+			}
+			x["extra"] = obj
 		}
 		s["xhttpSettings"] = x
 	case "httpupgrade":

@@ -15,14 +15,14 @@ import (
 //     (chrome, firefox, safari, ios, android, edge, 360, qq, random,
 //     randomized, randomizednoalpn, unsafe)
 //
-// Only the intersection is accepted: sing-box's chrome_* variants
-// have no xray equivalent (and vice versa for randomizednoalpn/
-// unsafe), and profiles can switch cores at any time. Anything
+// Only the intersection is accepted, plus "unsafe": xray's unsafe
+// means "no uTLS", which the sing-box builder reproduces by leaving
+// its utls block out (the Go TLS stack's own ClientHello). Anything
 // outside the list needs rawOutbound JSON. "none"/empty on the preset
 // keeps the legacy Fingerprint field (see profileFingerprint).
 var supportedFingerprints = []string{
 	"chrome", "firefox", "safari", "ios", "android",
-	"edge", "360", "qq", "random", "randomized",
+	"edge", "360", "qq", "random", "randomized", "unsafe",
 }
 
 // normalizeFingerprint lowercases and trims one fingerprint value.

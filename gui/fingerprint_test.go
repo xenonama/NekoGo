@@ -17,7 +17,8 @@ func TestValidateFingerprintValues(t *testing.T) {
 	}
 	for _, fp := range []string{
 		"chrome", "firefox", "safari", "ios", "android",
-		"edge", "360", "qq", "random", "randomized", "Chrome", "FIREFOX",
+		"edge", "360", "qq", "random", "randomized", "unsafe",
+		"Chrome", "FIREFOX", "UNSAFE",
 	} {
 		if err := validateProfileForSave(mk(fp, "")); err != nil {
 			t.Fatalf("fingerprint %q rejected: %v", fp, err)
@@ -26,7 +27,7 @@ func TestValidateFingerprintValues(t *testing.T) {
 			t.Fatalf("preset %q rejected: %v", fp, err)
 		}
 	}
-	for _, fp := range []string{"nope", "chrome_psk", "unsafe", "randomizednoalpn", "helloChrome_120"} {
+	for _, fp := range []string{"nope", "chrome_psk", "randomizednoalpn", "helloChrome_120"} {
 		if err := validateProfileForSave(mk(fp, "")); err == nil {
 			t.Fatalf("fingerprint %q saved without error, want failure", fp)
 		} else if !strings.Contains(strings.ToLower(err.Error()), "fingerprint") {

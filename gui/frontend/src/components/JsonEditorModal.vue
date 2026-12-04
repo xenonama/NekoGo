@@ -250,7 +250,7 @@ function validateDraft(
     const preset = String(p['tlsFingerprint'] ?? '').trim().toLowerCase()
     const legacy = String(p['fingerprint'] ?? '').trim().toLowerCase()
     const eff = preset !== '' && preset !== 'none' ? preset : legacy
-    const FPS = ['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized']
+    const FPS = ['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized', 'unsafe']
     if (eff !== '' && !FPS.includes(eff))
       return { ok: false, error: `fingerprint "${eff}" is not accepted by sing-box/xray (want one of ${FPS.join(', ')})` }
   }

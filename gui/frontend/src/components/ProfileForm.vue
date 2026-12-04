@@ -89,7 +89,7 @@ const protocolOptions = ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'ht
 const networkOptions = ['tcp', 'ws', 'grpc', 'xhttp', 'httpupgrade', 'quic'].map((v) => ({ value: v, label: v }))
 const tlsFingerprintOptions = [
   { value: '', label: 'none (use Fingerprint)' },
-  ...['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized']
+  ...['chrome', 'firefox', 'safari', 'ios', 'android', 'edge', '360', 'qq', 'random', 'randomized', 'unsafe']
     .map((v) => ({ value: v, label: v })),
 ]
 const tlsFragmentOptions = [

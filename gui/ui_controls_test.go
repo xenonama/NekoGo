@@ -64,6 +64,21 @@ func TestProxiesStatusMessagesAutoDismiss(t *testing.T) {
 	}
 }
 
+func TestProxiesDeleteUsesInAppConfirm(t *testing.T) {
+	// WebView2 renders the browser's confirm() as a "wails.localhost says"
+	// box. Every destructive row action must use the app's own modal.
+	table := withoutComments(readFrontendSrc(t, filepath.Join("components", "ProxiesTable.vue")))
+	for _, name := range []string{"removeOne", "deleteSelected", "deleteFailed"} {
+		body := fnBody(t, table, name)
+		if !strings.Contains(body, "confirmBox.ask({") {
+			t.Errorf("%s does not use the in-app confirmation dialog", name)
+		}
+		if strings.Contains(body, "confirm(") {
+			t.Errorf("%s still calls the browser confirm()", name)
+		}
+	}
+}
+
 func TestAppLogosCannotBeDragged(t *testing.T) {
 	imgTag := regexp.MustCompile(`(?s)<img\b[^>]*>`)
 	found := 0

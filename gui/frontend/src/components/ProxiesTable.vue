@@ -1384,7 +1384,13 @@ async function redetectCountry(id: string) {
 }
 
 async function removeOne(id: string) {
-  if (!confirm('Delete this profile?')) return
+  const accepted = await confirmBox.ask({
+    title: 'Delete profile',
+    body: 'Delete this profile?',
+    confirmLabel: 'Delete',
+    danger: true,
+  })
+  if (!accepted) return
   try {
     await profiles.remove(id)
     if (selectedIds.value.has(id)) {
@@ -1435,7 +1441,13 @@ async function runCtxItem(it: RowCtxItem): Promise<void> {
 async function deleteSelected() {
   const ids = [...selectedIds.value]
   if (ids.length === 0) return
-  if (!confirm(ids.length === 1 ? 'Delete the selected profile?' : `Delete ${ids.length} selected profiles?`)) return
+  const accepted = await confirmBox.ask({
+    title: 'Delete selected profiles',
+    body: ids.length === 1 ? 'Delete the selected profile?' : `Delete ${ids.length} selected profiles?`,
+    confirmLabel: 'Delete',
+    danger: true,
+  })
+  if (!accepted) return
   busy.value = true
   const failures: string[] = []
   let deleted = 0
@@ -1468,7 +1480,13 @@ const failedCount = computed(
 async function deleteFailed() {
   const ids = profiles.profiles.filter((p) => profiles.lastError[p.id]).map((p) => p.id)
   if (ids.length === 0) return
-  if (!confirm(`Delete ${ids.length} failed profiles?`)) return
+  const accepted = await confirmBox.ask({
+    title: 'Delete failed profiles',
+    body: `Delete ${ids.length} failed profile${ids.length === 1 ? '' : 's'}?`,
+    confirmLabel: 'Delete',
+    danger: true,
+  })
+  if (!accepted) return
   busy.value = true
   const failures: string[] = []
   let deleted = 0

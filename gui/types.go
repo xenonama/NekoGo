@@ -84,8 +84,17 @@ type Profile struct {
 	Flow           string `json:"flow,omitempty"` // xtls-rprx-vision, etc.
 	Path           string `json:"path,omitempty"` // ws/h2/grpc path or serviceName
 	Host           string `json:"host,omitempty"` // ws/h2 host header
-	ALPN           string `json:"alpn,omitempty"`
-	AllowInsecure  bool   `json:"allowInsecure,omitempty"`
+	// XHTTP transport knobs carried by PattNG/Xray links: `mode=`
+	// (auto/packet-up/stream-up/stream-one) and `extra=` (a raw JSON
+	// object of server knobs, rendered verbatim into xhttpSettings).
+	// Empty means the core default.
+	XHTTPMode  string `json:"xhttpMode,omitempty"`
+	XHTTPExtra string `json:"xhttpExtra,omitempty"`
+	// TLS cipher list from `cs=` (colon-separated, e.g.
+	// TLS_AES_256_GCM_SHA384:...). Rendered into Xray tlsSettings.
+	CipherSuites  string `json:"cipherSuites,omitempty"`
+	ALPN          string `json:"alpn,omitempty"`
+	AllowInsecure bool   `json:"allowInsecure,omitempty"`
 	// TLS fingerprint preset (chrome, firefox, safari, ios, android,
 	// edge, randomized, or "none"). Takes precedence over the legacy
 	// Fingerprint field; empty/"none" keeps legacy behavior.
@@ -97,6 +106,11 @@ type Profile struct {
 	TLSFragmentLen string `json:"tlsFragmentLen,omitempty"`
 	// Fragment interval in ms (xray finalmask delay upper bound).
 	TLSFragmentInt int `json:"tlsFragmentInt,omitempty"`
+	// Raw Xray finalmask JSON carried by PattNG-style `fm=` links. Xray
+	// renders it verbatim; the sing-box builder falls back to its boolean
+	// fragment flag (the mask has no sing-box equivalent). Empty when the
+	// link carried no finalmask.
+	FinalMask string `json:"finalMask,omitempty"`
 	// Mux (connection multiplexing): disabled when false. sing-box
 	// renders a multiplex block, xray a mux block (concurrency).
 	MuxEnabled bool `json:"muxEnabled,omitempty"`

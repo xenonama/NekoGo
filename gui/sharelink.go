@@ -59,6 +59,15 @@ func buildVmessLink(p *Profile) (string, error) {
 	if frag := strings.ToLower(strings.TrimSpace(p.TLSFragment)); frag != "" && frag != "off" {
 		return "", fmt.Errorf("vmess profile %q uses fragment, which has no vmess link format (use vless/trojan or raw JSON export)", p.Name)
 	}
+	if strings.TrimSpace(p.FinalMask) != "" {
+		return "", fmt.Errorf("vmess profile %q uses a finalmask, which has no vmess link format (use vless/trojan or raw JSON export)", p.Name)
+	}
+	if p.Network == "xhttp" && (strings.TrimSpace(p.XHTTPMode) != "" || strings.TrimSpace(p.XHTTPExtra) != "") {
+		return "", fmt.Errorf("vmess profile %q uses xhttp mode/extra, which has no vmess link format (use vless/trojan or raw JSON export)", p.Name)
+	}
+	if strings.TrimSpace(p.CipherSuites) != "" {
+		return "", fmt.Errorf("vmess profile %q pins TLS cipher suites, which has no vmess link format (use vless/trojan or raw JSON export)", p.Name)
+	}
 	if p.TLS {
 		if err := validateFingerprint(p); err != nil {
 			return "", err
@@ -111,6 +120,14 @@ func shareQuery(p *Profile, security string) url.Values {
 		if p.Host != "" {
 			q.Set("host", p.Host)
 		}
+		if p.Network == "xhttp" {
+			if p.XHTTPMode != "" {
+				q.Set("mode", p.XHTTPMode)
+			}
+			if p.XHTTPExtra != "" {
+				q.Set("extra", p.XHTTPExtra)
+			}
+		}
 	case "grpc":
 		if p.Path != "" {
 			q.Set("serviceName", p.Path)
@@ -136,6 +153,9 @@ func shareQuery(p *Profile, security string) url.Values {
 		if p.ALPN != "" {
 			q.Set("alpn", p.ALPN)
 		}
+		if cs := strings.TrimSpace(p.CipherSuites); cs != "" {
+			q.Set("cs", cs)
+		}
 	}
 	if p.RealityEnabled {
 		if p.RealityPubKey != "" {
@@ -152,8 +172,11 @@ func shareQuery(p *Profile, security string) url.Values {
 		q.Set("allowInsecure", "1")
 	}
 	// Fragment + mux (Streisand/v2rayNG URI convention — the exact
-	// reverse of the import.go parser, so links round-trip).
-	if frag := buildFragmentParam(p); frag != "" {
+	// reverse of the import.go parser, so links round-trip). A raw
+	// finalmask wins over the collapsed triple: it preserves every pass.
+	if fm := strings.TrimSpace(p.FinalMask); fm != "" {
+		q.Set("fm", fm)
+	} else if frag := buildFragmentParam(p); frag != "" {
 		q.Set("fragment", frag)
 	}
 	if mux := buildMuxParam(p); mux != "" {

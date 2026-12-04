@@ -581,6 +581,21 @@ export class Profile {
      * ws/h2 host header
      */
     "host"?: string;
+
+    /**
+     * XHTTP transport knobs carried by PattNG/Xray links: `mode=`
+     * (auto/packet-up/stream-up/stream-one) and `extra=` (a raw JSON
+     * object of server knobs, rendered verbatim into xhttpSettings).
+     * Empty means the core default.
+     */
+    "xhttpMode"?: string;
+    "xhttpExtra"?: string;
+
+    /**
+     * TLS cipher list from `cs=` (colon-separated, e.g.
+     * TLS_AES_256_GCM_SHA384:...). Rendered into Xray tlsSettings.
+     */
+    "cipherSuites"?: string;
     "alpn"?: string;
     "allowInsecure"?: boolean;
 
@@ -606,6 +621,14 @@ export class Profile {
      * Fragment interval in ms (xray finalmask delay upper bound).
      */
     "tlsFragmentInt"?: number;
+
+    /**
+     * Raw Xray finalmask JSON carried by PattNG-style `fm=` links. Xray
+     * renders it verbatim; the sing-box builder falls back to its boolean
+     * fragment flag (the mask has no sing-box equivalent). Empty when the
+     * link carried no finalmask.
+     */
+    "finalMask"?: string;
 
     /**
      * Mux (connection multiplexing): disabled when false. sing-box
@@ -721,10 +744,10 @@ export class Profile {
      * Creates a new Profile instance from a string or object.
      */
     static createFrom($$source: any = {}): Profile {
-        const $$createField32_0 = $$createType12;
+        const $$createField36_0 = $$createType12;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("aether" in $$parsedSource) {
-            $$parsedSource["aether"] = $$createField32_0($$parsedSource["aether"]);
+            $$parsedSource["aether"] = $$createField36_0($$parsedSource["aether"]);
         }
         return new Profile($$parsedSource as Partial<Profile>);
     }

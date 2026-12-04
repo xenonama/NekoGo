@@ -328,6 +328,25 @@ func TestCorePreferencePreservesSpoofAndRawFormats(t *testing.T) {
 	}
 }
 
+func TestFinalMaskForcesXrayRegardlessOfEngine(t *testing.T) {
+	fm := `{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","lengths":["0","104","1"],"delays":["0"]}}]}`
+	p := &Profile{
+		Protocol: "vless", Address: "188.114.98.0", Port: 443,
+		IDOrPassword: "u", Network: "xhttp", TLS: true,
+		ServerName: "fortuna.masynbazar.ru", FinalMask: fm,
+	}
+	for _, engine := range []string{"custom", "upstream", "xray", "mihomo"} {
+		choice, err := resolveProfileCore(p, Settings{CoreEngine: engine})
+		if err != nil {
+			t.Fatalf("resolveProfileCore(%q): %v", engine, err)
+		}
+		if choice.Profile.Core != CoreXray || choice.Engine != "xray" {
+			t.Fatalf("engine %q resolved a finalmask profile to core %s/engine %q, want xray/xray (the mask has no sing-box equivalent)",
+				engine, choice.Profile.Core, choice.Engine)
+		}
+	}
+}
+
 func TestCorePreferenceDoesNotFallbackOnStartFailure(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing-core")
 	logCh := make(chan LogEntry, 64)

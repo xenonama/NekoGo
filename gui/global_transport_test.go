@@ -76,6 +76,47 @@ func TestGlobalFragmentRenders(t *testing.T) {
 	}
 }
 
+// TestGlobalFragmentOverridesFinalMask: an imported `fm=` mask must not
+// win over the user's global fragment switch. The override clears the
+// stored mask so Xray renders the global triple instead.
+func TestGlobalFragmentOverridesFinalMask(t *testing.T) {
+	p := &Profile{Protocol: "vless", Address: "example.com", Port: 443,
+		IDOrPassword: "u", Network: "xhttp", TLS: true, ServerName: "example.com",
+		TLSFragment: "tlshello", TLSFragmentLen: "0-104",
+		FinalMask: `{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","lengths":["0","104"],"delays":["0"]}}]}`}
+	xraw, err := BuildXrayConfig(p, globalTestSettings(), "127.0.0.1:10085")
+	if err != nil {
+		t.Fatalf("BuildXrayConfig: %v", err)
+	}
+	var xdoc struct {
+		Outbounds []struct {
+			StreamSettings *struct {
+				Finalmask map[string][]struct {
+					Settings struct {
+						Packets string `json:"packets"`
+						Length  struct {
+							From int `json:"from"`
+							To   int `json:"to"`
+						} `json:"length"`
+						Delay struct {
+							To int `json:"to"`
+						} `json:"delay"`
+					} `json:"settings"`
+				} `json:"finalmask"`
+			} `json:"streamSettings"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal([]byte(xraw), &xdoc); err != nil {
+		t.Fatal(err)
+	}
+	fm := xdoc.Outbounds[0].StreamSettings.Finalmask["tcp"]
+	if len(fm) != 1 || fm[0].Settings.Packets != "1-3" ||
+		fm[0].Settings.Length.From != 30 || fm[0].Settings.Length.To != 40 ||
+		fm[0].Settings.Delay.To != 7 {
+		t.Fatalf("finalmask = %+v, want global 1-3/30-40/7 (stored fm overridden)", fm)
+	}
+}
+
 // TestGlobalFragmentOffKeepsPerProfile: with the switch off, a
 // fragment-less profile renders no fragment anywhere.
 func TestGlobalFragmentOffKeepsPerProfile(t *testing.T) {

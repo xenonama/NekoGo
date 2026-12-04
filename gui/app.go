@@ -568,6 +568,20 @@ func resolveProfileCore(p *Profile, settings Settings) (coreChoice, error) {
 	}
 
 	protocol := strings.ToLower(strings.TrimSpace(p.Protocol))
+	// A finalmask is an Xray stream setting with no sing-box (or
+	// mihomo) equivalent. The F&F links depend on it for their
+	// two-pass TLS-hello fragmentation, so a profile carrying one must
+	// run on Xray regardless of the global engine preference; running
+	// it anywhere else silently drops the mask and the connection
+	// fails.
+	if strings.TrimSpace(p.FinalMask) != "" && !p.Core.IsSpoof() {
+		if !xrayProtocols[protocol] {
+			return coreChoice{}, fmt.Errorf("protocol %q with a finalmask needs the xray core", protocol)
+		}
+		choice.Profile.Core = CoreXray
+		choice.Engine = "xray"
+		return choice, nil
+	}
 	supported := false
 	switch engine {
 	case "custom":
@@ -626,6 +640,22 @@ func validateProfileForSave(p Profile) error {
 		}
 		if err := validateFragment(&p); err != nil {
 			return err
+		}
+		if err := validateFinalMask(&p); err != nil {
+			return err
+		}
+		if p.Network == "xhttp" {
+			if extra := strings.TrimSpace(p.XHTTPExtra); extra != "" {
+				var obj map[string]any
+				if err := json.Unmarshal([]byte(extra), &obj); err != nil {
+					return fmt.Errorf("xhttpExtra: %w", err)
+				}
+			}
+			switch strings.ToLower(strings.TrimSpace(p.XHTTPMode)) {
+			case "", "auto", "packet-up", "stream-up", "stream-one":
+			default:
+				return fmt.Errorf("xhttpMode %q is not supported (use auto, packet-up, stream-up or stream-one)", p.XHTTPMode)
+			}
 		}
 		if err := validateFingerprint(&p); err != nil {
 			return err

@@ -99,6 +99,26 @@ func TestShareLinkVlessReality(t *testing.T) {
 	}
 }
 
+func TestShareLinkXHTTPModeExtraCipher(t *testing.T) {
+	extra := `{"scMaxEachPostBytes":"+1000000"}`
+	cs := "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
+	app, saved := shareTestApp(t, Profile{
+		Name: "xhttp ff", Address: "188.114.98.0", Port: 443,
+		Protocol: "vless", IDOrPassword: "uuid-x", Network: "xhttp", TLS: true,
+		ServerName: "fortuna.example", Fingerprint: "unsafe",
+		Path: "/", Host: "fortuna.example", ALPN: "h2",
+		XHTTPMode: "packet-up", XHTTPExtra: extra, CipherSuites: cs,
+	})
+	got := roundTrip(t, app, saved.ID)
+	if got.XHTTPMode != "packet-up" || got.XHTTPExtra != extra || got.CipherSuites != cs {
+		t.Fatalf("xhttp mode/extra/cs = %q/%q/%q, want packet-up/%q/%q",
+			got.XHTTPMode, got.XHTTPExtra, got.CipherSuites, extra, cs)
+	}
+	if got.Network != "xhttp" || got.Path != "/" || got.Host != "fortuna.example" {
+		t.Fatalf("xhttp transport = %q %q %q", got.Network, got.Path, got.Host)
+	}
+}
+
 func TestShareLinkTrojanWS(t *testing.T) {
 	app, saved := shareTestApp(t, Profile{
 		Name: "trojan ws", Address: "example.org", Port: 443,

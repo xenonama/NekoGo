@@ -462,8 +462,46 @@ func parseVlessTrojan(link string) (*Profile, error) {
 	if p.Host == "" {
 		p.Host = get("authority")
 	}
+	if p.Network == "xhttp" {
+		// xhttp mode and server knobs. mode=packet-up is the common
+		// PattNG value; extra carries scMaxEachPostBytes and friends.
+		// Keep extra as raw JSON so the Xray builder renders every knob
+		// (including the `+`-prefixed ones Xray itself ignores).
+		p.XHTTPMode = strings.TrimSpace(get("mode"))
+		if extra := strings.TrimSpace(get("extra")); extra != "" {
+			if !json.Valid([]byte(extra)) {
+				return nil, fmt.Errorf("invalid xhttp extra JSON: %q", extra)
+			}
+			p.XHTTPExtra = extra
+		}
+	}
+	// TLS cipher list (`cs=`), a colon-separated list Xray accepts in
+	// tlsSettings.cipherSuites. It rides every TLS profile that carries it.
+	p.CipherSuites = strings.TrimSpace(get("cs"))
 	p.ALPN = get("alpn")
 	p.AllowInsecure = linkFlag(get("allowinsecure")) || linkFlag(get("insecure")) || linkFlag(get("skip-cert-verify"))
+	// PattNG finalmask (`fm=`): a URL-encoded Xray finalmask JSON blob.
+	// It carries the F&F configs' two-pass TLS-hello fragmentation. Keep
+	// the raw mask for the Xray builder and map the first fragment pass
+	// onto the single-fragment fields so sing-box (and the profile
+	// editor) still sees fragmentation. finalmask is an Xray stream
+	// setting, so mark the profile for Xray; Connect still follows the
+	// global engine preference, where the sing-box builder falls back to
+	// its boolean fragment flag.
+	if fmRaw := strings.TrimSpace(get("fm")); fmRaw != "" {
+		if canonical, mode, length, iv, hasFragment, ok := parseFinalMaskParam(fmRaw); ok {
+			p.FinalMask = canonical
+			if hasFragment {
+				p.TLSFragment, p.TLSFragmentLen, p.TLSFragmentInt = mode, length, iv
+			}
+			// Keep an already auto-tagged spoof profile on its engine
+			// (spoof configs carry no fm today; this only avoids
+			// re-routing one that somehow does).
+			if !p.Core.IsSpoof() {
+				p.Core = CoreXray
+			}
+		}
+	}
 	// Fragment + mux (Streisand/v2rayNG URI convention):
 	// fragment=<packets>,<length>,<interval> (either part order),
 	// mux=<concurrency>, muxproto=<h2mux|smux|yamux>. A muxproto
@@ -756,9 +794,11 @@ func dedupeKey(p *Profile) string {
 		boolStr(p.RealityEnabled), p.RealityPubKey,
 		p.RealityShortID, p.RealitySpiderX,
 		p.Flow, p.Path, p.Host, p.ALPN,
+		p.XHTTPMode, p.XHTTPExtra, p.CipherSuites,
 		boolStr(p.AllowInsecure),
 		strconv.Itoa(p.AlterID),
 		p.TLSFragment, p.TLSFragmentLen, strconv.Itoa(p.TLSFragmentInt),
+		p.FinalMask,
 		boolStr(p.MuxEnabled), p.MuxProtocol, strconv.Itoa(p.MuxConcurrency),
 		// Aether settings are the identity of an aether link: two-hop links
 		// leave Address empty, so without this every such pair looked

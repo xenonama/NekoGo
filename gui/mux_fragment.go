@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
@@ -198,6 +199,202 @@ func parseMuxParam(val string) (int, error) {
 	return n, nil
 }
 
+// finalMaskTCPTypes are the TCP mask types the vendored Xray loader
+// understands (xray/infra/conf/transport_finalmask.go tcpmaskLoader).
+// A link whose `fm` carries any other type is imported without the mask
+// instead of being saved into a config the core refuses to start.
+var finalMaskTCPTypes = []string{"header-custom", "fragment", "sudoku", "xmc"}
+
+// parseFinalMaskParam decodes the PattNG/Xray `fm=` parameter: a
+// URL-decoded finalmask JSON object such as
+//
+//	{"tcp":[{"type":"fragment","settings":{"packets":"tlshello",...}}]}
+//
+// It returns compact JSON to store on the profile, and — when the mask
+// contains a TCP fragment — the single-fragment triple NekoGo models
+// (the first fragment mask, its lengths collapsed to a min-max range),
+// so the sing-box builder and the profile editor can show it. ok is
+// false for empty/malformed/unsupported input; the caller keeps the
+// profile either way because fm is optional link metadata.
+func parseFinalMaskParam(raw string) (canonical, mode, length string, interval int, hasFragment, ok bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil || doc == nil {
+		return
+	}
+	if tcpRaw, present := doc["tcp"]; present {
+		var masks []struct {
+			Type     string          `json:"type"`
+			Settings json.RawMessage `json:"settings"`
+		}
+		if err := json.Unmarshal(tcpRaw, &masks); err != nil {
+			return
+		}
+		for _, m := range masks {
+			if !containsFold(finalMaskTCPTypes, m.Type) {
+				// An unknown mask type would make Xray refuse the whole
+				// config; drop the optional mask instead.
+				return
+			}
+			if hasFragment || !strings.EqualFold(m.Type, "fragment") {
+				continue
+			}
+			if mMode, mLength, mInterval, fragOK := finalMaskFragmentTriple(m.Settings); fragOK {
+				mode, length, interval, hasFragment = mMode, mLength, mInterval, true
+			}
+		}
+	}
+	compact, err := json.Marshal(doc)
+	if err != nil {
+		return
+	}
+	canonical, ok = string(compact), true
+	return
+}
+
+// finalMaskFragmentTriple maps one Xray fragment mask's settings onto
+// NekoGo's single-fragment model. lengths is a per-fragment list; the
+// model has one range, so it collapses to min..max. delays likewise
+// collapse to the largest upper bound (TLSFragmentInt). Empty/invalid
+// settings yield false (the raw mask is still kept for Xray).
+func finalMaskFragmentTriple(settings json.RawMessage) (mode, length string, interval int, ok bool) {
+	if len(settings) == 0 {
+		return "", "", 0, false
+	}
+	var st struct {
+		Packets json.RawMessage   `json:"packets"`
+		Length  json.RawMessage   `json:"length"`
+		Lengths []json.RawMessage `json:"lengths"`
+		Delay   json.RawMessage   `json:"delay"`
+		Delays  []json.RawMessage `json:"delays"`
+	}
+	if err := json.Unmarshal(settings, &st); err != nil {
+		return "", "", 0, false
+	}
+	var packets string
+	if len(st.Packets) == 0 || json.Unmarshal(st.Packets, &packets) != nil {
+		return "", "", 0, false
+	}
+	packets = strings.ToLower(strings.TrimSpace(packets))
+	if packets != "tlshello" {
+		from, to, rangeOK := parsePacketsRange(packets)
+		if !rangeOK || from <= 0 || to < from {
+			return "", "", 0, false
+		}
+	}
+	lo, hi := -1, -1
+	addLength := func(raw json.RawMessage) bool {
+		from, to, rangeOK := jsonIntRange(raw)
+		if !rangeOK {
+			return false
+		}
+		if lo < 0 || from < lo {
+			lo = from
+		}
+		if hi < 0 || to > hi {
+			hi = to
+		}
+		return true
+	}
+	if len(st.Lengths) > 0 {
+		for _, r := range st.Lengths {
+			if !addLength(r) {
+				return "", "", 0, false
+			}
+		}
+	} else if len(st.Length) > 0 {
+		if !addLength(st.Length) {
+			return "", "", 0, false
+		}
+	} else {
+		return "", "", 0, false
+	}
+	if lo < 0 || hi <= 0 {
+		return "", "", 0, false
+	}
+	maxDelay := 0
+	addDelay := func(raw json.RawMessage) bool {
+		from, to, rangeOK := jsonIntRange(raw)
+		if !rangeOK {
+			return false
+		}
+		if from > maxDelay {
+			maxDelay = from
+		}
+		if to > maxDelay {
+			maxDelay = to
+		}
+		return true
+	}
+	if len(st.Delays) > 0 {
+		for _, r := range st.Delays {
+			if !addDelay(r) {
+				return "", "", 0, false
+			}
+		}
+	} else if len(st.Delay) > 0 {
+		if !addDelay(st.Delay) {
+			return "", "", 0, false
+		}
+	}
+	return packets, fmt.Sprintf("%d-%d", lo, hi), maxDelay, true
+}
+
+// jsonIntRange decodes an Xray Int32Range value: a string ("104",
+// "10-20") or a plain integer.
+func jsonIntRange(raw json.RawMessage) (int, int, bool) {
+	var s string
+	if err := json.Unmarshal(raw, &s); err == nil {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return 0, 0, false
+		}
+		return parsePacketsRange(s)
+	}
+	var n int
+	if err := json.Unmarshal(raw, &n); err == nil {
+		return n, n, true
+	}
+	return 0, 0, false
+}
+
+// validateFinalMask rejects an `fm` blob the Xray builder cannot load.
+// Only the TCP types the vendored core knows are accepted; the rest of
+// the object (udp, quicParams, unknown keys) is left to Xray's loader.
+func validateFinalMask(p *Profile) error {
+	if p == nil {
+		return nil
+	}
+	raw := strings.TrimSpace(p.FinalMask)
+	if raw == "" {
+		return nil
+	}
+	var doc map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
+		return fmt.Errorf("invalid finalMask JSON: %w", err)
+	}
+	if doc == nil {
+		return fmt.Errorf("invalid finalMask JSON: want an object")
+	}
+	if tcpRaw, present := doc["tcp"]; present {
+		var masks []struct {
+			Type string `json:"type"`
+		}
+		if err := json.Unmarshal(tcpRaw, &masks); err != nil {
+			return fmt.Errorf("invalid finalMask tcp list: %w", err)
+		}
+		for _, m := range masks {
+			if !containsFold(finalMaskTCPTypes, m.Type) {
+				return fmt.Errorf("unsupported finalMask tcp type %q: want one of %v", m.Type, finalMaskTCPTypes)
+			}
+		}
+	}
+	return nil
+}
+
 // buildFragmentParam renders the canonical `fragment=` share-link value
 // (packets-first order). Empty when fragment is disabled.
 func buildFragmentParam(p *Profile) string {
@@ -269,6 +466,9 @@ func applyGlobalTransportOverrides(p *Profile, s Settings) *Profile {
 	if p.RawOutbound == "" {
 		if s.FragmentEnabled {
 			out.TLSFragment, out.TLSFragmentLen, out.TLSFragmentInt = globalFragmentTriple(s)
+			// A stored finalmask would otherwise win in the xray
+			// builder, silently ignoring the global override.
+			out.FinalMask = ""
 		}
 		if s.FingerprintEnabled {
 			if fp := normalizeFingerprint(s.FingerprintValue); fp != "" {

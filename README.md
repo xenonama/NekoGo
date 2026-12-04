@@ -2,7 +2,7 @@
 
 A fork of NekoBox with a completely new GUI (Go + Wails3 + Vue 3).
 
-Current version: **1.0.0-beta.7** (see the [changelog](#changelog)).
+Current version: **1.0.0-beta.8** (see the [changelog](#changelog)).
 
 ## Tech stack
 
@@ -106,6 +106,26 @@ test the include/exclude rules against a scratch output instead of
 replacing `source\`.
 
 ## Changelog
+
+### 1.0.0-beta.8
+
+- PattNG/patterniha **F&F** configs import and connect. Their `fm=` finalmask
+  is kept verbatim for Xray (both TLS-hello fragment passes), and a profile
+  carrying one always runs on Xray regardless of the global engine choice, so
+  the mask is never silently dropped by sing-box.
+
+- xhttp links keep their `mode=`, raw `extra=` server knobs and `cs=` TLS
+  cipher list. Xray renders them in `xhttpSettings`/`tlsSettings`, sing-box
+  maps the supported knobs, and share-link export round-trips all three.
+
+- SNI-spoofing feeds also ship `type=xhttp` configs. They now auto-tag the
+  spoof core like the `type=ws` ones, so their latency tests no longer dial
+  the dead `127.0.0.1:40443` loopback port.
+
+- `fp=unsafe` is accepted (Xray "no uTLS"; sing-box omits its `utls` block).
+
+- Deleting one, selected or failed profiles uses the in-app confirmation
+  dialog instead of the WebView2 `confirm()` popup.
 
 ### 1.0.0-beta.7
 

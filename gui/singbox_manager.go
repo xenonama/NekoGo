@@ -1749,14 +1749,20 @@ func mapProfileToSingBoxOutbound(p *Profile) (map[string]any, error) {
 		}
 		tls := map[string]any{
 			"enabled": true, "server_name": valueOr(p.ServerName, p.Address),
-			"insecure": p.AllowInsecure, "utls": map[string]any{
-				"enabled": true, "fingerprint": profileFingerprint(p),
-			},
+			"insecure": p.AllowInsecure,
+		}
+		// xray's "unsafe" means "no uTLS"; sing-box has no such preset,
+		// so omit the utls block and let the Go TLS stack send its own
+		// ClientHello (the same effect).
+		if fp := profileFingerprint(p); fp != "unsafe" {
+			tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
 		}
 		// TLS hello fragmentation (sing-box OutboundTLSOptions
 		// fragment). Length/interval knobs have no sing-box outbound
 		// equivalent and are xray-only (see buildXrayFragment).
 		if frag := strings.ToLower(strings.TrimSpace(p.TLSFragment)); frag != "" && frag != "off" {
+			tls["fragment"] = true
+		} else if _, _, _, _, hasFragment, _ := parseFinalMaskParam(p.FinalMask); hasFragment {
 			tls["fragment"] = true
 		}
 		if list := alpnList(p.ALPN); len(list) > 0 {
@@ -1784,6 +1790,12 @@ func mapProfileToSingBoxOutbound(p *Profile) (map[string]any, error) {
 			if p.Host != "" {
 				t["host"] = p.Host
 			}
+			if mode := strings.TrimSpace(p.XHTTPMode); mode != "" {
+				t["mode"] = mode
+			}
+			if err := applySingBoxXHTTPExtra(t, p.XHTTPExtra); err != nil {
+				return nil, err
+			}
 		case "http", "httpupgrade":
 			// Both carry the vhost path/host; the renderer used to drop
 			// them, so the handshake went to "/" without a Host header.
@@ -1806,6 +1818,48 @@ func mapProfileToSingBoxOutbound(p *Profile) (map[string]any, error) {
 		base["multiplex"] = mux
 	}
 	return base, nil
+}
+
+// xhttpExtraSingBoxKeys maps Xray's `extra` object keys onto sing-box's
+// snake_case xhttp options. Only keys sing-box models are copied;
+// PattNG's `+`-prefixed marker keys are ignored by Xray too, so they are
+// dropped rather than rejected.
+var xhttpExtraSingBoxKeys = map[string]string{
+	"xPaddingBytes":        "x_padding_bytes",
+	"noGRPCHeader":         "no_grpc_header",
+	"noSSEHeader":          "no_sse_header",
+	"scMaxEachPostBytes":   "sc_max_each_post_bytes",
+	"scMinPostsIntervalMs": "sc_min_posts_interval_ms",
+	"scMaxBufferedPosts":   "sc_max_buffered_posts",
+	"scStreamUpServerSecs": "sc_stream_up_server_secs",
+	"serverMaxHeaderBytes": "server_max_header_bytes",
+	"xPaddingObfsMode":     "x_padding_obfs_mode",
+	"xPaddingKey":          "x_padding_key",
+	"xPaddingHeader":       "x_padding_header",
+	"xPaddingPlacement":    "x_padding_placement",
+	"xPaddingMethod":       "x_padding_method",
+	"uplinkHTTPMethod":     "uplink_http_method",
+}
+
+// applySingBoxXHTTPExtra copies the sing-box-known keys from a raw Xray
+// `extra` JSON object into the transport map. The F&F configs run on
+// Xray (finalmask), so this mainly serves spoof xhttp profiles whose
+// transport is the sing-box engine.
+func applySingBoxXHTTPExtra(t map[string]any, raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(raw), &obj); err != nil {
+		return fmt.Errorf("invalid xhttp extra JSON: %w", err)
+	}
+	for k, v := range obj {
+		if dst, ok := xhttpExtraSingBoxKeys[k]; ok {
+			t[dst] = v
+		}
+	}
+	return nil
 }
 
 func valueOr(v, d string) string {

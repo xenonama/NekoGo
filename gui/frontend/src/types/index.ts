@@ -159,6 +159,12 @@ export interface Profile {
   flow?: string
   path?: string
   host?: string
+  /** XHTTP mode (auto/packet-up/stream-up/stream-one) from PattNG `mode=`. */
+  xhttpMode?: string
+  /** Raw XHTTP `extra` JSON object from PattNG links; Xray renders it verbatim. */
+  xhttpExtra?: string
+  /** TLS cipher list from PattNG `cs=` (colon-separated). */
+  cipherSuites?: string
   alpn?: string
   allowInsecure?: boolean
   /** TLS fingerprint preset (mirrors gui/types.go; empty/"none" = legacy). */
@@ -169,6 +175,8 @@ export interface Profile {
   tlsFragmentLen?: string
   /** Fragment interval in ms. */
   tlsFragmentInt?: number
+  /** Raw Xray finalmask JSON (PattNG `fm=` links); Xray renders it verbatim. */
+  finalMask?: string
   /** Mux (connection multiplexing) enabled. */
   muxEnabled?: boolean
   /** Mux sub-protocol for sing-box: h2mux (default), smux, yamux. */

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -227,6 +228,60 @@ func TestParseTrojanSpoofFixtureLinks(t *testing.T) {
 	}
 	if plain.Network != "tcp" {
 		t.Fatalf("plain trojan network = %q, want tcp", plain.Network)
+	}
+}
+
+// TestParseXHTTPSpoofLink: the SNI-spoofing feed also ships xhttp+tls
+// configs (loopback 127.0.0.1:40443), not just ws. The engine relays any
+// TLS stream over TCP, so they must auto-tag CoreSpoof like the ws
+// shapes; leaving them on a direct core makes the row dial a dead local
+// port and every ping fails.
+func TestParseXHTTPSpoofLink(t *testing.T) {
+	link := "vless://86baf393-1d50-44f2-ad6e-0bf0089fd334@127.0.0.1:40443" +
+		"?alpn=h2%2Chttp%2F1.1&encryption=none&fp=chrome&host=auto1.vpsphone.site" +
+		"&path=%2Fy64dg77dnk7xzr5k&security=tls&sni=auto1.vpsphone.site&type=xhttp" +
+		"#Sni-Spoofing%20DE"
+	p := mustParse(t, link)
+	if !p.Core.IsSpoof() {
+		t.Fatalf("xhttp loopback core = %v, want spoof", p.Core)
+	}
+	if p.Network != "xhttp" || !p.TLS {
+		t.Fatalf("xhttp loopback network/tls = %q/%v, want xhttp/true", p.Network, p.TLS)
+	}
+	if p.Address != "127.0.0.1" || p.Port != 40443 {
+		t.Fatalf("xhttp loopback endpoint = %s:%d, want 127.0.0.1:40443", p.Address, p.Port)
+	}
+	if p.ServerName != "auto1.vpsphone.site" || p.Path != "/y64dg77dnk7xzr5k" || p.Host != "auto1.vpsphone.site" {
+		t.Fatalf("xhttp sni/path/host = %q/%q/%q", p.ServerName, p.Path, p.Host)
+	}
+	if err := validateProfileForSave(*p); err != nil {
+		t.Fatalf("xhttp spoof profile rejected at save: %v", err)
+	}
+}
+
+func TestValidateXHTTPKnobs(t *testing.T) {
+	base := func() Profile {
+		return Profile{
+			Protocol: "vless", Address: "example.com", Port: 443,
+			IDOrPassword: "u", Network: "xhttp", TLS: true,
+		}
+	}
+	good := base()
+	good.XHTTPMode = "packet-up"
+	good.XHTTPExtra = `{"scMaxEachPostBytes":"+1000000"}`
+	good.CipherSuites = "TLS_AES_256_GCM_SHA384"
+	if err := validateProfileForSave(good); err != nil {
+		t.Fatalf("valid xhttp knobs rejected: %v", err)
+	}
+	badMode := base()
+	badMode.XHTTPMode = "bogus"
+	if err := validateProfileForSave(badMode); err == nil {
+		t.Fatal("invalid xhttp mode accepted at save")
+	}
+	badExtra := base()
+	badExtra.XHTTPExtra = "not json"
+	if err := validateProfileForSave(badExtra); err == nil {
+		t.Fatal("invalid xhttp extra accepted at save")
 	}
 }
 
@@ -1025,5 +1080,132 @@ func TestUpdateSubscriptionsSkipsDisabled(t *testing.T) {
 	}
 	if !foundB {
 		t.Fatal("imported profile missing the source SubURL")
+	}
+}
+
+// TestParseFinalMaskFFConfig: the F&F configs in patterniha/Free-Configs
+// are ordinary vless links whose only unfamiliar parts are fp=unsafe and
+// the fm= finalmask blob. They must import (routed to xray, which is the
+// core that renders finalmask), keep the raw mask for xray, and collapse
+// the first fragment pass onto the shared fragment fields so sing-box can
+// still fragment. Spoof configs are covered by
+// TestParseTrojanSpoofFixtureLinks and must stay untouched.
+func TestParseFinalMaskFFConfig(t *testing.T) {
+	fm := `{"tcp":[{"type":"fragment","settings":{"packets":"tlshello","lengths":["0","104","1"],"delays":["0"],"maxSplit":"0"}},{"type":"fragment","settings":{"packets":"1-1","lengths":["114","1"],"delays":["1"],"maxSplit":"11"}}]}`
+	extra := `{"scMaxEachPostBytes":"+1000000","+\"scMaxConcurrentPosts\"":"+100","+\"scMinPostsIntervalMs\"":"+30"}`
+	cs := "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256"
+	link := "vless://a5b1d16b-719b-4bd6-9d7b-fe6d84607da9@188.114.98.0:443" +
+		"?encryption=none&security=tls&type=xhttp&host=fortuna.masynbazar.ru&path=%2F" +
+		"&mode=packet-up&sni=fortuna.masynbazar.ru&alpn=h2&fp=unsafe&cs=" + url.QueryEscape(cs) +
+		"&extra=" + url.QueryEscape(extra) +
+		"&fm=" + url.QueryEscape(fm) + "#F%26F"
+	p := mustParse(t, link)
+	if p.Protocol != "vless" || p.Address != "188.114.98.0" || p.Port != 443 {
+		t.Fatalf("F&F endpoint = %s %s:%d", p.Protocol, p.Address, p.Port)
+	}
+	if !p.TLS || p.Network != "xhttp" || p.Fingerprint != "unsafe" {
+		t.Fatalf("F&F tls/network/fp = %v/%q/%q", p.TLS, p.Network, p.Fingerprint)
+	}
+	if p.XHTTPMode != "packet-up" || p.XHTTPExtra != extra || p.CipherSuites != cs {
+		t.Fatalf("F&F xhttp mode/extra/cs = %q/%q/%q, want packet-up/extra/%q", p.XHTTPMode, p.XHTTPExtra, p.CipherSuites, cs)
+	}
+	if !p.Core.IsXray() {
+		t.Fatalf("F&F core = %v, want xray (finalmask is an xray stream setting)", p.Core)
+	}
+	if p.FinalMask == "" {
+		t.Fatal("F&F finalmask was dropped")
+	}
+	if p.TLSFragment != "tlshello" || p.TLSFragmentLen != "0-104" || p.TLSFragmentInt != 0 {
+		t.Fatalf("F&F fragment = %q/%q/%d, want tlshello/0-104/0", p.TLSFragment, p.TLSFragmentLen, p.TLSFragmentInt)
+	}
+	if err := validateProfileForSave(*p); err != nil {
+		t.Fatalf("F&F profile rejected at save: %v", err)
+	}
+	if p.Name != "F&F" {
+		t.Fatalf("F&F name = %q, want F&F", p.Name)
+	}
+
+	// Xray renders the raw mask verbatim (both passes) and fingerprint unsafe.
+	xraw, err := BuildXrayConfig(p, Settings{MixedPort: 2080}, "127.0.0.1:10085")
+	if err != nil {
+		t.Fatalf("BuildXrayConfig: %v", err)
+	}
+	var xdoc struct {
+		Outbounds []struct {
+			StreamSettings *struct {
+				TLSSettings *struct {
+					Fingerprint  string `json:"fingerprint"`
+					CipherSuites string `json:"cipherSuites"`
+				} `json:"tlsSettings"`
+				XHTTPSettings *struct {
+					Mode  string          `json:"mode"`
+					Extra json.RawMessage `json:"extra"`
+				} `json:"xhttpSettings"`
+				Finalmask map[string][]struct {
+					Type     string `json:"type"`
+					Settings struct {
+						Packets string `json:"packets"`
+					} `json:"settings"`
+				} `json:"finalmask"`
+			} `json:"streamSettings"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal([]byte(xraw), &xdoc); err != nil {
+		t.Fatal(err)
+	}
+	if xdoc.Outbounds[0].StreamSettings == nil || xdoc.Outbounds[0].StreamSettings.TLSSettings == nil ||
+		xdoc.Outbounds[0].StreamSettings.TLSSettings.Fingerprint != "unsafe" {
+		t.Fatalf("xray fingerprint = %+v, want unsafe", xdoc.Outbounds[0].StreamSettings)
+	}
+	if got := xdoc.Outbounds[0].StreamSettings.TLSSettings.CipherSuites; got != cs {
+		t.Fatalf("xray cipherSuites = %q, want %q", got, cs)
+	}
+	xh := xdoc.Outbounds[0].StreamSettings.XHTTPSettings
+	if xh == nil || xh.Mode != "packet-up" {
+		t.Fatalf("xray xhttpSettings = %+v, want mode packet-up", xh)
+	}
+	var xextra map[string]any
+	if err := json.Unmarshal(xh.Extra, &xextra); err != nil {
+		t.Fatalf("xray xhttp extra: %v", err)
+	}
+	if xextra["scMaxEachPostBytes"] != "+1000000" {
+		t.Fatalf("xray xhttp extra = %+v, want the raw scMaxEachPostBytes knob", xextra)
+	}
+	masks := xdoc.Outbounds[0].StreamSettings.Finalmask["tcp"]
+	if len(masks) != 2 || masks[0].Settings.Packets != "tlshello" || masks[1].Settings.Packets != "1-1" {
+		t.Fatalf("xray finalmask = %+v, want both fragment passes", masks)
+	}
+
+	// sing-box has no finalmask, but it keeps fragment=true and omits utls
+	// for unsafe (the Go TLS stack's own ClientHello).
+	sraw, err := BuildSingBoxConfig(p, Settings{MixedPort: 2080})
+	if err != nil {
+		t.Fatalf("BuildSingBoxConfig: %v", err)
+	}
+	var sdoc struct {
+		Outbounds []struct {
+			TLS *struct {
+				Fragment bool `json:"fragment"`
+				Utls     any  `json:"utls"`
+			} `json:"tls"`
+			Transport *struct {
+				Type               string `json:"type"`
+				Mode               string `json:"mode"`
+				ScMaxEachPostBytes any    `json:"sc_max_each_post_bytes"`
+			} `json:"transport"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal([]byte(sraw), &sdoc); err != nil {
+		t.Fatal(err)
+	}
+	if sdoc.Outbounds[0].TLS == nil || !sdoc.Outbounds[0].TLS.Fragment {
+		t.Fatal("sing-box fragment flag not set for F&F")
+	}
+	if sdoc.Outbounds[0].TLS.Utls != nil {
+		t.Fatalf("sing-box utls = %+v, want omitted for unsafe", sdoc.Outbounds[0].TLS.Utls)
+	}
+	tr := sdoc.Outbounds[0].Transport
+	if tr == nil || tr.Type != "xhttp" || tr.Mode != "packet-up" || tr.ScMaxEachPostBytes != "+1000000" {
+		t.Fatalf("sing-box xhttp transport = %+v, want mode packet-up and sc_max_each_post_bytes +1000000", tr)
 	}
 }

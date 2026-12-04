@@ -617,6 +617,7 @@ const FP_VALUES = [
   { value: 'qq', label: 'qq' },
   { value: 'random', label: 'random' },
   { value: 'randomized', label: 'randomized' },
+  { value: 'unsafe', label: 'unsafe (no uTLS)' },
 ]
 const transpErr = ref('')
 

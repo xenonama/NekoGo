@@ -233,11 +233,27 @@ func normalizeManualSpoofIP(value string) (string, error) {
 	return ip.To4().String(), nil
 }
 
+// spoofTransportEligible reports whether the engine can serve a
+// profile's transport. The engine is a TCP listener that forwards the
+// TLS stream after rewriting the ClientHello, so both the classic ws
+// shape and the xhttp shape the SNI-spoofing feeds ship work. Plain
+// tcp/grpc stay off the auto-tag path: they are ordinary direct
+// configs far more often than spoof ones, and converting them would
+// change a normal profile's route.
+func spoofTransportEligible(network string) bool {
+	switch strings.ToLower(strings.TrimSpace(network)) {
+	case "ws", "xhttp":
+		return true
+	}
+	return false
+}
+
 // spoofEligibilityIssue reports why a profile cannot ride the
-// sni-spoof core (nil = eligible): trojan/vless over TLS+WS, no
-// REALITY, no xtls flow (the engine relays raw TLS only,
-// CORE_REPORT.md section 13). Single source of truth for both the
-// link-import auto-detect and the SNI tab's SpoofUseProfile.
+// sni-spoof core (nil = eligible): trojan/vless over TLS on a stream
+// transport the engine can relay, no REALITY, no xtls flow (the engine
+// relays raw TLS only, CORE_REPORT.md section 13). Single source of
+// truth for both the link-import auto-detect and the SNI tab's
+// SpoofUseProfile.
 func spoofEligibilityIssue(p *Profile) error {
 	if p == nil {
 		return fmt.Errorf("nil profile")
@@ -249,7 +265,7 @@ func spoofEligibilityIssue(p *Profile) error {
 		return fmt.Errorf("sni-spoof needs a trojan or vless profile (got %q)", p.Protocol)
 	}
 	if !p.TLS {
-		return fmt.Errorf("sni-spoof needs TLS (tls+ws config)")
+		return fmt.Errorf("sni-spoof needs TLS (tls+ws/xhttp config)")
 	}
 	if p.RealityEnabled {
 		return fmt.Errorf("REALITY stays on the xray core")
@@ -257,8 +273,8 @@ func spoofEligibilityIssue(p *Profile) error {
 	if p.Flow != "" {
 		return fmt.Errorf("xtls flow %q stays on the xray core", p.Flow)
 	}
-	if p.Network != "ws" {
-		return fmt.Errorf("transport %q is not ws (sni-spoof configs are tls+ws)", p.Network)
+	if !spoofTransportEligible(p.Network) {
+		return fmt.Errorf("transport %q is not a TLS stream the sni-spoof engine can relay (use ws or xhttp)", p.Network)
 	}
 	return nil
 }
