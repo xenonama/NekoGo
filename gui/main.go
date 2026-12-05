@@ -223,6 +223,14 @@ func run() error {
 					appSvc.noteError(msg)
 				}
 			},
+			OnOpenProfiles: func() {
+				window.Show()
+				window.Focus()
+				if !window.EmitEvent(trayOpenProxiesEvent) {
+					appSvc.emitLog("tray", "warn", "[tray] open profiles event was not delivered")
+				}
+				appSvc.emitLog("tray", "info", "[tray] window shown on Proxies")
+			},
 			OnQuit: func() {
 				appSvc.Shutdown()
 				app.Quit()

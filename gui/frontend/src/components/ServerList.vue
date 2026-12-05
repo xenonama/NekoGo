@@ -19,6 +19,9 @@
       <p><strong>{{ profiles.profiles.length === 0 ? 'No servers yet' : 'No servers found' }}</strong></p>
       <p class="muted">{{ profiles.profiles.length === 0 ? 'Add some in Proxies.' : 'Try a different search.' }}</p>
     </div>
+    <div v-else-if="capped" class="nb-list-note muted">
+      Showing {{ rankedWindow.length }} most used of {{ profiles.profiles.length }} — open Proxies for the rest.
+    </div>
   </div>
 </template>
 
@@ -28,6 +31,7 @@ import Icon from './Icon.vue'
 import ServerCard from './ServerCard.vue'
 import { useProfilesStore } from '../stores/profiles'
 import { useConnectionStore } from '../stores/connection'
+import { mostUsedProfiles } from '../mostUsed'
 import type { ServerRow } from '../data/servers'
 import { profileEndpointLabel } from '../aether'
 
@@ -44,9 +48,17 @@ function isActive(id: string): boolean {
   return connection.status.running && connection.status.profileId === id
 }
 
+/** Top 25 by usage (selected row always visible). With a search the rail
+ *  deliberately scans every profile so nothing becomes unreachable. */
+const rankedWindow = computed(() => mostUsedProfiles(profiles.profiles, props.selectedId))
+const capped = computed(
+  () => !props.search.trim() && profiles.profiles.length > rankedWindow.value.length,
+)
+
 const servers = computed<ServerRow[]>(() => {
   const q = props.search.trim().toLowerCase()
-  return profiles.profiles
+  const source = q ? profiles.profiles : rankedWindow.value
+  return source
     .filter((p) => !q || p.name.toLowerCase().includes(q) || p.address.toLowerCase().includes(q))
     .map((p) => ({
       id: p.id,

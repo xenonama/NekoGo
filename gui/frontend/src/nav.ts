@@ -7,6 +7,10 @@
 // recentKeys): the value must outlive the component that wrote it.
 import type { NavKey } from './components/Sidebar.vue'
 
+/** Wails event emitted by the tray's "Open Proxies" row. Keep in sync with
+ *  trayOpenProxiesEvent in gui/tray.go. */
+export const OPEN_PROXIES_EVENT = 'nekogo:open-proxies'
+
 let pending: NavKey | null = null
 
 /** Queue `view` as the Simple shell's landing target on next mount. */

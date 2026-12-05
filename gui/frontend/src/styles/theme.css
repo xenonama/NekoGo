@@ -390,6 +390,7 @@ button,
 .nb-list::-webkit-scrollbar-track { background: transparent; }
 .nb-list::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
 .nb-empty { text-align: center; color: var(--muted); padding: 24px 0; font-size: 13px; }
+.nb-list-note { flex: 0 0 auto; text-align: center; font-size: 12px; line-height: 1.4; padding: 4px 2px 2px; }
 .nb-empty-cat { opacity: 0.6; }
 
 /* Server card */

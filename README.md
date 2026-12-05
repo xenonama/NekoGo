@@ -2,7 +2,7 @@
 
 A fork of NekoBox with a completely new GUI (Go + Wails3 + Vue 3).
 
-Current version: **1.0.0-beta.8** (see the [changelog](#changelog)).
+Current version: **1.0.0-beta.9** (see the [changelog](#changelog)).
 
 ## Tech stack
 
@@ -106,6 +106,17 @@ test the include/exclude rules against a scratch output instead of
 replacing `source\`.
 
 ## Changelog
+
+### 1.0.0-beta.9
+
+- The tray's **Open Proxies** row now actually opens the Proxies page; its
+  callback had never been wired, so clicking it did nothing.
+
+- The Servers rail on the right shows the **25 most-used** configs instead of
+  the entire profile list, and the tray's Profiles submenu uses the same
+  25-row ranking. "Most used" counts successful connects, then the most recent
+  connect, then name. Searching still scans every profile, and the selected
+  profile stays visible even when it falls outside the top 25.
 
 ### 1.0.0-beta.8
 

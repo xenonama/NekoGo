@@ -24,6 +24,7 @@ type profileRuntimeState struct {
 	CountryName     string     `json:"countryName,omitempty"`
 	CountryAt       *time.Time `json:"countryAt,omitempty"`
 	LastConnectedAt string     `json:"lastConnectedAt,omitempty"`
+	ConnectCount    int        `json:"connectCount,omitempty"`
 }
 
 type sniIPRuntimeState struct {
@@ -72,6 +73,7 @@ func profileRuntime(p Profile) profileRuntimeState {
 		CountryName:     p.CountryName,
 		CountryAt:       cloneTimePtr(p.CountryAt),
 		LastConnectedAt: p.LastConnectedAt,
+		ConnectCount:    p.ConnectCount,
 	}
 }
 
@@ -82,6 +84,7 @@ func (r profileRuntimeState) apply(p *Profile) {
 	p.CountryName = r.CountryName
 	p.CountryAt = cloneTimePtr(r.CountryAt)
 	p.LastConnectedAt = r.LastConnectedAt
+	p.ConnectCount = r.ConnectCount
 }
 
 func (r profileRuntimeState) empty() bool {
@@ -109,6 +112,11 @@ func mergeProfileRuntime(incoming, previous Profile) Profile {
 	if next.LastConnectedAt == "" {
 		next.LastConnectedAt = old.LastConnectedAt
 	}
+	// Never let a stale save (the editor does not send usage counters)
+	// erase accumulated usage.
+	if next.ConnectCount < old.ConnectCount {
+		next.ConnectCount = old.ConnectCount
+	}
 	next.apply(&incoming)
 	return incoming
 }
@@ -120,6 +128,7 @@ func durableProfile(p Profile) Profile {
 	p.CountryName = ""
 	p.CountryAt = nil
 	p.LastConnectedAt = ""
+	p.ConnectCount = 0
 	return p
 }
 

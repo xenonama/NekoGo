@@ -171,6 +171,10 @@ type Profile struct {
 	SubURL string `json:"subUrl,omitempty"`
 	// Last successful connect, RFC3339 (empty if never connected).
 	LastConnectedAt string `json:"lastConnectedAt,omitempty"`
+	// Successful connect count, used to rank the "most used" profile
+	// windows shared by the tray menu and the Servers rail. Runtime state
+	// only: config_state.go keeps it out of the durable profile payload.
+	ConnectCount int `json:"connectCount,omitempty"`
 }
 
 // Stats is a core-agnostic traffic snapshot.

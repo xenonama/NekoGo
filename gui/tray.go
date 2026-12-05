@@ -42,6 +42,10 @@ type TrayServer struct {
 // trayServerCap includes the selected profile, even when it is beyond the cap.
 const trayServerCap = 25
 
+// trayOpenProxiesEvent tells the frontend to switch to the full Proxies
+// page. The tray callback runs in Go; the view lives in the webview.
+const trayOpenProxiesEvent = "nekogo:open-proxies"
+
 // Keep this subset unchanged so existing App wiring and headless fakes work.
 type trayController interface {
 	Show()
@@ -300,8 +304,12 @@ func (t *TrayController) rebuildLocked() {
 	if hidden > 0 {
 		t.servers.AddSeparator()
 		t.servers.Add(fmt.Sprintf("Showing %d of %d profiles (%d more)", len(rows), len(t.entries), hidden)).SetEnabled(false)
-		t.servers.Add("Open Proxies").SetBitmap(trayProfilesIcon).OnClick(t.menuClick(trayOpenProfiles, ""))
+	} else {
+		t.servers.AddSeparator()
 	}
+	// Always available: the submenu is a quick-pick window, not the full
+	// list, so even a short profile set needs a way into Proxies.
+	t.servers.Add("Open Proxies").SetBitmap(trayProfilesIcon).OnClick(t.menuClick(trayOpenProfiles, ""))
 	menu.AddSeparator()
 	menu.Add("Quit NekoGo").SetBitmap(trayQuitIcon).OnClick(t.menuClick(trayQuit, ""))
 	t.menu = menu

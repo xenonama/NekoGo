@@ -257,6 +257,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { Events } from '@wailsio/runtime'
 import { useProfilesStore } from '../stores/profiles'
 import { useSettingsStore } from '../stores/settings'
 import { useConnectionStore } from '../stores/connection'
@@ -267,7 +268,7 @@ import { backendAvailable } from '../api'
 import { copyText } from '../clipboard'
 import type { Profile, Subscription } from '../types'
 import Sidebar, { type NavKey } from './Sidebar.vue'
-import { takePendingSimpleView } from '../nav'
+import { OPEN_PROXIES_EVENT, takePendingSimpleView } from '../nav'
 import ConnectionCard from './ConnectionCard.vue'
 import QuickActions from './QuickActions.vue'
 import ServersPanel from './ServersPanel.vue'
@@ -597,10 +598,23 @@ async function onSelectServer(id: string) {
 
 // Single mount: boot already loaded every store, and mutations reload
 // via stores/sync.ts — so no refetch here.
+let offOpenProxies: (() => void) | undefined
+
 onMounted(() => {
   const requested = takePendingSimpleView()
   if (requested) view.value = requested
   connection.acquire()
+  // Tray "Open Proxies" lands here: the window is already shown/focused by
+  // the Go callback, this only switches the visible page. Subscribing on
+  // the shell (not App) keeps the nav guard in one place.
+  try {
+    offOpenProxies = Events.On(OPEN_PROXIES_EVENT, () => void onNav('proxies'))
+  } catch {
+    /* vite dev in a plain browser: no Wails runtime */
+  }
 })
-onUnmounted(() => connection.release())
+onUnmounted(() => {
+  offOpenProxies?.()
+  connection.release()
+})
 </script>

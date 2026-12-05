@@ -191,6 +191,8 @@ export interface Profile {
   /** Source subscription URL (absent for manual or legacy imports). */
   subUrl?: string
   lastConnectedAt?: string
+  /** Successful connect count, used to rank the most-used lists. */
+  connectCount?: number
   /** Last measured latency in ms (absent/0 = never tested). */
   lastLatency?: number
   /** RFC3339 timestamp of the last measurement. */

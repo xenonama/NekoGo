@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { computed, ref, shallowRef } from 'vue'
 import { backend } from '../api'
 import { useElevationStore } from './elevation'
+import { useProfilesStore } from './profiles'
 import { useSettingsStore } from './settings'
 import type { ConnStatus, LogEntry, Stats } from '../types'
 
@@ -66,6 +67,9 @@ export const useConnectionStore = defineStore('connection', () => {
   // every second.
   const logPollMs = 2000
   let lastLogFetch = 0
+  // First status sample is a baseline: a core that was already running when
+  // the webview loaded must not count as a fresh connect in the usage rank.
+  let usageSeen = false
   // The elevation store owns the relaunch dialog's state; this store only
   // asks, so the dialog can live in the shell rather than in a caller.
   const elevation = useElevationStore()
@@ -77,9 +81,22 @@ export const useConnectionStore = defineStore('connection', () => {
 
   async function sampleStatus() {
     try {
+      const prev = status.value
       status.value = await backend.status()
       connectBusy.value = status.value.connectBusy === true
       fault.value = status.value.lastError ?? ''
+      // Keep the "most used" rank fresh for connects started outside this
+      // store (tray menu, auto-connect): the backend persists the usage
+      // counter, and a running id change is the reliable signal here.
+      if (!usageSeen) {
+        usageSeen = true
+      } else if (
+        status.value.running &&
+        status.value.profileId &&
+        (!prev.running || prev.profileId !== status.value.profileId)
+      ) {
+        useProfilesStore().markConnected(status.value.profileId)
+      }
     } catch (e) {
       noteError(e)
     }

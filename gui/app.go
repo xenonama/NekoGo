@@ -363,8 +363,11 @@ func (a *App) refreshTray() {
 	}
 	if rc, ok := t.(*TrayController); ok {
 		all := a.store.ListProfiles()
+		// Same "most used" order as the Servers rail: successful connects
+		// first, then the most recent connect, then name. RefreshServers
+		// applies the 25-row window and keeps the active row visible.
 		entries := make([]TrayServer, 0, len(all))
-		for _, p := range all {
+		for _, p := range rankProfilesByUsage(all) {
 			entries = append(entries, TrayServer{ID: p.ID, Name: p.Name})
 		}
 		active := ""
@@ -1045,6 +1048,7 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 	// edit saved meanwhile (BUG-043 class).
 	if _, _, err := a.store.updateProfileFields(id, func(e *Profile) {
 		e.LastConnectedAt = connectedAt
+		e.ConnectCount++
 	}); err != nil {
 		msg := fmt.Sprintf("Connect: save last-connected failed: %v", err)
 		a.emitLog("gui", "error", msg)

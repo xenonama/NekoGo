@@ -121,5 +121,16 @@ export const useProfilesStore = defineStore('profiles', () => {
     }
   }
 
-  return { profiles, loading, error, loaded, latencies, testedAt, lastError, lastErrorAt, load, test, save, remove }
+  /** Mirror the backend's successful-connect bookkeeping (usage rank) in
+   *  the cached row. A full listProfiles() reload would also work, but it
+   *  clears the in-memory failure badges and re-sends the whole payload;
+   *  the next real reload reconciles the count anyway. */
+  function markConnected(id: string) {
+    const p = profiles.value.find((x) => x.id === id)
+    if (!p) return
+    p.connectCount = (p.connectCount ?? 0) + 1
+    p.lastConnectedAt = new Date().toISOString()
+  }
+
+  return { profiles, loading, error, loaded, latencies, testedAt, lastError, lastErrorAt, load, test, save, remove, markConnected }
 })
