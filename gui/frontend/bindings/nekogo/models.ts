@@ -716,6 +716,13 @@ export class Profile {
      */
     "lastConnectedAt"?: string;
 
+    /**
+     * Successful connect count, used to rank the "most used" profile
+     * windows shared by the tray menu and the Servers rail. Runtime state
+     * only: config_state.go keeps it out of the durable profile payload.
+     */
+    "connectCount"?: number;
+
     /** Creates a new Profile instance. */
     constructor($$source: Partial<Profile> = {}) {
         if (!("id" in $$source)) {

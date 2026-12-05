@@ -154,17 +154,18 @@ export async function collectVersions(f: DiagFacts): Promise<DiagVersions> {
   if (!pending) {
     const epoch = engineEpoch
     const cached = engineVersions
-    pending = (cached ? refreshUnknownEngines(cached) : readEngineVersions()).then(
-      (v) => {
-        if (epoch === engineEpoch) engineVersions = v
-        return v
-      },
-      (e) => {
-        if (epoch === engineEpoch) engineRead = null
-        throw e
-      },
-    )
+    pending = (cached ? refreshUnknownEngines(cached) : readEngineVersions()).then((v) => {
+      if (epoch === engineEpoch) engineVersions = v
+      return v
+    })
     engineRead = pending
+    // The promise is a coalescing handle for concurrent callers only. Once
+    // it settles it must be dropped, or a cached `unknown` would keep being
+    // served forever: the next visit has to run refreshUnknownEngines again.
+    const settle = () => {
+      if (engineRead === pending) engineRead = null
+    }
+    pending.then(settle, settle)
   }
   return mergeVersions(f, await pending)
 }

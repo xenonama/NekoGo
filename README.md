@@ -2,7 +2,7 @@
 
 A fork of NekoBox with a completely new GUI (Go + Wails3 + Vue 3).
 
-Current version: **1.0.0-beta.9** (see the [changelog](#changelog)).
+Current version: **1.0.0-beta.10** (see the [changelog](#changelog)).
 
 ## Tech stack
 
@@ -106,6 +106,20 @@ test the include/exclude rules against a scratch output instead of
 replacing `source\`.
 
 ## Changelog
+
+### 1.0.0-beta.10
+
+- About → Version stats now re-checks cores that were reported as **unknown**.
+  A finished probe used to be cached as a resolved promise, so the first
+  transient failure (a core still starting, or a busy binary) stuck for the
+  rest of the session even after the binary became readable. Known versions
+  stay cached; unknown ones are retried on the next read.
+
+- An Aether config now shows its real transport in the protocol column — WG,
+  MASQUE, GOOL, MIM or WG-OVER-MASQUE — instead of repeating AETHER. The
+  separate AETHER pill next to the name still marks the engine.
+
+- Removed the "showing 25 most used" note from the Servers rail.
 
 ### 1.0.0-beta.9
 

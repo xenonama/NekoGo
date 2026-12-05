@@ -331,7 +331,7 @@ import { reloadProfilesAndSubs } from '../stores/sync'
 import { backend } from '../api'
 import { copyText } from '../clipboard'
 import { flagEmoji, isStale, latencyClass } from '../data/servers'
-import { profileEndpointLabel } from '../aether'
+import { aetherProtocolLabel, profileEndpointLabel } from '../aether'
 import type { Profile } from '../types'
 
 const emit = defineEmits<{
@@ -608,7 +608,7 @@ function makeRow(p: Profile, isSingleInGroup: boolean): PxRow {
   const spoof = p.core === 2
   const mihomo = !!p.rawOutbound?.trim() && p.core === 3
   const aether = p.protocol.toLowerCase() === 'aether'
-  const proto = p.protocol.toUpperCase()
+  const proto = aether ? aetherProtocolLabel(p.aether) : p.protocol.toUpperCase()
   const addr = profileEndpointLabel(p)
   const net = p.network ? (p.tls ? `${p.network} · tls` : p.network) : 'tcp'
   const latClass = stale ? 'lat-stale' : latencyClass(lat)
