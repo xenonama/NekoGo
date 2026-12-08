@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -1316,9 +1318,14 @@ func parseConnectArg(argv []string) string {
 // a Connect is currently in flight (integration BUG-001/002).
 func (a *App) Status() map[string]any {
 	core, id, running := a.cores.Status()
+	connectedAt := int64(0)
+	if t := a.cores.ConnectedAt(); !t.IsZero() {
+		connectedAt = t.UnixMilli()
+	}
 	return map[string]any{
 		"core": core, "profileId": id, "running": running,
 		"connectBusy": a.IsConnectBusy(), "lastError": a.LastError(),
+		"connectedAt": connectedAt,
 	}
 }
 
@@ -2958,18 +2965,49 @@ func (a *App) RuntimeInfo() map[string]string {
 	return map[string]string{"goos": runtime.GOOS, "goarch": runtime.GOARCH}
 }
 
-// runVersionQuery runs bin with args, kills it after 3 seconds, and parses
-// the first non-empty stdout line. Returns "" on any error (callers show
-// "unknown"). Stdout only: nekogo_core logs to stderr on every launch.
+// versionQueryTimeout bounds one engine banner probe. Deliberately
+// generous: a cold first spawn of an 80 MB core behind a real-time
+// scanner was measured at ~7 s, and the old 3 s cap turned every such row
+// into "unknown" (the About card runs all probes at once).
+const versionQueryTimeout = 12 * time.Second
+
+// versionQueryDrain is how long Wait waits for the output pipes after the
+// process is gone. A console child spawned by this GUI-subsystem exe can
+// leave the write end of stdout open after it exits, so Output() sat on
+// the pipe until the context killed a process that was already done and
+// every version read back empty. WaitDelay closes the pipes once the
+// process has exited, returning the banner that was already written.
+const versionQueryDrain = 2 * time.Second
+
+// runVersionQuery runs bin with args, kills it after versionQueryTimeout,
+// and parses the first non-empty stdout line. Returns "" on failure
+// (callers show "unknown"). Stdout only: nekogo_core logs to stderr on
+// every launch.
 func runVersionQuery(bin string, args ...string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), versionQueryTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, args...)
 	setHideWindow(cmd)
+	cmd.WaitDelay = versionQueryDrain
 	out, err := cmd.Output()
-	if err != nil {
+	if ctx.Err() != nil {
+		log.Printf("[versions] %s %v timed out after %s", filepath.Base(bin), args, versionQueryTimeout)
 		return ""
 	}
+	if line := firstNonEmptyLine(out); line != "" {
+		// Some cores print the banner and then exit non-zero; the line is
+		// still the answer. A truncated line cannot reach here: a probe
+		// that ran out of time is rejected above.
+		return line
+	}
+	if err != nil {
+		log.Printf("[versions] %s %v: %v", filepath.Base(bin), args, err)
+	}
+	return ""
+}
+
+// firstNonEmptyLine returns the first trimmed non-empty line of out.
+func firstNonEmptyLine(out []byte) string {
 	for _, line := range strings.Split(string(out), "\n") {
 		if s := strings.TrimSpace(line); s != "" {
 			return s

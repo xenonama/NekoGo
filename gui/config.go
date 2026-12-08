@@ -209,6 +209,11 @@ func NewConfigStore(dir string) (*ConfigStore, error) {
 			return nil, fmt.Errorf("parse config.json: %w", err)
 		}
 		c.profiles = fc.Profiles
+		// Older builds migrated the SNI-NekoBox sample rows
+		// (example.com:443, no credentials). They cannot connect and
+		// clutter every fresh install, so drop them on load. A real
+		// profile at that address keeps its credentials and survives.
+		placeholdersRemoved := removePlaceholderProfiles(&c.profiles)
 		// Keep every saved field. The old `MixedPort != 0` guard discarded
 		// the WHOLE settings block when that one number was missing or zero
 		// (feeds, core paths, SNI lists, window prefs) and the next save
@@ -231,9 +236,11 @@ func NewConfigStore(dir string) (*ConfigStore, error) {
 		// empty section override, which used to delete the rendered block.
 		dnsMigrated := migrateDNSServers(&c.settings)
 		overridesMigrated := migrateEmptyCoreOverrides(&c.settings)
-		if (dnsMigrated || overridesMigrated || themeMigrated || corePathRenamed) && loaded {
+		if (dnsMigrated || overridesMigrated || themeMigrated || corePathRenamed || placeholdersRemoved > 0) && loaded {
 			if err := c.saveConfigLocked(); err != nil {
 				log.Printf("[config] settings migration: save failed: %v", err)
+			} else if placeholdersRemoved > 0 {
+				log.Printf("[config] removed %d legacy example.com:443 placeholder profile(s)", placeholdersRemoved)
 			}
 		}
 		if c.profiles == nil {
@@ -263,17 +270,17 @@ func NewConfigStore(dir string) (*ConfigStore, error) {
 		c.loadRuntimeStateLocked(fileConfig{Profiles: c.profiles, Settings: c.settings})
 	}
 	// SNI-spoof auto-detect migration (one-time): apply the import
-	// rule (loopback + bare-domain engine-eligible profiles get the
-	// spoof tag) to configs saved before the rule existed. IP
-	// literals are left alone (never auto-tag). An
-	// existing file is rewritten so the marker survives the restart
-	// even when nothing was reverted — otherwise a later explicit
-	// conversion (SNI tab / profile form) would be reverted too.
-	// Fresh installs just carry the in-memory marker into their
+	// rule (loopback profiles and the classic ws bare-domain shape get
+	// the spoof tag) to configs saved before the rule existed. IP
+	// literals and direct-domain xhttp profiles are left alone (never
+	// auto-tag). An existing file is rewritten so the marker survives
+	// the restart even when nothing was reverted — otherwise a later
+	// explicit conversion (SNI tab / profile form) would be reverted
+	// too. Fresh installs just carry the in-memory marker into their
 	// first save. No lock needed: construction, no sharing yet.
 	if !c.settings.SpoofAutoDetectReverted {
 		// One-time import auto-detect: apply the new rule (loopback and
-		// bare-domain engine-eligible profiles get the spoof tag).
+		// the ws bare-domain shape get the spoof tag).
 		n := migrateSpoofProfiles(c.profiles)
 		// Setting the marker is what makes this one-time. It used to be
 		// declared but never written, so every launch re-tagged profiles
@@ -318,9 +325,10 @@ func NewConfigStore(dir string) (*ConfigStore, error) {
 }
 
 // migrateSpoofProfiles applies the import auto-detect rule to
-// already-saved profiles: engine-eligible (spoofEligibilityIssue)
-// loopback and bare-domain links get CoreSpoof. IP literals and
-// ineligible profiles are untouched. Returns the number changed.
+// already-saved profiles: engine-eligible loopback profiles and the classic
+// ws bare-domain shape get CoreSpoof. IP literals, direct-domain xhttp
+// profiles and ineligible profiles are untouched. Returns the number
+// changed.
 func migrateSpoofProfiles(profiles []Profile) int {
 	n := 0
 	for i := range profiles {
@@ -328,18 +336,58 @@ func migrateSpoofProfiles(profiles []Profile) int {
 		if p.Core != CoreSingBox {
 			continue
 		}
-		if spoofEligibilityIssue(p) != nil {
-			continue
-		}
-		// One-time import auto-detect rule (per config.json load): any
-		// engine-eligible CTF that is loopback or a bare domain (like the
-		// prompt's Test-CF) gets the spoof tag so it rides the engine.
-		if isLoopbackAddress(p.Address) || isDomainAddress(p.Address) {
+		if spoofAutoDetect(p) {
 			p.Core = CoreSpoof
 			n++
 		}
 	}
 	return n
+}
+
+// removePlaceholderProfiles drops the shipped demo rows that older builds
+// carried over from SNI-NekoBox: vless entries at example.com:443 with no
+// credentials. They cannot connect and only clutter the profile list. A
+// real profile at that address would have credentials, so it is kept.
+func removePlaceholderProfiles(profiles *[]Profile) int {
+	if profiles == nil || len(*profiles) == 0 {
+		return 0
+	}
+	kept := (*profiles)[:0]
+	removed := 0
+	for _, p := range *profiles {
+		if isExamplePlaceholderProfile(&p) {
+			removed++
+			continue
+		}
+		kept = append(kept, p)
+	}
+	if removed == 0 {
+		return 0
+	}
+	*profiles = kept
+	return removed
+}
+
+// isExamplePlaceholderProfile identifies the old default rows: a vless
+// profile pointed at example.com:443 with no credentials. The address alone
+// is not enough (a user could have a real profile there), so the empty
+// credential is part of the match.
+func isExamplePlaceholderProfile(p *Profile) bool {
+	if p == nil {
+		return false
+	}
+	addr := strings.TrimSuffix(strings.TrimSpace(p.Address), ".")
+	if !strings.EqualFold(addr, "example.com") {
+		return false
+	}
+	if p.Port != 443 || !strings.EqualFold(strings.TrimSpace(p.Protocol), "vless") {
+		return false
+	}
+	// A raw outbound can carry its own credentials, so leave it alone.
+	if strings.TrimSpace(p.RawOutbound) != "" {
+		return false
+	}
+	return strings.TrimSpace(p.IDOrPassword) == ""
 }
 
 // defaultConfigDir returns %APPDATA%/NekoGo on Windows,
@@ -778,6 +826,29 @@ func (c *ConfigStore) GetSettings() Settings {
 	if s.SpoofEnabled == nil {
 		v := true
 		s.SpoofEnabled = &v
+	}
+	// The connection-card extras default to ON for configs that predate
+	// the toggles; only an explicit false turns them off.
+	if s.ShowConnectionTimer == nil {
+		v := true
+		s.ShowConnectionTimer = &v
+	}
+	if s.ShowLiveTraffic == nil {
+		v := true
+		s.ShowLiveTraffic = &v
+	}
+	// Sidebar labels follow the same rule: the field did not exist when
+	// the first configs were written, and the zero value used to render
+	// the sidebar as icons-only. Absent means ON; an explicit false (the
+	// user turned the labels off) is kept.
+	if s.SidebarLabels == nil {
+		v := true
+		s.SidebarLabels = &v
+	}
+	// An empty theme is a pre-default config or a restored backup; the
+	// interface opens dark unless the user saved "light" explicitly.
+	if s.Theme == "" {
+		s.Theme = "dark"
 	}
 	// CoreOverrides is a map and every list below is a slice: the struct
 	// copy above still aliases the live store, so a snapshot kept

@@ -433,25 +433,22 @@ func parseVlessTrojan(link string) (*Profile, error) {
 	//   - chained shape (trojan/vless over TLS+WS at 127.0.0.1:40443):
 	//     only the engine serves that loopback port;
 	//   - direct domain shape (trojan/vless over TLS+WS at a bare
-	//     domain like Test-CF's www.node.example): the
-	//     direct dial is DPI-blocked, only the engine's fake
-	//     ClientHello passes — tag it too so it arrives with the
-	//     spoof tag like APPXA.
-	// The normal config (an IPv6 literal, the cdn.node.example
-	// fixture) is not a domain and stays a normal direct
-	// profile (no spoof tag). IP literals never auto-tag: proving
-	// CF-fronting needs a live lookup and import stays synchronous —
-	// the SNI tab remains the opt-in path there (SpoofUseProfile).
-	// Reality/flow stay on xray (the engine relays raw TLS only).
-	// Flows through every sync path (preview/import/subscription)
-	// since they all share parseOneLink; the rule itself lives in
-	// spoofEligibilityIssue (spoof_manager.go).
-	// front, so these auto-route to CoreSpoof (spoof tag). The SNI
-	// tab remains the opt-in path for IP literals and for switching
-	// back (SpoofUseProfile / profile form core selector).
-	// Reality/flow stay on xray (the engine relays raw TLS only).
-	if spoofEligibilityIssue(p) == nil &&
-		(isLoopbackAddress(p.Address) || isDomainAddress(p.Address)) {
+	//     domain like Test-CF's www.node.example): the direct dial is
+	//     DPI-blocked, only the engine's fake ClientHello passes — tag it
+	//     too so it arrives with the spoof tag like APPXA.
+	// A direct-domain xhttp link is not part of either shape: xhttp is a
+	// normal direct transport far more often (a plain vless://...type=xhttp
+	// domain config), so it stays on its normal core. Loopback xhttp still
+	// auto-tags because only the engine serves 127.0.0.1:40443.
+	// The normal config (an IPv6 literal, the cdn.node.example fixture) is
+	// not a domain and stays a normal direct profile (no spoof tag). IP
+	// literals never auto-tag: proving CF-fronting needs a live lookup and
+	// import stays synchronous — the SNI tab remains the opt-in path there
+	// (SpoofUseProfile). Reality/flow stay on xray (the engine relays raw
+	// TLS only). Flows through every sync path (preview/import/
+	// subscription) since they all share parseOneLink; the rule itself
+	// lives in spoofAutoDetect (spoof_manager.go).
+	if spoofAutoDetect(p) {
 		p.Core = CoreSpoof
 	}
 	p.Path = get("path")

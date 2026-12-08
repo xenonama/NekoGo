@@ -395,9 +395,18 @@ type Settings struct {
 	StartOnBoot   bool `json:"startOnBoot"`
 	Notifications bool `json:"notifications"`
 	// TODO: WindowStyle has no visual effect yet (Wails window style is fixed).
-	WindowStyle   string         `json:"windowStyle"` // rounded | square
-	SidebarLabels bool           `json:"sidebarLabels"`
-	Subscriptions []Subscription `json:"subscriptions,omitempty"`
+	WindowStyle string `json:"windowStyle"` // rounded | square
+	// SidebarLabels shows the text next to the sidebar icons. Pointer so
+	// a config written before the toggle existed (key absent) keeps the
+	// historical on default instead of reading as the zero-value false.
+	SidebarLabels *bool `json:"sidebarLabels,omitempty"`
+	// ShowConnectionTimer and ShowLiveTraffic gate the two optional
+	// connection-card extras. Pointer so configs written before the
+	// toggles existed keep the historical "on" default instead of
+	// silently turning both displays off on upgrade.
+	ShowConnectionTimer *bool          `json:"showConnectionTimer,omitempty"`
+	ShowLiveTraffic     *bool          `json:"showLiveTraffic,omitempty"`
+	Subscriptions       []Subscription `json:"subscriptions,omitempty"`
 	// SubAutoUpdateM re-fetches every subscription every N minutes
 	// (Throne parity: sub_auto_update). 0 (default) disables it.
 	// Owned by the frontend scheduler; the backend stays on-demand.
@@ -644,20 +653,22 @@ func DefaultSettings() Settings {
 		SingBoxRPCAddr: "127.0.0.1", // CPU audit #2: "info" emits a line per connection open/close;
 		// "warn" keeps that churn off the default path. debug/info stay
 		// valid values in config.json for troubleshooting.
-		LogLevel:         defaultLogLevel,
-		ConsoleLogLimit:  intPtr(defaultConsoleLogLimit),
-		Language:         "en",
-		CloseToTray:      true,
-		URLTestIntervalS: 300,
-		TestUrl:          "https://www.gstatic.com/generate_204",
-		GeoIPAutoDetect:  true,
-		GeoIPDBPath:      "", // auto-resolve
-		StartOnBoot:      false,
-		Notifications:    true,
-		WindowStyle:      "rounded",
-		SidebarLabels:    true,
-		AdvancedMode:     false,
-		SNIConfig:        SNIConfig{Method: "hello_split", Fingerprint: "legacy", QUICMode: "block", IPMode: "ipv4"},
+		LogLevel:            defaultLogLevel,
+		ConsoleLogLimit:     intPtr(defaultConsoleLogLimit),
+		Language:            "en",
+		CloseToTray:         true,
+		URLTestIntervalS:    300,
+		TestUrl:             "https://www.gstatic.com/generate_204",
+		GeoIPAutoDetect:     true,
+		GeoIPDBPath:         "", // auto-resolve
+		StartOnBoot:         false,
+		Notifications:       true,
+		WindowStyle:         "rounded",
+		SidebarLabels:       boolPtr(true),
+		ShowConnectionTimer: boolPtr(true),
+		ShowLiveTraffic:     boolPtr(true),
+		AdvancedMode:        false,
+		SNIConfig:           SNIConfig{Method: "hello_split", Fingerprint: "legacy", QUICMode: "block", IPMode: "ipv4"},
 		// The SNI Spoofing tab is curated-list driven: fresh installs
 		// start with the TLS-verified Cloudflare IPs + decoy SNIs
 		// (sni_defaults.go) and a working pin, so Start works before

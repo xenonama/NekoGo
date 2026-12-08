@@ -235,14 +235,14 @@ func normalizeManualSpoofIP(value string) (string, error) {
 
 // spoofTransportEligible reports whether the engine can serve a
 // profile's transport. The engine is a TCP listener that forwards the
-// TLS stream after rewriting the ClientHello, so both the classic ws
-// shape and the xhttp shape the SNI-spoofing feeds ship work. Plain
-// tcp/grpc stay off the auto-tag path: they are ordinary direct
-// configs far more often than spoof ones, and converting them would
-// change a normal profile's route.
+// TLS stream after rewriting the ClientHello, so the classic ws shape,
+// the xhttp shape and the httpupgrade shape the SNI-spoofing feeds ship
+// all work. Plain tcp/grpc stay off the auto-tag path: they are ordinary
+// direct configs far more often than spoof ones, and converting them
+// would change a normal profile's route.
 func spoofTransportEligible(network string) bool {
 	switch strings.ToLower(strings.TrimSpace(network)) {
-	case "ws", "xhttp":
+	case "ws", "xhttp", "httpupgrade":
 		return true
 	}
 	return false
@@ -274,9 +274,28 @@ func spoofEligibilityIssue(p *Profile) error {
 		return fmt.Errorf("xtls flow %q stays on the xray core", p.Flow)
 	}
 	if !spoofTransportEligible(p.Network) {
-		return fmt.Errorf("transport %q is not a TLS stream the sni-spoof engine can relay (use ws or xhttp)", p.Network)
+		return fmt.Errorf("transport %q is not a TLS stream the sni-spoof engine can relay (use ws, xhttp or httpupgrade)", p.Network)
 	}
 	return nil
+}
+
+// spoofAutoDetect reports whether a profile should be tagged CoreSpoof
+// without the user choosing it. A loopback endpoint is engine-served by
+// definition, so it always auto-tags whatever eligible transport it uses
+// (ws, xhttp, httpupgrade). A bare domain only auto-tags for the classic
+// ws shape (the DPI-blocked direct-dial fixture); xhttp/httpupgrade on a
+// real domain are ordinary direct transports far more often, and tagging
+// them silently moved a normal config onto the spoof core. Explicit spoof
+// use on a direct domain still works through the SNI tab and the profile
+// form.
+func spoofAutoDetect(p *Profile) bool {
+	if spoofEligibilityIssue(p) != nil {
+		return false
+	}
+	if isLoopbackAddress(p.Address) {
+		return true
+	}
+	return isDomainAddress(p.Address) && strings.EqualFold(strings.TrimSpace(p.Network), "ws")
 }
 
 // cfIPLiteral returns the address when it is a bare Cloudflare IPv4

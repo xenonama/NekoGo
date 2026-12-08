@@ -29,6 +29,7 @@ func TestSpoofEligibilityIssue(t *testing.T) {
 		{name: "vless tls ws", mod: func(p *Profile) { p.Protocol = "vless" }, want: ""},
 		{name: "loopback ws", mod: func(p *Profile) { p.Address = "127.0.0.1"; p.Port = 40443 }, want: ""},
 		{name: "xhttp transport", mod: func(p *Profile) { p.Network = "xhttp" }, want: ""},
+		{name: "httpupgrade transport", mod: func(p *Profile) { p.Network = "httpupgrade" }, want: ""},
 		{name: "shadowsocks", mod: func(p *Profile) { p.Protocol = "ss" }, want: "trojan or vless"},
 		{name: "no tls", mod: func(p *Profile) { p.TLS = false }, want: "needs TLS"},
 		{name: "reality", mod: func(p *Profile) { p.RealityEnabled = true }, want: "REALITY"},

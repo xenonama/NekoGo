@@ -454,7 +454,7 @@ import { parsePortInput } from '../ports'
 import { useConfirmStore } from '../stores/confirm'
 import type { GeoIPStatus, Settings } from '../types'
 
-type BoolKey = 'startOnBoot' | 'closeToTray' | 'tunEnabled' | 'autoConnect' | 'sidebarLabels' | 'geoIPAutoDetect' | 'fragmentEnabled' | 'fingerprintEnabled' | 'systemProxy' | 'spoofXray' | 'spoofEnabled'
+type BoolKey = 'startOnBoot' | 'closeToTray' | 'tunEnabled' | 'autoConnect' | 'sidebarLabels' | 'geoIPAutoDetect' | 'fragmentEnabled' | 'fingerprintEnabled' | 'systemProxy' | 'spoofXray' | 'spoofEnabled' | 'showConnectionTimer' | 'showLiveTraffic'
 // 'systemProxy' keeps its member and its row: Connect auto-ensures the
 // OS proxy only when it is set, so the flag gates the auto path. It is
 // the remembered preference, not the live switch — the System card and
@@ -949,6 +949,8 @@ const tabs: TabDef[] = [
     head: 'Appearance', headSub: 'Theme and sidebar',
     rows: [
       { key: 'theme', icon: 'sun', title: 'Theme', sub: 'Light or dark interface', kind: 'select', field: 'theme', options: [{ value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }] },
+      { key: 'timer', icon: 'clock', title: 'Show connection timer', sub: 'Elapsed time at the top-right of the main connection card', kind: 'toggle', field: 'showConnectionTimer' },
+      { key: 'live', icon: 'download', title: 'Show live traffic', sub: 'Download and upload sparklines inside the connection card', kind: 'toggle', field: 'showLiveTraffic' },
       { key: 'labels', icon: 'list', title: 'Show sidebar labels', sub: 'Icons only when off', kind: 'toggle', field: 'sidebarLabels' },
     ],
   },

@@ -22,6 +22,11 @@ type CoreManager struct {
 	activeCore CoreType
 	running    bool
 	activeID   string
+	// connectedAt is this manager's own successful-connect timestamp,
+	// written at the same commit that flips running to true and cleared
+	// wherever running goes false. The UI derives the connection
+	// duration from it, never from a client-side counter.
+	connectedAt time.Time
 
 	// epoch invalidates in-flight Start probes: Stop (or a superseding
 	// Start) bumps it, and Start commits only on an unchanged epoch, so
@@ -233,6 +238,7 @@ func (m *CoreManager) handleEngineExit(ev EngineExit) {
 	epoch := m.epoch
 	m.running = false
 	m.activeID = ""
+	m.connectedAt = time.Time{}
 	handler := m.onFault
 	m.mu.Unlock()
 	if m.faultRaceHook != nil {
@@ -573,6 +579,7 @@ func (m *CoreManager) Start(profile *Profile, settings Settings) (err error) {
 		}
 		m.running = true
 		m.activeID = profile.ID
+		m.connectedAt = time.Now()
 		m.aetherActive = true
 		// Which engine carries the hop is group state, not manager state:
 		// the daemon's death report arrives once its own manager has
@@ -639,6 +646,7 @@ func (m *CoreManager) Start(profile *Profile, settings Settings) (err error) {
 	}
 	m.running = true
 	m.activeID = profile.ID
+	m.connectedAt = time.Now()
 	m.aetherActive = false
 	m.aetherTorActive = false
 	m.setTunSessionLocked(tunModeFor(profile, settings))
@@ -1131,6 +1139,7 @@ func (m *CoreManager) Stop() error {
 		m.mu.Lock()
 		m.running = false
 		m.activeID = ""
+		m.connectedAt = time.Time{}
 		m.upstreamActive = false
 		m.mu.Unlock()
 		return err
@@ -1194,6 +1203,7 @@ func (m *CoreManager) Stop() error {
 	m.mu.Lock()
 	m.running = false
 	m.activeID = ""
+	m.connectedAt = time.Time{}
 	m.upstreamActive = false
 	m.setTunSessionLocked(false)
 	m.mu.Unlock()
@@ -1278,6 +1288,7 @@ func (m *CoreManager) stopLocked() error {
 	}
 	m.running = false
 	m.activeID = ""
+	m.connectedAt = time.Time{}
 	m.upstreamActive = false
 	m.setTunSessionLocked(false)
 	return err
@@ -2068,4 +2079,13 @@ func (m *CoreManager) Status() (core string, profileID string, running bool) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return m.activeCore.String(), m.activeID, m.running
+}
+
+// ConnectedAt reports the backend's successful-connect timestamp, or the
+// zero time when nothing is connected. It is cleared with the running flag
+// on every stop/fault path, so a disconnected card can never keep counting.
+func (m *CoreManager) ConnectedAt() time.Time {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.connectedAt
 }

@@ -9,6 +9,10 @@ import type { ConnStatus, LogEntry, Stats } from '../types'
 export const useConnectionStore = defineStore('connection', () => {
   const status = ref<ConnStatus>({ core: 'sing-box', profileId: '', running: false })
   const stats = ref<Stats>({ uplink: 0, downlink: 0, running: false, core: '' })
+  // Wall-clock time of the last successful getStats() replacement. A
+  // failed read leaves the previous counters in place; consumers use this
+  // stamp to render "unavailable" instead of showing a frozen rate.
+  const statsAt = ref(0)
   // shallowRef: LogViewer only iterates logs, never mutates per-entry.
   // The poller replaces the whole array on each fetch, which shallowRef
   // tracks — avoiding deep Proxy traversal of the fetched window every poll.
@@ -102,6 +106,7 @@ export const useConnectionStore = defineStore('connection', () => {
     }
     try {
       stats.value = await backend.getStats()
+      statsAt.value = Date.now()
     } catch (e) {
       noteError(e)
     }
@@ -336,6 +341,7 @@ export const useConnectionStore = defineStore('connection', () => {
   return {
     status,
     stats,
+    statsAt,
     logs,
     logsClearedThrough,
     sniLogsClearedThrough,

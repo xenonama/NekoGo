@@ -322,10 +322,10 @@ func TestNewIDReturnsError(t *testing.T) {
 
 // TestSpoofAutoDetectRevert — the one-time load migration applies the
 // import rule to already-saved profiles: engine-eligible loopback
-// AND bare-domain links get the spoof tag, while IP literals and
-// ineligible profiles are untouched. The marker is persisted even
-// when nothing changed, so a later explicit conversion survives
-// restarts.
+// profiles and the classic ws bare-domain shape get the spoof tag, while
+// IP literals, direct-domain xhttp profiles and ineligible profiles are
+// untouched. The marker is persisted even when nothing was reverted, so a
+// later explicit conversion survives restarts.
 // TestLegacyAetherPathMigration: a config saved with the old External
 // subsystem keeps its custom aether.exe path in Settings.AetherPath.
 func TestLegacyAetherPathMigration(t *testing.T) {
@@ -361,6 +361,8 @@ func TestSpoofAutoDetectRevert(t *testing.T) {
     {"id": "d1", "name": "direct", "core": 0, "protocol": "trojan", "address": "www.node.example", "port": 443, "tls": true, "network": "ws"},
     {"id": "i1", "name": "iplit", "core": 0, "protocol": "trojan", "address": "104.18.9.83", "port": 443, "tls": true, "network": "ws"},
     {"id": "c1", "name": "chain", "core": 0, "protocol": "trojan", "address": "127.0.0.1", "port": 40443, "tls": true, "network": "ws"},
+    {"id": "h1", "name": "httpupgrade-loopback", "core": 0, "protocol": "vless", "address": "127.0.0.1", "port": 40443, "idOrPassword": "uuid", "tls": true, "network": "httpupgrade"},
+    {"id": "x1", "name": "xhttp-domain", "core": 0, "protocol": "vless", "address": "kala.fortresshost.ir", "port": 443, "idOrPassword": "uuid", "tls": true, "network": "xhttp"},
     {"id": "v1", "name": "vmess", "core": 0, "protocol": "vmess", "address": "cf.example", "port": 443, "tls": true, "network": "ws"}
   ],
   "settings": {"mixedPort": 2080}
@@ -386,8 +388,14 @@ func TestSpoofAutoDetectRevert(t *testing.T) {
 	if byName["chain"].Core != CoreSpoof {
 		t.Fatalf("loopback chain core after revert = %v, want spoof (engine-served shape)", byName["chain"].Core)
 	}
+	if byName["httpupgrade-loopback"].Core != CoreSpoof {
+		t.Fatalf("loopback httpupgrade core after migration = %v, want spoof (engine-served shape)", byName["httpupgrade-loopback"].Core)
+	}
 	if byName["vmess"].Core != CoreSingBox {
 		t.Fatalf("vmess fixture core after migration = %v, want sing-box (fixture lacks password, ineligible)", byName["vmess"].Core)
+	}
+	if byName["xhttp-domain"].Core != CoreSingBox {
+		t.Fatalf("direct-domain xhttp core after migration = %v, want sing-box (not a spoof shape)", byName["xhttp-domain"].Core)
 	}
 	// A later explicit conversion must survive the next restart.
 	direct := byName["direct"]

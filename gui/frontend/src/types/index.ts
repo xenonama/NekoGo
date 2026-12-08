@@ -330,7 +330,12 @@ export interface Settings {
   /** Wails window chrome: 'rounded' | 'square' (no visual effect yet). */
   windowStyle: string
   /** Show text labels next to sidebar icons. */
-  sidebarLabels: boolean
+  /** Text next to the sidebar icons; absent/null means shown. */
+  sidebarLabels?: boolean | null
+  /** Show the live connection-duration clock on the main card. */
+  showConnectionTimer?: boolean | null
+  /** Show the download/upload sparklines on the main card. */
+  showLiveTraffic?: boolean | null
   /** Auto-detect profile countries on import/save. */
   geoIPAutoDetect: boolean
   /** GeoLite2-Country.mmdb override (empty = auto-resolve; omitted by Go when empty). */
@@ -479,6 +484,8 @@ export const defaultSettings: Settings = {
   notifications: true,
   windowStyle: 'rounded',
   sidebarLabels: true,
+  showConnectionTimer: true,
+  showLiveTraffic: true,
   geoIPAutoDetect: true,
   fragmentEnabled: false,
   fragmentMode: 'tlshello',
@@ -523,6 +530,8 @@ export interface ConnStatus {
   connectBusy?: boolean
   /** Last engine-death report (empty when none). */
   lastError?: string
+  /** Backend successful-connect timestamp (Unix ms, 0 when offline). */
+  connectedAt?: number
 }
 
 export interface LinkImportResult {

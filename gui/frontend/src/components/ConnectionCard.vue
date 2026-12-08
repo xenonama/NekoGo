@@ -25,12 +25,52 @@
         </span>
         <span v-else class="muted">No server selected — add one in Proxies.</span>
       </div>
-      <div class="nb-conn-rates">
-        <template v-if="current && !apiDown">
-          <span class="nb-speed down">↓ {{ downText }}</span>
-          <span class="nb-speed up">↑ {{ upText }}</span>
-        </template>
-        <span v-else-if="apiDown" class="nb-speed api-down">API down</span>
+      <div class="nb-conn-aside">
+        <span
+          v-if="showTimer"
+          class="nb-conn-timer"
+          :class="{ live: timerActive }"
+          title="Connection duration"
+        >
+          <Icon name="clock" :size="14" />
+          <span class="nb-conn-timer-text">{{ durationText }}</span>
+        </span>
+        <div class="nb-conn-rates">
+          <template v-if="current && !apiDown">
+            <span class="nb-speed down">↓ {{ downText }}</span>
+            <span class="nb-speed up">↑ {{ upText }}</span>
+          </template>
+          <span v-else-if="apiDown" class="nb-speed api-down">API down</span>
+        </div>
+      </div>
+    </div>
+    <!-- Live traffic: the card's own instantaneous rates, above the
+         Connect/Disconnect action and below the duration. Distinct from
+         the large Traffic Overview, which keeps the long history. -->
+    <div
+      v-if="showLiveTraffic"
+      class="nb-live"
+      :class="{ waiting: connection.connecting, stalled: liveUnavailable }"
+    >
+      <div class="nb-live-sec down">
+        <div class="nb-live-head">
+          <span class="nb-live-ico"><Icon name="download" :size="15" /></span>
+          <span class="nb-live-label">Download</span>
+          <span class="nb-live-rate">{{ liveDownText }}</span>
+        </div>
+        <svg class="nb-spark" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true">
+          <path class="nb-spark-line" :d="downPath" />
+        </svg>
+      </div>
+      <div class="nb-live-sec up">
+        <div class="nb-live-head">
+          <span class="nb-live-ico"><Icon name="upload" :size="15" /></span>
+          <span class="nb-live-label">Upload</span>
+          <span class="nb-live-rate">{{ liveUpText }}</span>
+        </div>
+        <svg class="nb-spark" viewBox="0 0 120 32" preserveAspectRatio="none" aria-hidden="true">
+          <path class="nb-spark-line" :d="upPath" />
+        </svg>
       </div>
     </div>
     <button
@@ -146,35 +186,135 @@ const reconnectTitle = computed(() =>
     : 'Restart the tunnel on the same server',
 )
 
-// Per-second rates derived from cumulative backend counters.
+// --- Connection duration -------------------------------------------------
+// Both extras are individually switchable in Settings → Appearance; an
+// absent value keeps the historical on default.
+const showTimer = computed(() => settings.settings.showConnectionTimer !== false)
+const showLiveTraffic = computed(() => settings.settings.showLiveTraffic !== false)
+
+// A local one-second tick keeps HH:MM:SS moving even when consecutive
+// status polls return the same values. The number itself is always
+// derived from the backend's successful-connect timestamp.
+const nowTick = ref(Date.now())
+let clockTimer: number | undefined
+// Only used when the backend reports a running core without a timestamp
+// (e.g. a stale first poll after an app upgrade); it is never an
+// incrementing counter and it resets with the tunnel.
+let fallbackStart = 0
+
+const connectedAt = computed(() => {
+  const raw = Number(connection.status.connectedAt ?? 0)
+  return Number.isFinite(raw) && raw > 0 ? raw : 0
+})
+const timerActive = computed(() => running.value && !connection.busy && !connection.connecting)
+const clockNeeded = computed(() => timerActive.value && (showTimer.value || showLiveTraffic.value))
+const durationSeconds = computed(() => {
+  if (!timerActive.value) return 0
+  const start = connectedAt.value || fallbackStart
+  if (!start) return 0
+  return Math.max(0, Math.floor((nowTick.value - start) / 1000))
+})
+const durationText = computed(() => {
+  const total = durationSeconds.value
+  const h = Math.floor(total / 3600)
+  const m = Math.floor((total % 3600) / 60)
+  const s = total % 60
+  return `${pad2(h)}:${pad2(m)}:${pad2(s)}`
+})
+
+function pad2(n: number): string {
+  return n < 10 ? `0${n}` : String(n)
+}
+
+function tickClock() {
+  nowTick.value = Date.now()
+}
+
+function stopClock() {
+  if (clockTimer !== undefined) {
+    window.clearInterval(clockTimer)
+    clockTimer = undefined
+  }
+}
+
+watch(
+  clockNeeded,
+  (on) => {
+    stopClock()
+    tickClock()
+    if (on) clockTimer = window.setInterval(tickClock, 1000)
+  },
+  { immediate: true },
+)
+onUnmounted(stopClock)
+
+// --- Live traffic --------------------------------------------------------
+// Rates come from the backend's cumulative byte counters, divided by the
+// real elapsed time between samples. 60 samples ≈ the last minute.
+const MAX_SAMPLES = 60
 const downRate = ref(0)
 const upRate = ref(0)
-// Consecutive ticks with no movement while running; after two, the card
-// shows the cumulative total instead of "0 B/s".
+const downSamples = ref<number[]>([])
+const upSamples = ref<number[]>([])
+// Consecutive ticks with no movement while running; after two, the
+// top-right summary shows the cumulative total instead of "0 B/s".
 const stallTicks = ref(0)
 // -1 means "no baseline yet": the next sampleRates() tick only records it.
 let prevDown = -1
 let prevUp = -1
+let prevAt = 0
+
+// A failed getStats() leaves the previous counters in place, so the store
+// stamp is what tells a live reading from a frozen one. Without this the
+// card would keep showing the last rate after the stats API went away.
+const statsStale = computed(
+  () => running.value && (!connection.statsAt || nowTick.value - connection.statsAt > 2500),
+)
+const liveUnavailable = computed(
+  () => running.value && !connection.connecting && (apiDown.value || statsStale.value),
+)
+const liveActive = computed(
+  () => running.value && !connection.busy && !connection.connecting && !liveUnavailable.value,
+)
+
+function resetLiveSeries() {
+  downRate.value = 0
+  upRate.value = 0
+  stallTicks.value = 0
+  downSamples.value = []
+  upSamples.value = []
+  prevDown = -1
+  prevUp = -1
+  prevAt = 0
+}
 
 function sampleRates() {
   const d = connection.stats.downlink ?? 0
   const u = connection.stats.uplink ?? 0
-  if (running.value && prevDown >= 0) {
+  const now = Date.now()
+  if (liveActive.value && prevDown >= 0 && prevAt > 0) {
+    // Actual elapsed time, not a fixed 1 s assumption: the poller can
+    // slip or coalesce, and dividing by the real gap keeps the rate
+    // honest.
+    const dt = Math.max(0.25, (now - prevAt) / 1000)
     const dd = Math.max(0, d - prevDown)
     const du = Math.max(0, u - prevUp)
     stallTicks.value = dd === 0 && du === 0 ? stallTicks.value + 1 : 0
-    downRate.value = dd
-    upRate.value = du
-  } else {
-    downRate.value = 0
-    upRate.value = 0
+    downRate.value = dd / dt
+    upRate.value = du / dt
+    downSamples.value = [...downSamples.value, downRate.value].slice(-MAX_SAMPLES)
+    upSamples.value = [...upSamples.value, upRate.value].slice(-MAX_SAMPLES)
+  } else if (liveActive.value) {
     stallTicks.value = 0
   }
-  prevDown = d
-  prevUp = u
+  if (liveActive.value) {
+    prevDown = d
+    prevUp = u
+    prevAt = now
+  }
 }
 
-const stalled = computed(() => running.value && stallTicks.value >= 2)
+const stalled = computed(() => liveActive.value && stallTicks.value >= 2)
 const downText = computed(() =>
   stalled.value
     ? formatBytes(connection.stats.downlink ?? 0)
@@ -185,6 +325,48 @@ const upText = computed(() =>
     ? formatBytes(connection.stats.uplink ?? 0)
     : `${formatRate(upRate.value)} (${formatBytes(connection.stats.uplink ?? 0)})`,
 )
+const liveDownText = computed(() => liveRateText(downRate.value))
+const liveUpText = computed(() => liveRateText(upRate.value))
+
+function liveRateText(rate: number): string {
+  if (connection.connecting) return 'Waiting…'
+  if (!running.value) return '0 B/s'
+  if (liveUnavailable.value) return '—'
+  return formatRate(rate)
+}
+
+// Smooth right-aligned sparkline over a fixed 60-slot window.
+const SPARK_W = 120
+const SPARK_H = 32
+
+function sparkPath(series: number[]): string {
+  const base = SPARK_H - 3
+  if (series.length === 0) return `M 0 ${base} L ${SPARK_W} ${base}`
+  const n = series.length
+  const max = Math.max(1, ...series)
+  const step = SPARK_W / (MAX_SAMPLES - 1)
+  const startX = SPARK_W - (n - 1) * step
+  const pts = series.map((v, i) => {
+    const x = startX + i * step
+    const y = base - (v / max) * (SPARK_H - 8)
+    return [x, y] as const
+  })
+  if (pts.length === 1) {
+    const [x, y] = pts[0]
+    return `M ${x.toFixed(1)} ${y.toFixed(1)} L ${Math.min(SPARK_W, x + 2).toFixed(1)} ${y.toFixed(1)}`
+  }
+  let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`
+  for (let i = 1; i < pts.length; i++) {
+    const [x0, y0] = pts[i - 1]
+    const [x1, y1] = pts[i]
+    const cx = (x0 + x1) / 2
+    d += ` C ${cx.toFixed(1)} ${y0.toFixed(1)}, ${cx.toFixed(1)} ${y1.toFixed(1)}, ${x1.toFixed(1)} ${y1.toFixed(1)}`
+  }
+  return d
+}
+
+const downPath = computed(() => sparkPath(downSamples.value))
+const upPath = computed(() => sparkPath(upSamples.value))
 
 /** Cumulative bytes without "/s": "0 B" / "1.2 KB" / "3.4 MB" / "5.6 GB". */
 function formatBytes(n: number): string {
@@ -206,12 +388,16 @@ watch(
       // Do NOT snapshot here: the store may not have refreshed yet, and an
       // early snapshot would zero out the first real delta. -1 marks
       // "no baseline", so the first sampleRates() tick only records it.
-      prevDown = -1
-      prevUp = -1
-    } else {
+      if (!connectedAt.value && !fallbackStart) fallbackStart = Date.now()
       downRate.value = 0
       upRate.value = 0
       stallTicks.value = 0
+      prevDown = -1
+      prevUp = -1
+      prevAt = 0
+    } else {
+      fallbackStart = 0
+      resetLiveSeries()
     }
   },
   // App keeps both shells mounted (v-show), but this card unmounts
@@ -219,6 +405,11 @@ watch(
   // mid-connection would never sample.
   { immediate: true },
 )
+// A connect/disconnect/API fault only stops the series; the next live
+// sample starts a fresh baseline instead of averaging across the gap.
+watch(liveActive, (on) => {
+  if (!on) resetLiveSeries()
+})
 // Sample on the connection store's own 1s tick (it replaces `stats`
 // on every refresh) instead of running a second timer of our own.
 watch(

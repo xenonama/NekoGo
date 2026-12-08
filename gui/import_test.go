@@ -259,6 +259,61 @@ func TestParseXHTTPSpoofLink(t *testing.T) {
 	}
 }
 
+// TestParseXHTTPDomainStaysSingBox: a plain xhttp link on a real domain is
+// an ordinary direct config, not a spoof one. The old bare-domain rule
+// tagged every TLS+ws/xhttp domain, so this link arrived with the spoof
+// tag and was routed through sni-spoof.exe. It must stay on the normal
+// core; only the loopback xhttp shape (above) is engine-served.
+func TestParseXHTTPDomainStaysSingBox(t *testing.T) {
+	link := "vless://9eb6abc0-8423-4ff6-efb3-7603ddfb9636@kala.fortresshost.ir:443" +
+		"?alpn=h2&encryption=none&host=kala.fortresshost.ir&path=%2FMeh%3Fdi" +
+		"&security=tls&sni=kala.fortresshost.ir&type=xhttp#DailyV2Proxy"
+	p := mustParse(t, link)
+	if p.Core != CoreSingBox {
+		t.Fatalf("direct-domain xhttp core = %v, want sing-box (no spoof tag)", p.Core)
+	}
+	if p.Network != "xhttp" || !p.TLS {
+		t.Fatalf("direct-domain xhttp network/tls = %q/%v, want xhttp/true", p.Network, p.TLS)
+	}
+	if p.Address != "kala.fortresshost.ir" || p.Port != 443 {
+		t.Fatalf("direct-domain xhttp endpoint = %s:%d", p.Address, p.Port)
+	}
+	if p.ServerName != "kala.fortresshost.ir" || p.Path != "/Meh?di" || p.Host != "kala.fortresshost.ir" {
+		t.Fatalf("direct-domain xhttp sni/path/host = %q/%q/%q", p.ServerName, p.Path, p.Host)
+	}
+	if err := validateProfileForSave(*p); err != nil {
+		t.Fatalf("direct-domain xhttp profile rejected at save: %v", err)
+	}
+}
+
+// TestParseHTTPUpgradeSpoofLink: the SNI-spoofing feeds also ship the
+// httpupgrade transport on the loopback engine port. It is the same
+// raw-TLS shape as ws/xhttp, so the import must tag it CoreSpoof; the old
+// eligibility list only knew ws and xhttp and left these profiles on a
+// normal core, where they dial 127.0.0.1:40443 with nothing listening.
+func TestParseHTTPUpgradeSpoofLink(t *testing.T) {
+	link := "vless://8b10a8a5-3761-4e56-ada9-f1b989c47fde@127.0.0.1:40443" +
+		"?alpn=http%2F1.1&encryption=none&fp=chrome&host=3.66-02.kdns.fr" +
+		"&path=%2F75ORQgNr6jZIslIsSj&security=tls&sni=3.66-02.kdns.fr&type=httpupgrade" +
+		"#Sni-Spoofing%20%F0%9F%87%BA%F0%9F%87%B8%20United%20States%2C%20Secaucus%20%7C%20%5BBL%5D%20%7C%20f4b7a3"
+	p := mustParse(t, link)
+	if !p.Core.IsSpoof() {
+		t.Fatalf("httpupgrade loopback core = %v, want spoof", p.Core)
+	}
+	if p.Network != "httpupgrade" || !p.TLS {
+		t.Fatalf("httpupgrade loopback network/tls = %q/%v, want httpupgrade/true", p.Network, p.TLS)
+	}
+	if p.Address != "127.0.0.1" || p.Port != 40443 {
+		t.Fatalf("httpupgrade loopback endpoint = %s:%d, want 127.0.0.1:40443", p.Address, p.Port)
+	}
+	if p.ServerName != "3.66-02.kdns.fr" || p.Path != "/75ORQgNr6jZIslIsSj" || p.Host != "3.66-02.kdns.fr" {
+		t.Fatalf("httpupgrade sni/path/host = %q/%q/%q", p.ServerName, p.Path, p.Host)
+	}
+	if err := validateProfileForSave(*p); err != nil {
+		t.Fatalf("httpupgrade spoof profile rejected at save: %v", err)
+	}
+}
+
 func TestValidateXHTTPKnobs(t *testing.T) {
 	base := func() Profile {
 		return Profile{

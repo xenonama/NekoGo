@@ -1294,7 +1294,22 @@ export class Settings {
      * rounded | square
      */
     "windowStyle": string;
-    "sidebarLabels": boolean;
+
+    /**
+     * SidebarLabels shows the text next to the sidebar icons. Pointer so
+     * a config written before the toggle existed (key absent) keeps the
+     * historical on default instead of reading as the zero-value false.
+     */
+    "sidebarLabels"?: boolean | null;
+
+    /**
+     * ShowConnectionTimer and ShowLiveTraffic gate the two optional
+     * connection-card extras. Pointer so configs written before the
+     * toggles existed keep the historical "on" default instead of
+     * silently turning both displays off on upgrade.
+     */
+    "showConnectionTimer"?: boolean | null;
+    "showLiveTraffic"?: boolean | null;
     "subscriptions"?: Subscription[];
 
     /**
@@ -1575,9 +1590,6 @@ export class Settings {
         if (!("windowStyle" in $$source)) {
             this["windowStyle"] = "";
         }
-        if (!("sidebarLabels" in $$source)) {
-            this["sidebarLabels"] = false;
-        }
         if (!("advancedMode" in $$source)) {
             this["advancedMode"] = false;
         }
@@ -1590,45 +1602,45 @@ export class Settings {
      */
     static createFrom($$source: any = {}): Settings {
         const $$createField21_0 = $$createType2;
-        const $$createField49_0 = $$createType14;
-        const $$createField54_0 = $$createType15;
-        const $$createField56_0 = $$createType2;
-        const $$createField57_0 = $$createType2;
-        const $$createField74_0 = $$createType16;
-        const $$createField77_0 = $$createType18;
-        const $$createField78_0 = $$createType20;
-        const $$createField79_0 = $$createType22;
-        const $$createField80_0 = $$createType23;
+        const $$createField51_0 = $$createType14;
+        const $$createField56_0 = $$createType15;
+        const $$createField58_0 = $$createType2;
+        const $$createField59_0 = $$createType2;
+        const $$createField76_0 = $$createType16;
+        const $$createField79_0 = $$createType18;
+        const $$createField80_0 = $$createType20;
+        const $$createField81_0 = $$createType22;
+        const $$createField82_0 = $$createType23;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tunRouteExclude" in $$parsedSource) {
             $$parsedSource["tunRouteExclude"] = $$createField21_0($$parsedSource["tunRouteExclude"]);
         }
         if ("subscriptions" in $$parsedSource) {
-            $$parsedSource["subscriptions"] = $$createField49_0($$parsedSource["subscriptions"]);
+            $$parsedSource["subscriptions"] = $$createField51_0($$parsedSource["subscriptions"]);
         }
         if ("coreOverrides" in $$parsedSource) {
-            $$parsedSource["coreOverrides"] = $$createField54_0($$parsedSource["coreOverrides"]);
+            $$parsedSource["coreOverrides"] = $$createField56_0($$parsedSource["coreOverrides"]);
         }
         if ("collapsedProxyGroups" in $$parsedSource) {
-            $$parsedSource["collapsedProxyGroups"] = $$createField56_0($$parsedSource["collapsedProxyGroups"]);
+            $$parsedSource["collapsedProxyGroups"] = $$createField58_0($$parsedSource["collapsedProxyGroups"]);
         }
         if ("proxyGroups" in $$parsedSource) {
-            $$parsedSource["proxyGroups"] = $$createField57_0($$parsedSource["proxyGroups"]);
+            $$parsedSource["proxyGroups"] = $$createField59_0($$parsedSource["proxyGroups"]);
         }
         if ("sniConfig" in $$parsedSource) {
-            $$parsedSource["sniConfig"] = $$createField74_0($$parsedSource["sniConfig"]);
+            $$parsedSource["sniConfig"] = $$createField76_0($$parsedSource["sniConfig"]);
         }
         if ("sniIps" in $$parsedSource) {
-            $$parsedSource["sniIps"] = $$createField77_0($$parsedSource["sniIps"]);
+            $$parsedSource["sniIps"] = $$createField79_0($$parsedSource["sniIps"]);
         }
         if ("sniSnis" in $$parsedSource) {
-            $$parsedSource["sniSnis"] = $$createField78_0($$parsedSource["sniSnis"]);
+            $$parsedSource["sniSnis"] = $$createField80_0($$parsedSource["sniSnis"]);
         }
         if ("aetherScanResults" in $$parsedSource) {
-            $$parsedSource["aetherScanResults"] = $$createField79_0($$parsedSource["aetherScanResults"]);
+            $$parsedSource["aetherScanResults"] = $$createField81_0($$parsedSource["aetherScanResults"]);
         }
         if ("aetherKeys" in $$parsedSource) {
-            $$parsedSource["aetherKeys"] = $$createField80_0($$parsedSource["aetherKeys"]);
+            $$parsedSource["aetherKeys"] = $$createField82_0($$parsedSource["aetherKeys"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }

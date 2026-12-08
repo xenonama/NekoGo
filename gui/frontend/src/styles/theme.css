@@ -280,6 +280,66 @@ button,
 .nb-conn-err { color: var(--danger); font-size: 13px; margin-top: 8px; }
 .nb-speed.api-down { color: var(--warn); }
 
+/* Connection duration: quiet text at the card's top-right, no new card or
+   background. The rates column keeps its old place underneath. */
+.nb-conn-aside {
+  display: flex; flex-direction: column; align-items: flex-end; gap: 6px;
+  flex: 0 0 auto;
+}
+.nb-conn-timer {
+  display: inline-flex; align-items: center; gap: 6px;
+  color: var(--muted); font-size: 13px; font-weight: 600;
+  font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.nb-conn-timer.live { color: var(--fg); }
+.nb-conn-timer-text { line-height: 1; }
+
+/* Live traffic strip inside the card, above Connect/Disconnect and below
+   the timer: two small side-by-side panels, not the large Traffic
+   Overview card. */
+.nb-live {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 12px; margin-top: 16px; padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+.nb-live-sec {
+  min-width: 0; padding: 9px 12px 7px;
+  border: 1px solid var(--border); border-radius: 12px;
+  background: var(--cur);
+  transition: opacity 0.2s ease;
+}
+.nb-live.waiting .nb-live-sec,
+.nb-live.stalled .nb-live-sec { opacity: 0.6; }
+.nb-live-head {
+  display: flex; align-items: center; gap: 7px; min-width: 0;
+}
+.nb-live-ico { display: inline-flex; flex: 0 0 auto; }
+.nb-live-sec.down .nb-live-ico { color: var(--live-down); }
+.nb-live-sec.up .nb-live-ico { color: var(--live-up); }
+.nb-live-label {
+  font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+  text-transform: uppercase; color: var(--muted);
+}
+.nb-live-rate {
+  margin-left: auto; font-size: 13px; font-weight: 600;
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.nb-live-sec.down .nb-live-rate { color: var(--live-down); }
+.nb-live-sec.up .nb-live-rate { color: var(--live-up); }
+.nb-live.waiting .nb-live-rate,
+.nb-live.stalled .nb-live-rate { color: var(--muted); }
+.nb-spark {
+  display: block; width: 100%; height: 32px; margin-top: 6px;
+}
+.nb-spark-line {
+  fill: none; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+.nb-live-sec.down .nb-spark-line { stroke: var(--live-down); }
+.nb-live-sec.up .nb-spark-line { stroke: var(--live-up); }
+.nb-live.stalled .nb-spark-line { stroke: var(--muted); opacity: 0.5; }
+
 /* Amber warning banners: stale-stats (TrafficStats) and startup/tray
    error (App shell). Dismissible variant adds a text close button. */
 .nb-warn-banner {

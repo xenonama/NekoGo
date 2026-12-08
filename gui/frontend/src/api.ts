@@ -130,6 +130,7 @@ export const backend = {
       running: Boolean(m?.['running']),
       connectBusy: Boolean(m?.['connectBusy']),
       lastError: String(m?.['lastError'] ?? ''),
+      connectedAt: Number(m?.['connectedAt'] ?? 0),
     }
   },
   getStats: async (): Promise<Stats> => {
