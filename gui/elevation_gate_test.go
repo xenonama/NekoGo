@@ -37,7 +37,7 @@ func spoofElevationFixture(t *testing.T, elevated bool) *App {
 	p := Profile{
 		ID: "spoof1", Name: "spoof node", Core: CoreSpoof,
 		Protocol: "vless", Address: "example.com", Port: 443,
-		Network: "ws",
+		TLS: true, Network: "ws", IDOrPassword: "uuid",
 	}
 	if _, err := store.SaveProfile(p); err != nil {
 		t.Fatal(err)
@@ -189,9 +189,11 @@ func TestConnectRefusesTheChainBeforeSpawning(t *testing.T) {
 	}
 }
 
-// TestElevationPromptIsNekoGoOwnDialog: the handoff was a browser
-// confirm(), which renders outside the app's theme. Both prompts go
-// through the elevation store now, and the shell mounts the dialog.
+// TestElevationPromptIsNekoGoOwnDialog: the connect handoff was a browser
+// confirm(), which renders outside the app's theme. It goes through the
+// elevation store and the shell mounts the dialog. The SNI stats button
+// is different: it only relaunches elevated, so it has no dialog and no
+// reconnect side effect.
 func TestElevationPromptIsNekoGoOwnDialog(t *testing.T) {
 	read := func(parts ...string) string {
 		raw, err := os.ReadFile(filepath.Join(parts...))
@@ -215,17 +217,21 @@ func TestElevationPromptIsNekoGoOwnDialog(t *testing.T) {
 	if !strings.Contains(read(front, "App.vue"), "ElevationPrompt") {
 		t.Error("App.vue never mounts the elevation dialog, so it cannot appear")
 	}
-	for _, site := range []struct{ rel, why string }{
-		{filepath.Join("stores", "connection.ts"), "the connect-error handoff"},
-		{filepath.Join("components", "SNIPanel.vue"), "the SNI tab's relaunch button"},
-	} {
-		src := read(front, site.rel)
-		if strings.Contains(src, "confirm(") {
-			t.Errorf("%s still uses the browser confirm() instead of the app dialog", site.why)
-		}
-		if !strings.Contains(src, "useElevationStore") {
-			t.Errorf("%s does not ask through the elevation store", site.why)
-		}
+	// The connect-error handoff asks through the store/dialog. The SNI
+	// stats card's button is deliberately dialog-free: it only relaunches
+	// elevated (no reconnect), so there is nothing to confirm.
+	if src := read(front, filepath.Join("stores", "connection.ts")); !strings.Contains(src, "useElevationStore") {
+		t.Error("the connect-error handoff does not ask through the elevation store")
+	}
+	sni := read(front, filepath.Join("components", "SNIPanel.vue"))
+	if strings.Contains(sni, "confirm(") {
+		t.Error("SNIPanel.vue still uses the browser confirm() instead of the app dialog")
+	}
+	if strings.Contains(sni, "useElevationStore") {
+		t.Error("SNIPanel.vue asks through the elevation store; the stats button must only relaunch")
+	}
+	if !strings.Contains(sni, "relaunchAsAdminOnly") {
+		t.Error("SNIPanel.vue does not call the dedicated relaunch-only binding")
 	}
 }
 

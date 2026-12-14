@@ -30,9 +30,15 @@
         </template>
       </dl>
       <p v-else class="about-stats-wait">Reading versions…</p>
-      <button class="nb-act nb-act--ghost" :disabled="!versions" @click="copyDiag">
-        <Icon name="copy" :size="14" />{{ copyLabel }}
-      </button>
+      <div class="about-diag-actions">
+        <button class="nb-act nb-act--ghost" :disabled="!versions" @click="copyDiag">
+          <Icon name="copy" :size="14" />{{ copyLabel }}
+        </button>
+        <button class="nb-act nb-act--ghost" :disabled="diagBusy || !backend.available()" @click="exportDiag">
+          <Icon name="download" :size="14" />{{ diagBusy ? 'Building…' : 'Export diagnostics' }}
+        </button>
+      </div>
+      <p v-if="diagNote" class="about-diag-note">{{ diagNote }}</p>
     </div>
 
     <!-- Card 3 — Links -->
@@ -100,6 +106,26 @@ import { copyText } from '../clipboard'
 const props = defineProps<{ version: string }>()
 const settings = useSettingsStore()
 const connection = useConnectionStore()
+
+const diagBusy = ref(false)
+const diagNote = ref('')
+async function exportDiag() {
+  if (diagBusy.value) return
+  diagBusy.value = true
+  diagNote.value = ''
+  try {
+    const r = await backend.exportDiagnostics()
+    const kb = Math.max(1, Math.round(r.bytes / 1024))
+    diagNote.value = `Wrote ${r.files} files (${kb} KB, ${r.logs} log lines).`
+    // Reveal is best-effort: the path in the note is still usable if the
+    // shell cannot open Explorer.
+    await backend.revealPath(r.path).catch(() => {})
+  } catch (e) {
+    diagNote.value = String(e)
+  } finally {
+    diagBusy.value = false
+  }
+}
 
 const copyState = ref<'' | 'ok' | 'fail'>('')
 const copyLabel = computed(() =>

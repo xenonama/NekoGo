@@ -53,19 +53,23 @@ portable ZIP, updater binaries (`nekogo.exe` and `nekogo_core.exe`), and
 `SHA256SUMS.txt`, then uploads a 14-day build artifact. `xray.exe` stays in
 each package's `bin\` folder and is not a standalone release asset. The
 release job attests provenance and creates or updates the GitHub release.
+`build.bat` downloads a missing `aether.exe` from Aether's latest release and
+also replaces a bundled copy that is older than that tag, so the packaged
+engine does not lag behind the Updates row; an offline build keeps the local
+copy.
 
 1. Run **Actions → NekoGo release → Run workflow** with `publish=false` for a
    manual build test. Download the `nekogo-<version>` artifact and inspect it;
    no release is created.
 2. Tag the reviewed commit as `v<VERSION>`. The workflow fails if the tag does
-   not exactly match `VERSION`. A tag push always creates a **draft** release.
-3. Review the draft's assets, checksums, provenance, and generated notes, then
-   choose **Publish**. Draft releases are invisible to the in-app updater until
-   they are published.
+   not exactly match `VERSION`. A tag push builds and publishes the release
+   immediately (no draft); versions containing `-` (beta/rc) are marked as
+   prereleases automatically.
+3. Confirm the published assets, checksums, provenance, and generated notes.
 4. Open NekoGo → **Updates → Check** and confirm the new published version.
 
-A manual dispatch with `publish=true` and `draft=false` publishes immediately;
-versions containing `-` (beta/rc) are marked as prereleases automatically.
+A manual dispatch with `publish=true` publishes immediately; the `draft` input
+is honored only for a manual dispatch, never for a pushed tag.
 
 TODO: the updater rewrite is in progress elsewhere. Reconcile this automation
 with its final asset and state behavior before changing updater code or the

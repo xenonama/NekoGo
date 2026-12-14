@@ -2,7 +2,9 @@
 
 A fork of NekoBox with a completely new GUI (Go + Wails3 + Vue 3).
 
-Current version: **1.0.0-beta.10** (see the [changelog](#changelog)).
+Current version: **1.0.0-beta.12**. See [CHANGELOG.md](CHANGELOG.md) for the
+canonical, release-by-release notes (the section below is the long-form
+history kept from before that file existed).
 
 ## Tech stack
 
@@ -106,6 +108,9 @@ test the include/exclude rules against a scratch output instead of
 replacing `source\`.
 
 ## Changelog
+
+The release workflow reads [CHANGELOG.md](CHANGELOG.md); the notes below are
+the earlier long-form history.
 
 ### 1.0.0-beta.10
 

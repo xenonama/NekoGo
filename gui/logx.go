@@ -134,7 +134,9 @@ func appendLogFile(path string, e LogEntry) {
 	if path == "" {
 		return
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	// 0o600: logs can carry profile hosts and error text, so keep them
+	// private to the user who runs NekoGo.
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
 		return
 	}

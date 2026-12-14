@@ -373,7 +373,11 @@ type Settings struct {
 	// own daemon, and the two binaries must never resolve to each other.
 	TorPath  string `json:"torPath,omitempty"`
 	Language string `json:"language"` // en, zh, fa, ru...
-	LogLevel string `json:"logLevel"` // debug | info | warn | error (legacy "warning" migrates to "warn" on save)
+	// PersianLeftToRight keeps the window left-to-right when Persian is
+	// selected, so only the copy is translated. Nil means true; an
+	// explicit false mirrors the whole interface to RTL.
+	PersianLeftToRight *bool  `json:"persianLeftToRight,omitempty"`
+	LogLevel           string `json:"logLevel"` // debug | info | warn | error (legacy "warning" migrates to "warn" on save)
 	// ConsoleLogLimit is the newest number of buffered entries shown in the
 	// Console. Nil keeps the legacy default; zero shows the whole buffer.
 	ConsoleLogLimit *int `json:"consoleLogLimit,omitempty"`
@@ -656,6 +660,7 @@ func DefaultSettings() Settings {
 		LogLevel:            defaultLogLevel,
 		ConsoleLogLimit:     intPtr(defaultConsoleLogLimit),
 		Language:            "en",
+		PersianLeftToRight:  boolPtr(true),
 		CloseToTray:         true,
 		URLTestIntervalS:    300,
 		TestUrl:             "https://www.gstatic.com/generate_204",

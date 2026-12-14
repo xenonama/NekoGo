@@ -15,7 +15,9 @@ REM    - dist\NekoGo-Portable-*.zip          (portable - optional, chosen in the
 REM    - dist\NekoGo-Setup-*.exe             (installer - optional, needs NSIS)
 REM  A missing xray.exe / sing-box.exe / mihomo.exe / aether.exe is downloaded
 REM  from its official GitHub release (SHA256-checked when the release
-REM  publishes one) instead of failing / being skipped.
+REM  publishes one) instead of failing / being skipped. A bundled Aether older
+REM  than the latest Aether release is refreshed the same way, so a build from
+REM  a tree that still holds an old engine does not ship that old engine.
 REM ============================================================
 
 REM  Packaging is chosen before anything is built: a menu (Up/Down, Space,
@@ -284,6 +286,21 @@ set "AETHER_EXE=%BUILDBIN%\aether.exe"
 REM Aether is optional (the installer ships it /nonfatal, the portable zip
 REM omits it when absent), so a failed download warns instead of stopping
 REM the build - but the exact URL tried is printed for a manual fetch.
+REM A cached copy only refreshed when missing would keep shipping the
+REM release it was fetched for: compare it with the latest tag and drop it
+REM when it is older. Offline (or an API failure) keeps the local binary,
+REM so a build without network still works with what the tree holds.
+set "AETHER_STATE="
+if exist "%AETHER_SRC%\aether.exe" (
+    set "AETHER_STATE=unknown"
+    for /f "usebackq delims=" %%V in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; try { $r = Invoke-RestMethod -Headers @{ 'User-Agent' = 'NekoGo-build' } -Uri ('https://api.github.com/repos/CluvexStudio/Aether/releases/latest') -TimeoutSec 20; $tag = ([string]$r.tag_name).TrimStart('v'); $out = (& '%AETHER_SRC%\aether.exe' -v 2>$null | Out-String); $m = [regex]::Match($out, '\d+(?:\.\d+)+'); if (-not $m.Success) { 'unknown' } elseif ([version]$m.Value -lt [version]$tag) { 'stale' } else { 'current' } } catch { 'unknown' }"`) do set "AETHER_STATE=%%V"
+    if /I "!AETHER_STATE!"=="stale" (
+        echo   [info] bundled Aether is older than the latest release - refreshing
+        del /f /q "%AETHER_SRC%\aether.exe" >nul 2>nul
+        if exist "%AETHER_SRC%\pt\" rmdir /s /q "%AETHER_SRC%\pt" >nul 2>nul
+    )
+    if /I "!AETHER_STATE!"=="unknown" echo   [warn] could not compare bundled Aether with the latest release - keeping the local aether.exe
+)
 if not exist "%AETHER_SRC%\aether.exe" (
     call :fetch_github_release CluvexStudio/Aether "aether-windows-x86_64.zip" "%AETHER_SRC%" "aether.exe"
     if errorlevel 1 (

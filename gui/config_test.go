@@ -320,6 +320,58 @@ func TestNewIDReturnsError(t *testing.T) {
 	}
 }
 
+// TestValidProfileID: only identifier-shaped ids are accepted, so a
+// crafted import cannot carry shell/command-line punctuation (or a path
+// component) into the store, the state map and --connect.
+func TestValidProfileID(t *testing.T) {
+	valid := []string{
+		"abcdef0123456789",
+		"550e8400-e29b-41d4-a716-446655440000",
+		"route",
+		"node_1.example",
+	}
+	for _, id := range valid {
+		if !validProfileID(id) {
+			t.Errorf("validProfileID(%q) = false, want true", id)
+		}
+	}
+	invalid := []string{
+		"",
+		".",
+		"..",
+		"a b",
+		`a"b`,
+		"a'b",
+		"a;b",
+		"a&b",
+		"a|b",
+		"a/b",
+		`a\b`,
+		"a:b",
+		"a\nb",
+		"a\x00b",
+		strings.Repeat("a", 65),
+	}
+	for _, id := range invalid {
+		if validProfileID(id) {
+			t.Errorf("validProfileID(%q) = true, want false", id)
+		}
+	}
+}
+
+// TestSaveProfileRejectsUnsafeID: an explicit id from a hand-edited
+// backup is refused before it can be stored or passed on.
+func TestSaveProfileRejectsUnsafeID(t *testing.T) {
+	store, err := NewConfigStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(store, make(chan LogEntry, 8))
+	if _, err := app.SaveProfile(Profile{ID: `x" --connect y`, Name: "x", Address: "h", Port: 1}); err == nil {
+		t.Fatal("SaveProfile accepted an id with a quote and space")
+	}
+}
+
 // TestSpoofAutoDetectRevert — the one-time load migration applies the
 // import rule to already-saved profiles: engine-eligible loopback
 // profiles and the classic ws bare-domain shape get the spoof tag, while

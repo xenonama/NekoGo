@@ -1,14 +1,14 @@
 <!-- Advanced "Profile tools": the per-profile expert actions (speed/IP
      probes, duplicate, move-to-group, edit-as-JSON) that the Proxies
-     table leaves out. Proxies itself keeps Connect / Test / Edit /
-     Delete / Re-detect. One card, one head, five rows. -->
+     table leaves out, plus the whole-store Repair action. Proxies itself
+     keeps Connect / Test / Edit / Delete / Re-detect. One card, one head. -->
 <template>
   <div class="stg-card">
     <div class="stg-head">
       <span class="stg-head-chip"><Icon name="wrench" :size="22" /></span>
       <span class="stg-head-text">
         <span class="stg-head-title">Profile tools</span>
-        <span class="stg-head-sub">Speed/IP probes, duplicate, move, raw JSON for one profile</span>
+        <span class="stg-head-sub">Speed/IP probes, duplicate, move, raw JSON, and whole-store repair</span>
       </span>
     </div>
     <div v-if="profiles.profiles.length === 0" class="muted">No profiles yet — add one in Proxies.</div>
@@ -96,6 +96,19 @@
       </div>
       <div v-if="msg" class="muted">{{ msg }}</div>
     </template>
+    <div class="stg-row">
+      <span class="stg-chip"><Icon name="wrench" :size="18" /></span>
+      <span class="stg-meta">
+        <span class="stg-title">Repair config</span>
+        <span class="stg-sub">Duplicates, orphaned runtime state, dangling groups and feeds</span>
+      </span>
+      <span class="stg-ctl">
+        <button class="nb-act" :disabled="busy || repairBusy" @click="repairPrompt = true">
+          <Icon name="wrench" :size="14" />{{ repairBusy ? 'Repairing…' : 'Repair config' }}
+        </button>
+      </span>
+    </div>
+    <div v-if="repairResult" class="muted">{{ repairSummary }}</div>
     <JsonEditorModal
       v-model="showJson"
       :profile="editingProfile"
@@ -140,6 +153,35 @@
           </div>
         </div>
       </div>
+      <div
+        v-if="repairPrompt"
+        class="nb-modal-overlay"
+        @click.self="repairPrompt = false"
+        @keydown.esc.prevent="repairPrompt = false"
+      >
+        <div class="nb-modal" role="dialog" aria-modal="true" aria-label="Repair config">
+          <div class="nb-modal-head">
+            <span class="nb-section-title">Repair config</span>
+            <button class="nb-icon-btn" title="Close" @click="repairPrompt = false">
+              <Icon name="x" :size="18" />
+            </button>
+          </div>
+          <p class="muted nb-modal-hint">
+            This removes duplicate profiles, prunes runtime state for profiles that no
+            longer exist, clears an active id that points at a deleted profile, and drops
+            duplicate groups or unreadable subscription records. The profile carrying
+            traffic is never removed, and the regular config backup is refreshed.
+          </p>
+          <div class="nb-modal-foot">
+            <button class="nb-act nb-act--ghost" @click="repairPrompt = false">
+              <Icon name="x" :size="14" />Cancel
+            </button>
+            <button class="nb-act nb-act--primary" @click="runRepair">
+              <Icon name="wrench" :size="14" />Repair
+            </button>
+          </div>
+        </div>
+      </div>
     </Teleport>
   </div>
 </template>
@@ -153,7 +195,7 @@ import { useProfilesStore } from '../../stores/profiles'
 import { useConnectionStore } from '../../stores/connection'
 import { useSettingsStore } from '../../stores/settings'
 import { backend } from '../../api'
-import type { Profile } from '../../types'
+import type { ConfigRepairReport, Profile } from '../../types'
 
 const profiles = useProfilesStore()
 const connection = useConnectionStore()
@@ -170,6 +212,38 @@ const newGroupName = ref('')
 const groupInput = ref<HTMLInputElement | null>(null)
 const showJson = ref(false)
 const editingProfile = ref<Profile | null>(null)
+const repairPrompt = ref(false)
+const repairBusy = ref(false)
+const repairResult = ref<ConfigRepairReport | null>(null)
+
+const repairSummary = computed(() => {
+  const r = repairResult.value
+  if (!r) return ''
+  if (!r.changed) return 'Config is already clean.'
+  const parts: string[] = []
+  if (r.removedProfiles?.length) parts.push(`${r.removedProfiles.length} duplicate profile(s)`)
+  if (r.prunedStateEntries) parts.push(`${r.prunedStateEntries} stale runtime row(s)`)
+  if (r.clearedActiveProfile) parts.push('a dangling active profile id')
+  if (r.removedProxyGroups?.length) parts.push(`${r.removedProxyGroups.length} duplicate group name(s)`)
+  if (r.removedSubscriptions?.length) parts.push(`${r.removedSubscriptions.length} unreadable feed(s)`)
+  if (r.removedCollapsedGroups) parts.push(`${r.removedCollapsedGroups} collapsed-group reference(s)`)
+  return parts.length ? `Repaired: ${parts.join(', ')}.` : 'Repaired.'
+})
+
+async function runRepair() {
+  repairPrompt.value = false
+  repairBusy.value = true
+  msg.value = ''
+  try {
+    repairResult.value = await backend.repairConfig()
+    await Promise.all([profiles.load(), settings.load()])
+    msg.value = repairResult.value.changed ? 'Repair applied.' : 'Nothing to repair.'
+  } catch (e) {
+    msg.value = String(e)
+  } finally {
+    repairBusy.value = false
+  }
+}
 
 const target = computed(() => profiles.profiles.find((p) => p.id === targetId.value) ?? null)
 

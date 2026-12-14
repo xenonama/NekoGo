@@ -328,7 +328,11 @@ func (c *ConfigStore) loadRuntimeStateLocked(fc fileConfig) {
 
 func writeJSONAtomic(path string, data []byte) error {
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	// 0o600: config.json holds profile credentials and subscription
+	// tokens, so it must never be group/world readable on a multi-user
+	// host. Windows ignores the group/other bits, where the profile
+	// directory ACL already restricts access.
+	if err := os.WriteFile(tmp, data, 0o600); err != nil {
 		return err
 	}
 	if err := os.Rename(tmp, path); err != nil {

@@ -31,6 +31,7 @@ import { useConnectionStore } from './stores/connection'
 import { useSubscriptionsStore } from './stores/subscriptions'
 import { backend, versionPending } from './api'
 import { syncThemeClass } from './theme'
+import { applyLocale } from './i18n'
 import appIcon from './assets/app.png'
 import SimpleShell from './components/SimpleShell.vue'
 import CustomContextMenu from './components/CustomContextMenu.vue'
@@ -118,6 +119,22 @@ watch(
   () => armSubAutoUpdate(),
 )
 
+// Language lives in settings, so every entry point (Settings dropdown,
+// restored backup, reset) goes through one watcher. applyLocale also
+// starts the DOM observer that translates content Vue renders later.
+// The layout flag rides along: Persian can keep the LTR shell and only
+// translate the copy, or mirror everything when the user opts in.
+function applyChosenLocale() {
+  applyLocale(
+    settings.settings.language,
+    settings.settings.persianLeftToRight !== false,
+  )
+}
+watch(
+  [() => settings.settings.language, () => settings.settings.persianLeftToRight],
+  applyChosenLocale,
+)
+
 onUnmounted(() => {
   window.clearInterval(subTimer)
   connection.release()
@@ -126,6 +143,7 @@ onUnmounted(() => {
 onMounted(async () => {
   await backend.init()
   await settings.load()
+  applyChosenLocale()
   syncThemeClass(settings.settings.theme)
   await profiles.load()
   try {

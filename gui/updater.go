@@ -879,14 +879,19 @@ const xrayOwnerRepo = "XTLS/Xray-core"
 // aetherOwnerRepo publishes aether.exe — the engine that carries Tor
 // (arti is linked into it) and Psiphon, and so the only binary either
 // exit chain runs. build.bat fetches this same repo and asset when the
-// reference tree has none, so a from-source build and an in-app update
-// cannot drift onto different binaries.
+// reference tree has none, and refreshes a copy older than the latest
+// tag, so a from-source build and an in-app update cannot drift onto
+// different binaries.
 const aetherOwnerRepo = "CluvexStudio/Aether"
 
 // aetherAssetName is that release's Windows x86-64 archive. Measured
-// contents (2.3.0): aether.exe at the root, pt/lyrebird.exe and
-// pt/psiphon-tunnel-core.exe — the pluggable transports Tor's bridges and
-// Psiphon need — plus run-aether.bat, which NekoGo does not use.
+// contents (2.5.0, layout unchanged since 2.3.0): aether.exe at the
+// root, pt/lyrebird.exe and pt/psiphon-tunnel-core.exe — the pluggable
+// transports Tor's bridges and Psiphon need — LICENSES\*, plus
+// run-aether.bat, which NekoGo does not use. 2.5.0 stopped loading
+// psiphon-tunnel-core from the current folder and reads it from pt\
+// beside the engine, which is the layout installed here and staged by
+// build.bat.
 const aetherAssetName = "aether-windows-x86_64.zip"
 
 // aetherZipTransports are the pt\ entries of that archive NekoGo installs

@@ -695,6 +695,12 @@ func (a *App) SaveProfile(p Profile) (Profile, error) {
 	if err := validateProfileForSave(p); err != nil {
 		return Profile{}, err
 	}
+	// An explicit id from an older build or a hand-edited backup must
+	// still be a safe identifier: it is persisted, used as a map key and
+	// passed to the elevated child as --connect.
+	if p.ID != "" && !validProfileID(p.ID) {
+		return Profile{}, fmt.Errorf("invalid profile id %q", p.ID)
+	}
 	// PattNG parity: the Aether editor normalizes the settings and
 	// rejects what the core would refuse, at save time (AetherFmt.normalize).
 	if p.Protocol == "aether" && strings.TrimSpace(p.RawOutbound) == "" {
@@ -949,6 +955,17 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 		} else {
 			p = saved
 		}
+	}
+	// Preflight the profile before any engine is spawned. The same
+	// findings the editor shows are the reason a stale profile (imported
+	// before the rule, hand-edited JSON, a REALITY row on the spoof core)
+	// cannot start; reporting them here names the field instead of
+	// leaving a generic core error.
+	if validation := a.ValidateProfile(p); !validation.OK {
+		msg := fmt.Sprintf("Connect: profile %q failed preflight: %s", p.Name, validation.ErrorText())
+		a.emitLog("gui", "error", msg)
+		a.noteError(msg)
+		return errors.New(msg)
 	}
 	choice, err := resolveProfileCore(&p, settings)
 	if err != nil {
@@ -1271,6 +1288,40 @@ func (a *App) Reconnect(id string) error {
 		}
 	}
 	return connectErr
+}
+
+// hasNoAutoConnectArg reports the flag used by RelaunchAsAdminOnly: the
+// elevated child starts idle even when AutoConnect is enabled.
+func hasNoAutoConnectArg(argv []string) bool {
+	for _, arg := range argv {
+		if arg == "--no-auto-connect" {
+			return true
+		}
+	}
+	return false
+}
+
+// RelaunchAsAdminOnly restarts NekoGo elevated without resuming or
+// disconnecting anything. Bound for ambient elevation notices (the SNI
+// panel's stats card) where the user asked only for an elevated app:
+// no auto-connect, no profile switch, no engine restart. Already-elevated
+// is an honest error, not a silent no-op.
+func (a *App) RelaunchAsAdminOnly() error {
+	if runtime.GOOS != "windows" {
+		return fmt.Errorf("elevated relaunch is only supported on Windows")
+	}
+	if elevated, err := guiElevated(); err == nil && elevated {
+		return fmt.Errorf("already running as administrator")
+	}
+	// --no-auto-connect keeps the elevated child idle even when the
+	// AutoConnect setting is on: relaunching is not a request to dial.
+	if err := relaunchElevated("--no-auto-connect"); err != nil {
+		return err
+	}
+	a.emitLog("gui", "info", "relaunching as administrator (approve the UAC prompt)")
+	a.Shutdown()
+	elevateExiter(0)
+	return nil
 }
 
 // RelaunchAsAdmin restarts NekoGo elevated, resuming the active
@@ -1956,10 +2007,16 @@ func (a *App) CacheHTTP(url string) (string, error) {
 
 // --- link import (share links + subscriptions) ---
 
-// PreviewLinks parses pasted text without persisting anything.
+// PreviewLinks parses pasted text without persisting anything, and
+// attaches the same preflight findings SaveProfile would raise so the
+// modal can explain a link the core will refuse before Import runs.
 func (a *App) PreviewLinks(text string) (*LinkImportResult, error) {
 	profiles, invalid := previewText(text, "")
-	return &LinkImportResult{Profiles: profiles, Invalid: invalid}, nil
+	return &LinkImportResult{
+		Profiles: profiles,
+		Invalid:  invalid,
+		Issues:   a.previewIssues(profiles),
+	}, nil
 }
 
 // saveImportedProfile persists one profile that came from a link or a
@@ -1983,10 +2040,11 @@ func (a *App) prepareImportedProfile(p Profile) (Profile, error) {
 	return p, nil
 }
 
-func (a *App) saveImportedProfiles(candidates []Profile, known map[string]bool) ([]Profile, int, bool) {
+func (a *App) saveImportedProfiles(candidates []Profile, known map[string]bool) ([]Profile, int, bool, []ImportIssue) {
 	pending := make([]Profile, 0, len(candidates))
 	invalid := 0
 	failed := false
+	var issues []ImportIssue
 	for _, p := range candidates {
 		if known[dedupeKey(&p)] {
 			continue
@@ -1995,6 +2053,11 @@ func (a *App) saveImportedProfiles(candidates []Profile, known map[string]bool) 
 		if err != nil {
 			invalid++
 			failed = true
+			issues = append(issues, ImportIssue{
+				Profile:  p.Name,
+				Severity: issueError,
+				Message:  err.Error(),
+			})
 			continue
 		}
 		key := dedupeKey(&prepared)
@@ -2002,16 +2065,27 @@ func (a *App) saveImportedProfiles(candidates []Profile, known map[string]bool) 
 			continue
 		}
 		known[key] = true
+		// Warnings describe a profile that was saved anyway; errors here
+		// would already have been returned by prepareImportedProfile.
+		for _, issue := range profileValidation(prepared).Issues {
+			if issue.Severity == issueWarning {
+				issues = append(issues, ImportIssue{
+					Profile:  prepared.Name,
+					Severity: issue.Severity,
+					Message:  issue.Message,
+				})
+			}
+		}
 		pending = append(pending, prepared)
 	}
 	if len(pending) == 0 {
-		return nil, invalid, failed
+		return nil, invalid, failed, issues
 	}
 	saved, err := a.store.SaveProfiles(pending)
 	if err != nil {
-		return nil, invalid + len(pending), true
+		return nil, invalid + len(pending), true, issues
 	}
-	return saved, invalid, false
+	return saved, invalid, false, issues
 }
 
 // ImportLinks parses pasted text, records subscription URLs, and saves all
@@ -2057,13 +2131,13 @@ func (a *App) importLinks(text, name string) (*LinkImportResult, error) {
 		invalid += bad
 		candidates = append(candidates, added...)
 	}
-	out, bad, _ := a.saveImportedProfiles(candidates, known)
+	out, bad, _, issues := a.saveImportedProfiles(candidates, known)
 	invalid += bad
 	a.emitLog("gui", "info", fmt.Sprintf("Import: %d new profiles, %d invalid", len(out), invalid))
 	if len(out) > 0 && a.store.GetSettings().GeoIPAutoDetect {
 		a.launchCountryRefresh("import")
 	}
-	return &LinkImportResult{Profiles: out, Invalid: invalid}, nil
+	return &LinkImportResult{Profiles: out, Invalid: invalid, Issues: issues}, nil
 }
 
 // importSubscription fetches one URL, parses it, and records the subscription.
@@ -2182,13 +2256,13 @@ func (a *App) UpdateSubscriptions() (*LinkImportResult, error) {
 			a.emitLog("gui", "error", fmt.Sprintf("save settings: %v", err))
 		}
 	}
-	out, bad, _ := a.saveImportedProfiles(candidates, known)
+	out, bad, _, issues := a.saveImportedProfiles(candidates, known)
 	invalid += bad
 	a.emitLog("gui", "info", fmt.Sprintf("Subscriptions updated: %d new profiles", len(out)))
 	if len(out) > 0 && a.store.GetSettings().GeoIPAutoDetect {
 		a.launchCountryRefresh("subscriptions")
 	}
-	return &LinkImportResult{Profiles: out, Invalid: invalid}, nil
+	return &LinkImportResult{Profiles: out, Invalid: invalid, Issues: issues}, nil
 }
 
 // ListSubscriptions returns the recorded subscription URLs.
@@ -2270,9 +2344,10 @@ func (a *App) EditSubscription(oldURL, newURL, name string) (*LinkImportResult, 
 				added[i].Group = effName
 			}
 		}
-		saved, bad, saveFailed := a.saveImportedProfiles(added, known)
+		saved, bad, saveFailed, issues := a.saveImportedProfiles(added, known)
 		res.Profiles = saved
 		res.Invalid += bad
+		res.Issues = append(res.Issues, issues...)
 		if saveFailed && len(res.Profiles) == 0 {
 			if err := rollbackNewRecord(); err != nil {
 				return res, err
@@ -3539,6 +3614,8 @@ func (a *App) ImportAllData(blob string) error {
 				return fmt.Errorf("backup: bad \"profiles[%d]\": %w", i, err)
 			}
 			p.ID = id
+		} else if !validProfileID(p.ID) {
+			return fmt.Errorf("backup: bad \"profiles[%d].id\": not a safe identifier", i)
 		}
 		if strings.TrimSpace(p.Name) == "" {
 			return fmt.Errorf("backup: bad \"profiles[%d].name\": empty", i)

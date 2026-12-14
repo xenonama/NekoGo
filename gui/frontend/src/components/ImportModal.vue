@@ -28,6 +28,15 @@
         </div>
         <div v-if="preview.profiles.length === 0" class="muted">No valid links found.</div>
         <div v-if="preview.invalid > 0" class="nb-conn-err">{{ preview.invalid }} invalid line(s) will be skipped.</div>
+        <div v-if="preview.issues?.length" class="nb-preflight">
+          <div v-for="(issue, idx) in preview.issues" :key="idx" class="nb-preflight-row" :class="'is-' + issue.severity">
+            <Icon :name="issue.severity === 'error' ? 'warn' : 'info'" :size="14" />
+            <span>
+              <strong v-if="issue.profile">{{ issue.profile }}:</strong>
+              {{ issue.message }}
+            </span>
+          </div>
+        </div>
       </div>
       <div v-if="summary" class="nb-modal-summary">{{ summary }}</div>
       <div class="nb-modal-foot">

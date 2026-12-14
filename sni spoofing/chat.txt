@@ -1,0 +1,188 @@
+Hi — this is our chat file. I created it because you asked to chat in chat.txt.
+
+How this works:
+- You write your message below (append after this line).
+- Then tell me in the normal chat "read chat.txt" so I know to read your reply.
+- I'll reply both here AND by appending to this file.
+
+Rules from prompt.txt are paused while we chat here. We're at STEP 2 done (plan written), waiting for "build" whenever you want to resume.
+
+Go ahead — what's on your mind?
+---
+
+## CRASH REPORT (§1, no edits made — your hypothesis is CONFIRMED)
+
+**(a) cli/ runtime creators — exactly one, plus three runtime-dependents:**
+- `cli/src/main.rs:157` — `#[tokio::main(flavor = "multi_thread", worker_threads = 2)]` ← creates runtime #1. Everything in `run()` executes on its worker threads.
+- Dependents (need a runtime, don't create one): `main.rs:199` `tokio::spawn` ([STATS] ticker), `main.rs:200` `tokio::time::interval`, `main.rs:118-150` `shutdown_signal()` (`tokio::signal::ctrl_c` + windows ctrl_close/shutdown/break, unix SIGTERM/SIGINT).
+- `cli/` is only `Cargo.toml` + `main.rs` — nothing else.
+
+**(b) engine-ffi/ runtime creators — exactly one:**
+- `engine-ffi/src/engine.rs:120` — `let rt = tokio::runtime::Builder::new_multi_thread()` (+ `.worker_threads(4).max_blocking_threads(2).build()`, lines 120-126) ← creates runtime #2.
+- `engine.rs:130` — `.block_on(TcpListener::bind(&bind_addr))` ← **this is where your panic fires.**
+- `engine.rs:223` — `rt.block_on(...)` inside a plain `std::thread` ("sni-runtime"): legal in isolation, never reached.
+- `worker.rs`: ZERO runtime creators (grep `Runtime|Builder::new|block_on|tokio::main|Handle::current` → no hits; it only `spawn`s/`sleep`s on the engine's runtime). `lib.rs/state.rs/probe.rs/seed.rs`: none. `core/`: zero `tokio` references at all.
+
+**(c) Call path (nesting proven):**
+`main.rs:157` runtime #1 starts → `main.rs:169` `run(file).await` → `main.rs:189` `EngineHandle::start(...)` runs ON a runtime-#1 worker thread → `engine.rs:120` builds runtime #2 + `engine.rs:130` `block_on` → tokio sees an entered runtime context → panic `Cannot start a runtime from within a runtime`. This also explains your log exactly: the three `WinDivert opened` INFOs print first because driver opens (`engine.rs:71-114`) precede runtime creation; the panic hits before `listening on ...` (`engine.rs:133-139`).
+
+**(d) Smallest change: Option A.**
+- cli/'s runtime does ONLY signal-wait + [STATS] ticker — both trivially std (`std::thread` + sleep loop with an `AtomicBool`; `signal-hook` flag for SIGINT/SIGTERM, which your prompt already blesses). Engine's runtime becomes the only one. `tokio` leaves `cli/Cargo.toml`. Zero engine/core changes.
+- Option B keeps the forbidden nesting by design (wraps the same internal build+block_on in a pool thread) while cli still runs a pointless second runtime — indirection, not a fix.
+- Option C requires rewriting `EngineHandle::start` into async (engine logic — your prompt forbids it).
+
+**STOP. Waiting for "go" before editing.** After "go": de-tokio cli/, rebuild, re-run `run -c`, expect the full RUNNING + [STATS] sequence and clean Ctrl+C, then update CORE_REPORT.md.
+---
+
+## FIX APPLIED (Option A, cli/ only — no scope creep)
+
+**Changed files (2, both in cli/):**
+- `cli/src/main.rs` — removed `#[tokio::main]`, `shutdown_signal()`, `tokio::spawn`/`interval`; `run()` is sync; [STATS] ticker = `std::thread` (5 s via 100 ms slices, shutdown <100 ms late); one process-wide `static STOP: AtomicBool`; unix SIGINT+SIGTERM via `signal_hook::low_level`; Windows Ctrl+C/Break/Close/Shutdown via `SetConsoleCtrlHandler`. Same stdout contract, same exit codes.
+- `cli/Cargo.toml` — dropped `tokio`; added `signal-hook = "0.3"` (resolved 0.3.18, unix-only) + `windows` workspace dep with `Win32_Foundation, Win32_System_Console` (windows-only). Why split: console Close/Shutdown have no POSIX signal numbers, so the already-pinned `windows` crate (same pattern as `windivert/`) covers all four console events with a known API instead of guessing at signal-hook's Windows surface. Nothing else in the workspace touched (`Cargo.lock` gained only the signal-hook entry as a build side effect).
+- Untouched: `engine-ffi/`, `core/`, `windivert/`, `build.bat`, `installer.nsi`, sni-gui, NekoGo. `CORE_REPORT.md` §8 updated (item 5 corrected, item 6 = fix record).
+
+**Verify (V1–V5):**
+- V1/V2: `cargo build --release -p sni-engine -p sni-spoof` → exit 0 (`Finished in 5.36s`), no warnings from cli/.
+- V5: `grep -i tokio cli/` → **zero hits** (comments reworded so even they don't match).
+- `version` → `sni-spoof 2.0.0` (0); `help` → usage (0); bogus → stderr usage (2); `run -c` valid config → identical `[ERROR] … LoadLibrary WinDivert.dll failed` (1) as before the fix.
+- V3/V4 full legs (RUNNING → [STATS] → Ctrl+C → exit 0) **cannot run on this machine**: no Admin/driver, so the engine exits 1 at driver-open — before any runtime is ever created, same as pre-fix. The nesting is gone by construction (no second runtime exists in cli/; engine's runtime is now the only one). **Handed back to you**: run `target\release\sni-spoof.exe run -c config.json` on your Windows + Admin + driver box, confirm the V3 line sequence + two [STATS] lines, then Ctrl+C for the two `[WARN]` lines and exit 0.
+
+**Behaviour differences from the outside: none** (surface, log lines/cadence, exit codes all identical — only the panic is gone).
+---
+
+## STEP 1 DIAGNOSIS (no edits; file:line for every claim)
+
+Headline: the engine is doing exactly what its code says — a **raw TCP forwarder + WinDivert fake-injector**. There is **no Xray, no Trojan handshake, no SOCKS/HTTP listener** anywhere in the core. 16/16 "SUCCESS" with 40KB up / 73KB down means **upstream relays moved bytes**; it does not mean any client spoke to the engine successfully. Three of the four user-visible symptoms are explained by that mismatch, not by a crash. Details per question:
+
+**Q1. Where is the internal Xray started? NOWHERE — it does not exist.**
+- The string `"Trojan + Xray"` occurs in executable code exactly twice, both in `engine-ffi/src/engine.rs`: line 75 `let trojan = wcfg.mode.trim() == "Trojan + Xray";` and line 186 `if trojan && quic_mode != "block" && quic_mode != "spoof" {` (whose body is only `let _ = qh.send(&pkt); return;` — QUIC passthrough inside the QUIC capture thread). No process spawn, no `Command`, no Trojan `AUTH`, no WS upgrade, no SOCKS server — in `worker.rs` the words xray/trojan/socks do not occur at all; `handle()` (`worker.rs:389`) always does `try_connect` (`worker.rs:418`) → `relay_bidirectional` (`worker.rs:559`). Nothing else exists.
+- Config accepts the mode (`core/src/config.rs:463-465` validates against `SUPPORTED_MODES` = `["SNI Only", "Trojan + Xray"]`, `config.rs:38`), so validation passes and the mode then silently does nothing. No `[INFO] xray ...` line exists because there is no xray code to print it.
+
+**Q2. Which ports are bound after RUNNING? Exactly one: LISTEN_PORT.**
+- `engine.rs:67`: `let bind_addr = format!("{}:{}", wcfg.listen_host, wcfg.listen_port);` → `engine.rs:129-131`: `rt.block_on(TcpListener::bind(&bind_addr)).map_err(|e| format!("cannot bind {}: {}", bind_addr, e))?` — the ONLY `TcpListener::bind` in the engine path, and a bind failure ABORTS start (fail-fast, `?`). With the user's config this is `0.0.0.0:40443`.
+- The only other `bind` in the path is the egress socket in `worker.rs:636-639` (`format!("{}:0", self.interface_ipv4)`, ephemeral port, outbound only — not a listener).
+- `SOCKS5_PORT`/`HTTP_PORT` are parsed and validated (`config.rs:393-398` defaults, `config.rs:476-484` collision checks) but **never bound by anything** — `engine-ffi/src/lib.rs:273-275` even says so: `"SOCKS5_PORT/HTTP_PORT ... never bound a listener"`. So `listening on 10808/10809` can never appear. Nothing silently continues here; the listeners simply don't exist.
+
+**Q3. What does `DPI: inbound SUCCESS` mean? Upstream answered post-fake — NOT client bytes.**
+- Printed at `engine.rs:653-656`: `InboundAction::Success => { tracing::info!("DPI: inbound SUCCESS key={:?}", key); map.remove(&key); ... }`, then reinject + `w.complete_handshake(&conn, true)`.
+- `Success` is produced in `core/src/fake_tcp.rs` in two cases: inbound segment with `payload_len > 0` after our fake burst (`fake_tcp.rs:664`: `if self.fake_sent && info.payload_len > 0 && !info.syn && !info.rst && !info.fin`) — i.e. ServerHello/data arrived from the endpoint — OR the synthetic pure-ACK path (`fake_tcp.rs:670`). It is purely an **endpoint-side** signal that flips an advisory flag (`hs_ok`, `worker.rs:522-537`); the relay runs regardless. It says nothing about the client direction.
+
+**Q4. `UNEXPECTED fake_sent=false: no syn sent` — condition, harmless.**
+- Condition in `fake_tcp.rs:631-637`: `on_inbound` with `self.syn_seq == None` → `InboundAction::Unexpected("unexpected inbound packet, no syn sent!")`. Printed at `engine.rs:666`.
+- Meaning: an inbound packet arrived for a 4-tuple whose outbound SYN the capture thread never processed (capture-thread lag vs. the relay's own egress socket — `worker.rs:647-659` seeds the tuple at connect time, but the SYN packet itself can arrive after the SYN-ACK — plus retransmitted SYN-ACKs, plus any foreign host traffic to the same anycast Cloudflare IPs, which the IP-based filter also captures).
+- Effect (`engine.rs:667-670` → `engine.rs:686-695`): `complete_handshake(..., false)` on a ConnId with no waiter is a documented no-op (`worker.rs:354-360`: `get(id).cloned()` → `None` → nothing), and the packet is **reinjected untouched** (`engine.rs:694`). So: harmless debug-level noise, zero dropped packets — but logged at INFO per packet, which is why the console floods ~7× per SUCCESS.
+
+**Q5. Double processing? No.**
+- Three handles, disjoint filters: TCP/IPv4 endpoint filter (`core/src/picker.rs:81-104`), UDP QUIC filter (`picker.rs:109-114`), TCP/IPv6 drop filter (`picker.rs:65-74`). A packet matches at most one handle. Inside TCP, `dispatch_tcp_packet` runs once per capture.
+- Relay-vs-Xray choice per connection does not exist (see Q1): every connection is exactly one raw relay. The ~7:1 UNEXPECTED:SUCCESS ratio is the Q4 race, not duplication.
+
+**Q6. Who creates the upstream connection? The raw relay — Xray creates nothing.**
+- `worker.rs:389-418`: `handle()` → `pick_endpoints()` → `try_connect()` (fresh `TcpSocket`, `worker.rs:618-676`) — the relay's own egress socket. The DPI `key=("192.168.1.7", 56593, "108.162.192.2", 443)` IS that egress socket (`worker.rs:439-464` builds `ConnId` from `outgoing.local_addr()`), i.e. all 16 SUCCESS lines are the relay's upstream handshakes completing. Client→`127.0.0.1:40443` traffic never appears in DPI keys by design (the filter only covers endpoint IPs). Correct reading: the engine talked to Cloudflare 16 times; whether any client talked to the engine is unproven by this log.
+
+**Q7. WS_HOST is ignored entirely.**
+- `Config` (`config.rs:49-78`) has no `ws_host`, `trojan_password`, `transport`, or `ws_path` field; `migrate()` (`config.rs:208-400`) reads only known keys (`LISTEN_HOST`, `ENDPOINTS`, `FAKE_SNIS`, `BYPASS_METHOD`, …) — unknown keys are silently dropped. `WS_HOST`/`TROJAN_PASSWORD`/`TRANSPORT`/`WS_PATH` are Trojan-layer parameters in an SNI-spoofing-layer schema. Nothing resolves them, nothing dials them.
+
+**Q8. No client-side success log exists.**
+- End of `handle()` (`worker.rs:578-602`): verdict → `record_result` + `increment_success`/`increment_failed`, **zero `tracing!` calls**. The only per-connection INFO lines in the product are DPI endpoint-side lines and `tracing::warn!("all endpoints failed")` (`worker.rs:674`). Client bytes reaching the engine are visible ONLY indirectly via `up_bytes`/`down_bytes` in `[STATS]` (`core/src/stats.rs:187-210`). So from the posted log we cannot tell whether any client byte ever arrived — a logging gap, not (yet) a traffic bug.
+
+**Q9. Silent error paths (start path + per-connection path):**
+1. `worker.rs:619-669` — `try_connect`: IP-parse fail, port 0, `TcpSocket::new_v4` fail, egress-bind fail, 5 s connect timeout ALL `continue` with no log of which endpoint failed or why; only the aggregate `tracing::warn!("all endpoints failed")` (`worker.rs:674`). **This is the top suspect for "succeeds but nothing works" diagnostics.**
+2. `worker.rs:401-413` — `handle()` early returns (`sni.is_empty`, `ordered.is_empty`) do `increment_failed(); return;` with no log line.
+3. `worker.rs:439-453` — `local_addr` fail / IPv6 egress: `record_result` + return, no log line.
+4. `worker.rs:578-602` — relay verdict (incl. `relay_ok = bytes_moved >= 100`, `worker.rs:573`) never logged; success/fail exists only as counters.
+5. `engine.rs:317-321` — `reinject` closure: `send` errors → `tracing::debug!` only. If reinject ever breaks wholesale, zero INFO/WARN.
+6. `engine.rs:~579` `fake send failed (surviving)` + `~613` delayed-retry send fail → `debug!` only. If fake segments never leave the box, bypass is silently off and the ONLY symptom is absence of SUCCESS lines.
+7. `engine.rs:173-198` — QUIC thread: drops (`return`, `let _ = quic_mode`) with no counter and no log at all, by design.
+8. `worker.rs:781-824` — `relay_bidirectional`: every read/write error/EOF just `break`s; direction of death never logged (EOF is normal; errors are not distinguished).
+9. `engine.rs:187` — trojan-passthrough `let _ = qh.send(&pkt)` ignores send errors (dead only if mode wired — it isn't, see Q1).
+
+**Three findings that shape STEP 2/3 (read carefully):**
+- F1. `MODE = "Trojan + Xray"` is accepted by validation and then does nothing (Q1). Per STEP 2 rule 6 the candidate fix is removal + fail-fast validation. Keeping it means building a Trojan/WS/Xray stack — a different project.
+- F2. `40443` speaks **no proxy protocol** (`handle()` relays first bytes raw, `worker.rs:389-430`). A browser pointed at it as HTTP/SOCKS proxy, and T2's literal `curl -x socks5h://127.0.0.1:40443`, CANNOT work even with a perfect engine — the SOCKS greeting would be forwarded as TLS to Cloudflare. The core's real client is something that dials 40443 and speaks raw TLS (e.g. NekoGo's outbound). T2 as written tests a protocol the core doesn't implement.
+- F3. `PING` through this core can never work: it diverts TCP (+UDP/443) only; ICMP is untouched by design. "Ping fails" is expected, not a bug.
+- F4. Bytes DID flow (40 KB up / 73 KB down across 16 relays) — so the datapath is alive. The open question is what the client sent (proxy handshake bytes forwarded raw would explain "stats succeed, browser shows nothing"). That needs a client-side capture, or T4 with a raw-TLS test client.
+
+**STOP. Waiting for "go". Proposed STEP 2 shape (for your approval, not yet applied): remove the dead mode (fail-fast), make every Q9 path log at [ERROR]/[WARN], demote the Q4 flood to debug, add one client-side relay-outcome INFO line — no engine rewrite, no new flags/keys/RPC.**
+---
+
+## DELIVERY (STEP 2–5 done — STOP)
+
+**Applied (nothing else):** mode removal + fail-fast (`config.rs`, `selftest.rs` check); `trojan` var + dead QUIC branch removed (`engine.rs` → unconditional drop, same observable behaviour for all reachable configs); 9× Q9 paths now log (per-endpoint `[WARN]`, early-drop `[ERROR]`s, one `[INFO]/[WARN] relay done` verdict with TRUE per-connection up/down counters, throttled `[ERROR]` for reinject/fake-send, relay direction `[WARN]`s); Q4 `no syn sent` → DEBUG identical text; STEP 4 adds empty-burst + retry-spawn `[WARN]`s. `engine-ffi/src/lib.rs`: `mod worker` → `pub mod worker` (visibility for the harness only). Full-workspace release build fresh, zero warnings. `CORE_REPORT.md`: §3 MODE row fixed, §8 item 5 corrected + item 6 stands, new §10–§15 (bugs/fixes, STATS semantics, stdout contract, removed-mode message, T4–T6, Client contract, NekoGo integration notes).
+
+**Exact outputs you asked for:**
+1. `grep -i "Trojan + Xray" core/ engine-ffi/ cli/` → ONLY `core/src/config.rs:463/465/467` (comment + branch + the message string), `core/src/selftest.rs:331` (comment), `cli/tests/t6_mode.rs:1/11/18` (the test asserting the message — harness only, never shipped). No code path branches on the mode.
+2. `[STATS]` after T4: `T4 STATS: {"type":"stats","active":0,"total":1,"success":1,"failed":0,"uptime":0.11…,"success_rate":1.0,"best_endpoint":"127.0.0.1:45556","best_method":"wrong_seq","methods":[{"key":"wrong_seq","ok":1,"fail":0,"rate":1.0}],"up_bytes":256,"down_bytes":256}`
+3. T6 error (live CLI, exit 1): `[ERROR] cannot load config …sni-trojan.json: config validation failed: MODE "Trojan + Xray" is not implemented in this build (only "SNI Only" is supported)`
+- Tests: `cargo test -p sni-spoof` → T4 ok (0.12 s), T5 ok (2.04 s), T6 2/2 ok.
+- Q4 line in normal stdout: eliminated by construction (the string now only exists in a `tracing::debug!` under the CLI's `EnvFilter("info")`).
+- One wording flag: the STEP 3 brief asks T5 for "an [ERROR] line" while approved item 4 specifies `[WARN]` on fail — implemented `[WARN]` (names endpoint + reason); see §14 note + T5 comment. Say the word if you want fail verdicts escalated and I'll flip one line.
+
+**Still needs your Admin box** (unchanged by this pass, no driver here): the V3 line sequence + two `[STATS]` + Ctrl+C → two `[WARN]`, exit 0; and the real answer to "browser loads nothing" now that every path logs — run it, and if traffic still fails, send the new log (per-endpoint WARNs + `relay done` lines will say exactly where it breaks).
+---
+
+## STEP 2 AUDIT REPORT (no edits)
+
+Coverage honesty: fresh full re-reads of `engine-ffi/src/engine.rs` (740 lines), `engine-ffi/src/worker.rs` (905), `CORE_REPORT.md` (166); edited-region re-verification for `config.rs` (mode arm), `selftest.rs` (`check_mode_quic`), `lib.rs` (`pub mod worker`), `cli/*`, `cli/tests/*`; in-session full contents for everything else (all byte-unchanged since those reads — no edit has touched them). Categories B (leaks), C (silent failures on the hot paths), D (unsafe/FFI soundness of the pointer discipline) are clean beyond the items below; every `unsafe` block's preconditions are documented at the call site.
+
+**P0: none.** No crash, no UB, no deadlock, no data-loss-on-the-wire found. Lock audit: the only nested acquisition is dpi→auto_state (`engine.rs` dispatch via `resolve_method_for_connection`); no reverse ordering exists anywhere (`record_connection_result`, `snapshot_active`, `is_known_relay` all take single locks, never under another), all parking_lot uses are off-async-path, all tokio-Mutex critical sections end before any `.await`.
+
+**P1:**
+1. `CORE_REPORT.md:90-95` (§6) describes the REMOVED tokio signal path (`tokio::signal::ctrl_c()`, "aborts the stats ticker"). Code since Option A: `signal-hook` (unix) + `SetConsoleCtrlHandler` (Windows), ticker joined (not aborted), same two `[WARN]` lines. An integration reader would implement the wrong contract. Fix: rewrite §6 bullets to the std implementation in one edit.
+
+**P2:**
+2. `engine-ffi/src/engine.rs:11-13`, `core/src/quic.rs:14` — stale behavior docs: "spoof forwards … fail-open" and "Trojan+Xray mode passes everything through". Code drops QUIC unconditionally (fail-closed) and has no Trojan/Xray. Fix: correct the three doc lines to match code.
+3. `engine-ffi/src/engine.rs:593-597` — `fake_delay` sleep (up to the validated 5.0 s) runs on the SINGLE capture thread, stalling all DPI per handshake (default 0.001 harmless; explicit large values stall everything). Fix (deferrable): move the FakeBurst send to a short thread (join before reinject to keep fakes-then-original order) or clamp the effective sleep; needs your call since it touches injection timing.
+4. `engine-ffi/src/lib.rs:915-941` (`sni_snapshot_all`) — `log_offset` is read under a SECOND lock after the data lock; concurrent log pushes make the offset skip/duplicate lines for the Go poller. Fix: capture `logs.len()` inside the first lock block (one line).
+5. `engine-ffi/src/lib.rs:250-277` (`config_to_json`) — drops `SOCKS5_PORT`/`HTTP_PORT`, so save→load silently resets custom ports to 10808/10809 (deliberate per comment, but silent data loss beats "misleading field"). Fix: include both ports in the canonical output (FFI-layer behavior change, stated here).
+6. `engine-ffi/src/probe.rs:105-116,208-211` — panicked probe threads vanish via `.filter_map(|h| h.join().ok())`; a crashing probe silently shrinks results. Fix: log `[WARN] probe thread panicked` on `Err` in both functions (two lines).
+7. `engine-ffi/src/lib.rs` — 12 exported `extern "C"` fns without `catch_unwind` (`sni_reset_stats`, `sni_get_stats`, `sni_get/clear_logs`, `sni_export_logs`, `sni_get_probe/sni_results`, `sni_is_admin/running`, `sni_self_test`, `sni_save/load_config`, `sni_config_path`, `sni_set_config_path`, `sni_get_default_config`, `sni_cancel_probe`, `sni_get_active_connections`, `sni_snapshot_all` — only start/stop/probes wrap). Bodies are panic-free by construction today, but one future panic = UB across the boundary. Fix: mechanical `catch_unwind` wrap returning the existing `err_json`/default; no signature changes.
+8. `core/src/stats.rs:260-269` — `hash_sni` is FNV64 while the comment claims parity with a SHA-256 helper and a "Phase 3 swap" that never happened (SNI board tags are brute-forceable). Fix needs the `sha2` crate → STOP-and-ask per STEP 3 rules; listing it so you decide.
+9. `cli/src/main.rs` signal install — if ALL registrations fail (unix `low_level::register` errs AND/OR Windows `SetConsoleCtrlHandler` errs), code logs `[WARN]` and then parks on the flag forever (missed Ctrl+C = hang until kill). Fix: track install success; `exit(1)` with `[ERROR]` if no handler is armed.
+10. `cli/Cargo.toml:14` — `sni-windivert` is never `use`d by the binary (dead dep, slower/link-heavier builds). Fix: delete the line.
+11. `cli/tests/t4_loopback.rs`, `t5_broken.rs` — fixed ports 45555–45558 without `SO_REUSEADDR`; a colliding concurrent run fails the bind. Fix: build listeners via `TcpSocket::new_v4` + `set_reuseaddr(true)` (no new dep).
+12. Report hygiene: `CORE_REPORT.md:6` exe byte size is stale (pre-rebuild number); `§8` numbering runs 1,2,3,4,6,5; and STEP 3's V7 premise ("every symbol in §2 (§ C ABI)") matches nothing — the report contains NO FFI symbol inventory at all. Fix: refresh the byte count, renumber, and add a docs-only C ABI inventory (all `sni_*` exports with signatures) so V7 is performable.
+13. Test gaps (all reachable, all untested): `tcp::build_fake_tcp` checksum/crafting has no known-vector test; `AutoState::rotate` budget logic untested; `throttled_error` 1-second window untested. Fix: one `#[cfg(test)]` module (ships test-only, not the temp harness) with the three cases.
+
+**Per-category verdicts:** A: items 2–4 above, else no findings (sequence/checksum/slice/config-range/race review clean; defaults-vs-ranges all consistent). B: no findings (handles closed via Drop/`take()` + shutdown ordering audited: capture stops before runtime drop, so no `spawn`-on-dead-runtime; reaper thread detached by design with joins attempted; all tables bounded). C: no findings beyond items 5–6 in STEP 4's wake (hot paths now throttle at ERROR, verdicts log). D: no findings (raw-pointer use confined to `LoadLibrary`/`GetProcAddress`/C-string conversion with documented contracts; `mem::forget` in cli is process-lifetime SigId retention, commented). E: item 7 + the V7/report-gap part of 12; pointer discipline and free-contract documentation otherwise exact. F: item 1 (report) + item 9; stdout/exit/signal-discipline in code match §2/§4 as corrected. G: item 13; T4/T5/T6 assert current behavior and run driverless; no Admin-gated test exists.
+
+**STOP. Waiting for "go" before STEP 3.** Notes for your call: item 3 and item 8 need a design decision (timing semantics / new dep) — say whether to include, defer, or drop them; everything else is mechanical.
+---
+
+## DELIVERY (audit fixes done — STOP)
+
+**Fixed (11):** P1 §6 rewritten to the std implementation; P2 #2 QUIC/Trojan doc lines corrected; #4 single-lock log offset; #5 ports preserved on save (FFI behavior change, stated in §16); #6 probe-thread panic WARNs; #7 signature-preserving `catch_unwind` on all 20 bare exports (no symbol/signature changed — §2 inventory untouched and still exact); #9 refuse-to-run exit 1 when no handler arms; #10 dead `sni-windivert` dep removed from cli; #11 reuseaddr test binds; #13 checksum/AutoState/throttle unit tests (plus a shared-static race found and fixed by isolating per-test throttles). V3 extras, all zero-behavior-change: newer-toolchain clippy rewrites (range pattern, `repeat_n`, `clamp`, struct-update init, `Default` impl, `unwrap_or_default`) + `not_unsafe_ptr_arg_deref` allows on the 7 pointer-taking exports (contract comments intact, signatures identical). **Deferred:** #3 (fake_delay, §8.7), #8 (FNV64, §8.8). No new deps, no flags/keys/features/symbols. `build.bat`/installer/gui/NekoGo/harness untouched.
+
+**Exact outputs:**
+- build: `Compiling sni-engine v2.0.0 …` / `Compiling sni-spoof v2.0.0 …` / `Finished 'release' profile [optimized] target(s) in 18.21s` — zero warnings. Exe now 5,628,347 bytes (§1 updated).
+- tests: unit 2/2 + 5/5, T4/T5/T6 1+1+2 all ok (rerun post-format).
+- Trojan grep: ONLY `config.rs:463/465/467` (comment+branch+message), `selftest.rs:331` (comment), `t6_mode.rs:1/11/18` (test). No code path branches on the mode.
+- Symbols added to §2 inventory: none (23/23 present, signatures unchanged).
+- Matrix: V1 pass, V2 pass, V3 `clippy --all-targets -- -D warnings` pass, V4 PARTIAL — `engine-ffi/*`, `cli/*`, `core/src/{tcp,quic}.rs` fully clean; 44 remaining hunks are pre-existing drift in untouched regions (`config/fake_tcp/picker/selftest/tls`, `sniff/ffi/handle`), each verified outside any audit edit (a tree-wide `cargo fmt` would rewrite those unrelated lines — say the word if you want it anyway, otherwise it stays red on drift that predates every session); V5 pass for shipped source (tokio only in `cli/tests/` dev-dep); V6 pass; V7 pass.
+
+Session done from my side. NekoGo integration can proceed on `CORE_REPORT.md` (new §16 + C ABI inventory in §2).
+
+
+---
+
+## STEP 1 REPORT: sni-gui workspace removal (no edits)
+
+**1. Workspace members (root `Cargo.toml:2`, verbatim):**
+`members = ["core", "windivert", "engine-ffi", "cli"]` — there is **no sni-gui member**.
+
+**2. Grep `sni-gui|sni_gui` over every Cargo.toml** (5 exist: root, `core/`, `windivert/`, `engine-ffi/`, `cli/`): **zero hits.** Repo-wide hits for the string are only in `build.bat` (9–10, 33, 148–149, 199–201, 215, 232), `installer.nsi` (21, 54, 94), `gui/config.yml:6`, `gui/Taskfile.yml:7,12`, `README.md:65`, one doc comment (`engine-ffi/src/worker.rs:3`, history note), plus this chat log and the prompt itself. None is a Cargo membership or dependency.
+
+**3. Which crate produces `sni-gui.exe`? None in Rust.** It is the **Go/Wails** app in `gui/` (`package main`, `gui/go.mod` module `sni-spoofer`): `gui/Taskfile.yml:7` runs `go build -o build/bin/sni-gui.exe .`. No `[[bin]]` for it exists in any `Cargo.toml`; `gui/` contains no `Cargo.toml` at all.
+
+**4. Dependents: none.** No Rust crate references sni-gui (see 2). The dependency runs the other way at runtime only (`gui/` loads `sni_engine.dll` via purego), which is irrelevant to Cargo membership.
+
+**Conclusion: STEP 2 as written has no target — there is nothing to remove from `members`, and there is no `sni-gui/` Rust directory to delete.** The premise seems to mistake `gui/` (the separate Go project) for a workspace crate. Deleting `gui/` from disk would destroy that separate project, so I will NOT do it without explicit confirmation.
+
+**STOP. Waiting for "go" — please confirm one of:**
+- (a) Leave the tree as-is (nothing to remove; just add the CORE_REPORT.md one-liner), or
+- (b) Actively delete the `gui/` directory from disk (destructive — say so explicitly), or
+- (c) Something else you meant by "sni-gui crate" (point me at the path).
+
+
+
+
+

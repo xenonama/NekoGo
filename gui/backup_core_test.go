@@ -114,6 +114,7 @@ func TestImportAllDataRejectsBadShape(t *testing.T) {
 		"coreOverrides": `{"version":1,"settings":` + string(s) + `,"profiles":[],"coreOverrides":{"route":[1,2]}}`,
 		"settings":      `{"version":1,"settings":[1],"profiles":[]}`,
 		"profile-name":  `{"version":1,"settings":` + string(s) + `,"profiles":[{"id":"x","name":"","core":0}]}`,
+		"profile-id":    `{"version":1,"settings":` + string(s) + `,"profiles":[{"id":"x\" --connect y","name":"x","core":0}]}`,
 		"json":          `{oops`,
 	}
 	for name, blob := range cases {

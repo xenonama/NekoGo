@@ -142,7 +142,14 @@ func testProxyApp(t *testing.T, s Settings, core CoreType) (*App, Profile) {
 		t.Fatal(err)
 	}
 	app := NewApp(store, make(chan LogEntry, 16))
-	saved, err := app.store.SaveProfile(Profile{Name: "p", Core: core, Protocol: "vless", Address: "127.0.0.1", Port: 1})
+	prof := Profile{Name: "p", Core: core, Protocol: "vless", Address: "127.0.0.1", Port: 1, IDOrPassword: "uuid"}
+	if core == CoreSpoof {
+		// The spoof engine only relays TLS stream transports; preflight
+		// rejects a bare profile before the connect path under test runs.
+		prof.TLS = true
+		prof.Network = "ws"
+	}
+	saved, err := app.store.SaveProfile(prof)
 	if err != nil {
 		t.Fatal(err)
 	}

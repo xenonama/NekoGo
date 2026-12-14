@@ -55,9 +55,9 @@
           <button
             v-if="r.kind === 'toggle'"
             class="stg-toggle"
-            :class="{ on: !!s[r.field as BoolKey] }"
+            :class="{ on: fieldOn(r.field as BoolKey) }"
             role="switch"
-            :aria-checked="!!s[r.field as BoolKey]"
+            :aria-checked="fieldOn(r.field as BoolKey)"
             :aria-label="r.title"
             :title="r.title"
             @click="flip(r.field as BoolKey)"
@@ -454,7 +454,7 @@ import { parsePortInput } from '../ports'
 import { useConfirmStore } from '../stores/confirm'
 import type { GeoIPStatus, Settings } from '../types'
 
-type BoolKey = 'startOnBoot' | 'closeToTray' | 'tunEnabled' | 'autoConnect' | 'sidebarLabels' | 'geoIPAutoDetect' | 'fragmentEnabled' | 'fingerprintEnabled' | 'systemProxy' | 'spoofXray' | 'spoofEnabled' | 'showConnectionTimer' | 'showLiveTraffic'
+type BoolKey = 'startOnBoot' | 'closeToTray' | 'tunEnabled' | 'autoConnect' | 'sidebarLabels' | 'geoIPAutoDetect' | 'fragmentEnabled' | 'fingerprintEnabled' | 'systemProxy' | 'spoofXray' | 'spoofEnabled' | 'showConnectionTimer' | 'showLiveTraffic' | 'persianLeftToRight'
 // 'systemProxy' keeps its member and its row: Connect auto-ensures the
 // OS proxy only when it is set, so the flag gates the auto path. It is
 // the remembered preference, not the live switch — the System card and
@@ -519,7 +519,22 @@ async function persist(): Promise<boolean> {
   }
 }
 
+// Persian layout is stored as "left-to-right unless explicitly false":
+// older configs leave it unset, which must read as on (default).
+function fieldOn(field: BoolKey): boolean {
+  if (field === 'persianLeftToRight') return store.settings[field] !== false
+  return !!store.settings[field]
+}
+
 async function flip(field: BoolKey) {
+  // Write an explicit boolean for the Persian layout so "mirror the app"
+  // survives a reload instead of falling back to the unset default.
+  if (field === 'persianLeftToRight') {
+    const prev = store.settings[field]
+    store.settings[field] = !(prev !== false)
+    if (!(await persist())) store.settings[field] = prev
+    return
+  }
   // The tray toggle must reach Go: SetCloseToTray persists server-side
   // AND shows/hides (or rebuilds) the icon immediately. On failure the
   // local value is left untouched so the toggle snaps back.
@@ -894,8 +909,11 @@ const tabs: TabDef[] = [
       { key: 'boot', icon: 'power', title: 'Start on system startup', sub: 'Launch NekoGo at login (Windows Run key)', kind: 'toggle', field: 'startOnBoot' },
       { key: 'tray', icon: 'minus', title: 'Minimize to tray', sub: 'Keep running in the tray on close', kind: 'toggle', field: 'closeToTray' },
 
-      // TODO: add fa/zh options once translations land.
-      { key: 'lang', icon: 'languages', title: 'Language', sub: 'Interface language', kind: 'select', field: 'language', options: [{ value: 'en', label: 'English' }] },
+      // Farsi ships as a dictionary-driven UI locale (see src/i18n.ts):
+      // copy is translated in place, and the layout stays LTR unless the
+      // row below is turned off.
+      { key: 'lang', icon: 'languages', title: 'Language', sub: 'Interface language', kind: 'select', field: 'language', options: [{ value: 'en', label: 'English' }, { value: 'fa', label: 'فارسی' }] },
+      { key: 'langdir', icon: 'align-left', title: 'Keep layout left-to-right', sub: 'Persian text without mirroring the interface (off = full right-to-left)', kind: 'toggle', field: 'persianLeftToRight' },
     ],
   },
   {

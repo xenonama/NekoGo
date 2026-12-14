@@ -18,19 +18,64 @@ import (
 // click connects. Only stdlib + LazyDLL (same pattern
 // as refreshWinINET in sysproxy_windows.go).
 
-// quoteElevateArgs joins argv for ShellExecute: args with whitespace
-// are double-quoted (profile ids are generated hex, but quote anyway
-// so a crafted id can never split the command line).
+// quoteElevateArgs joins argv for ShellExecute the way Windows'
+// CommandLineToArgvW parses it back. Profile ids are generated hex,
+// but the child also receives ids imported from a backup or a feed, so
+// an untrusted id must never split or smuggle extra arguments into the
+// elevated command line. Stripping a quote (the old behaviour) was not
+// escaping: `a" --connect evil` silently became two arguments.
 func quoteElevateArgs(args []string) string {
 	q := make([]string, 0, len(args))
 	for _, a := range args {
-		if strings.ContainsAny(a, " \t\"") {
-			q = append(q, `"`+strings.ReplaceAll(a, `"`, ``)+`"`)
-			continue
-		}
-		q = append(q, a)
+		q = append(q, quoteWindowsArg(a))
 	}
 	return strings.Join(q, " ")
+}
+
+// quoteWindowsArg renders one argument for a Windows command line.
+// Backslashes are literal except immediately before a double quote or
+// the closing quote, where CommandLineToArgvW treats them as escape
+// characters: 2n backslashes + `"` yields n backslashes and a quote
+// toggle, while 2n+1 yields n backslashes and a literal quote. Empty
+// arguments and anything containing whitespace, a quote or a control
+// character must be wrapped in quotes to survive the round trip.
+func quoteWindowsArg(s string) string {
+	if s == "" {
+		return `""`
+	}
+	needsQuotes := false
+	for _, r := range s {
+		if r == ' ' || r == '\t' || r == '\n' || r == '\v' || r == '"' {
+			needsQuotes = true
+			break
+		}
+	}
+	if !needsQuotes {
+		return s
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	backslashes := 0
+	for _, r := range s {
+		switch r {
+		case '\\':
+			backslashes++
+		case '"':
+			// Double the pending run, then escape the quote itself.
+			b.WriteString(strings.Repeat(`\`, backslashes*2+1))
+			b.WriteByte('"')
+			backslashes = 0
+		default:
+			b.WriteString(strings.Repeat(`\`, backslashes))
+			backslashes = 0
+			b.WriteRune(r)
+		}
+	}
+	// A trailing run precedes the closing quote, so every backslash in
+	// it is doubled to stay literal.
+	b.WriteString(strings.Repeat(`\`, backslashes*2))
+	b.WriteByte('"')
+	return b.String()
 }
 
 // relaunchElevated requests an elevated copy of the current exe with

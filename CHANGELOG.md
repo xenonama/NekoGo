@@ -1,0 +1,199 @@
+# Changelog
+
+All notable NekoGo changes are recorded here. The release workflow reads the
+section whose heading matches the version in `VERSION`, so a release needs a
+matching entry before its tag is pushed. Entries are grouped by release, newest
+first.
+
+## [1.0.0-beta.12] - 2026-12-14
+
+### Added
+
+- **Aether 2.5.0.** The bundled engine is Aether 2.5.0, and `build.bat` now
+  refreshes a cached `aether-reference\bin` whenever Aether publishes a newer
+  tag instead of keeping whatever release it first downloaded, so a build from
+  an older tree no longer ships the stale engine. The Updates row **Aether**
+  (`psiphon`) already follows `CluvexStudio/Aether`: it installs the new
+  `aether.exe` and its `pt\` transports with the published SHA-256 checked,
+  keeps a backup, and rolls back if the new engine fails its smoke test. A
+  failed version check at build time keeps the local binary, so offline builds
+  still work. Aether 2.5.0 reads `pt\psiphon-tunnel-core.exe` from beside the
+  engine rather than the current folder, which is the layout NekoGo installs.
+- **Farsi (Persian) interface.** Settings → General → Language now lists
+  فارسی beside English. Choosing it persists the existing `language: "fa"`
+  setting, sets `lang="fa"`, and swaps recognized UI copy through a
+  dictionary-driven DOM localizer (`src/i18n.ts`, `src/locales/fa.ts`) that
+  keeps following views Vue renders later. Persian keeps the interface
+  left-to-right (translated copy only) by default; the new **Keep layout
+  left-to-right** toggle in the same section turns that off and mirrors the
+  rails, borders, chevrons, search chrome and toggle knobs to RTL. User data,
+  logs, code, addresses and unrecognized strings stay as entered, and
+  switching back to English restores the exact original text and numbers.
+- **Preflight profile validation.** `ProfileForm` and the link-import preview
+  now report unsupported protocols/transports, missing credentials, invalid
+  REALITY settings and removed xtls flows before the user saves or connects.
+  `Connect` runs the same checks before spawning an engine, and a loopback
+  profile that dials the local mixed/API port is reported instead of silently
+  looping back into the proxy.
+- **One-click diagnostics export.** About → Diagnostics writes a zip with a
+  readable summary, machine-readable app/OS/WebView2/core facts, redacted
+  profiles and subscriptions, recent logs and the last connection error. UUIDs,
+  URL credentials, password/token pairs and the user's home path are redacted;
+  subscription URLs are reduced to their host. The bundle is opened in Explorer
+  from the same card.
+- **Repair config.** A confirming Advanced action removes duplicate profiles,
+  prunes runtime-state rows whose profile no longer exists, clears an active id
+  that points at a deleted profile, drops duplicate/empty proxy groups and
+  unreadable subscription records. The profile carrying traffic is never
+  removed, and the repair is one durable config write plus a state rewrite.
+- **Permanent release notes.** This changelog replaces the release workflow's
+  link to a file that did not exist. Tag-triggered releases are published
+  (previously they were created as drafts) and their notes come from the
+  matching section here, with a commit-range fallback when a section is
+  missing.
+
+### Changed
+
+- The SNI Spoofing stats card's **Relaunch as administrator** button now does
+  exactly one thing: it relaunches NekoGo elevated. The extra confirmation
+  dialog, the disconnect and the profile-resume path were removed from that
+  button; the connect-error handoff still asks and resumes as before.
+- In Persian RTL the sidebar NekoGo mark and the Settings hero art mirror to
+  the left and reserve a text gutter at wide widths, so they no longer overlap
+  the title or run off the icon rail when it narrows.
+
+### Security
+
+- The elevated relaunch now quotes arguments the way Windows'
+  `CommandLineToArgvW` parses them. The previous code stripped a quote instead
+  of escaping it, so a crafted profile id could split the elevated command line
+  into extra arguments.
+- Imported profile ids are validated (`[A-Za-z0-9._-]`, at most 64 bytes)
+  before they are stored or handed to `--connect`; a backup carrying whitespace,
+  quotes or a path separator in an id is rejected instead of loaded.
+- `config.json`, `state.json`, the log file, diagnostics bundles and the Aether
+  identity directory are written `0600`/`0700` instead of world-readable.
+  Diagnostics redaction now also covers JSON, `key: value` and `Bearer` secret
+  shapes in addition to the existing UUID/URL/query-string rules.
+
+## [1.0.0-beta.11] - 2026-12-08
+
+### Fixed
+
+- Loopback `httpupgrade` links now auto-detect the SNI-spoof engine, matching
+  the existing `ws` and `xhttp` rules; the engine already relayed the
+  transport.
+- A normal direct-domain `xhttp` profile is no longer auto-tagged as spoof:
+  only a bare-domain `ws` link keeps the classic auto-tag. The SNI tab's
+  manual conversion still works for any eligible transport.
+- The old SNI-NekoBox `example.com:443` demo rows are removed during config
+  migration, with the legacy file backed up first. A real profile at the same
+  address survives.
+
+### Changed
+
+- Dark mode and labelled sidebar icons are the resolved defaults for configs
+  that never stored those keys; an explicit saved choice is preserved.
+- The legacy seeded REALITY profile was removed from the shipped defaults.
+
+## [1.0.0-beta.10] - 2026-12-05
+
+### Fixed
+
+- About → Version stats no longer read every engine as "unknown": engine
+  version queries drain their output pipes after the child exits, wait long
+  enough for a cold first spawn, and still accept a banner printed before a
+  non-zero exit.
+- Unknown version rows retry on a later About visit; known versions stay
+  cached until a core is replaced.
+
+### Changed
+
+- Aether profiles show their transport (WG, MASQUE, GOOL, MIM,
+  WG-OVER-MASQUE) in the protocol column.
+- Removed the "showing 25 most used" note from the server rail.
+
+## [1.0.0-beta.9] - 2026-12-05
+
+### Added
+
+- The tray's **Open Proxies** row opens the Proxies page (it previously had no
+  callback).
+- The tray Profiles submenu and the right-hand server rail show the 25
+  most-used profiles, ranked by successful connects and recency, with the
+  active profile pinned.
+
+### Fixed
+
+- Tray and rail ordering stay in sync and update after a connect without a
+  reload.
+
+## [1.0.0-beta.8] - 2026-12-05
+
+### Added
+
+- PattNG F&F `finalmask` JSON is preserved on import and rendered for Xray;
+  profiles carrying it are routed to the Xray core.
+- `xhttp` profiles can auto-detect the SNI-spoof engine when they use a
+  loopback endpoint.
+
+## [1.0.0-beta.7] - 2026-12-03
+
+### Added
+
+- Subscription import accepts an optional feed name; an empty name keeps the
+  host-as-name behavior.
+- Settings → Updates opens from a cached row list instead of probing every
+  engine first.
+
+### Fixed
+
+- A relaunched GUI sweeps stale self-update helper executables that a running
+  Windows image could not delete.
+- Version stats retry only rows cached as unknown.
+
+## [1.0.0-beta.6] - 2026-12-03
+
+### Fixed
+
+- Self-update relaunches through a hidden helper and recovers when the helper
+  or staging path is interrupted.
+- Added a NekoGo Core update row alongside the engine rows.
+
+## [1.0.0-beta.5] - 2026-12-02
+
+### Changed
+
+- Release packaging includes `WinDivert.dll` for the spoof engine and no
+  longer publishes a `nekobox_core.exe` alias.
+- Release assets are uploaded for new releases as well as re-runs.
+
+## [1.0.0-beta.4.1] - 2026-12-02
+
+### Fixed
+
+- Xray stays inside the release packages.
+- The release workflow validates `VERSION` against the pushed tag, restores
+  ignored sing-box build inputs, and invokes NSIS by absolute path.
+
+## [1.0.0-beta.4] - 2026-11-26
+
+### Added
+
+- Version validation and artifact collection in the release workflow.
+
+## [1.0.0-beta.3] - 2026-11-13
+
+### Added
+
+- Advanced-mode Backup & Reset workspace: export/import all data, raw config
+  viewer and a two-step reset.
+- Advanced-mode profile tools: drag-and-drop grouping, move picker, empty
+  groups and "New group…".
+
+## [1.0.0-beta.1] - 2026-10-30
+
+### Added
+
+- First public NekoGo prerelease: sing-box, Xray and mihomo engines, SNI-spoof
+  profiles, subscriptions, TUN/system proxy, tray and self-update.

@@ -258,7 +258,7 @@ func run() error {
 			appSvc.emitLog("gui", "error", msg)
 			appSvc.noteError(msg)
 		}
-	} else if settings := store.GetSettings(); settings.AutoConnect && settings.ActiveProfileID != "" {
+	} else if settings := store.GetSettings(); settings.AutoConnect && settings.ActiveProfileID != "" && !hasNoAutoConnectArg(os.Args[1:]) {
 		if err := appSvc.Connect(settings.ActiveProfileID); err != nil {
 			msg := fmt.Sprintf("[startup] ERROR auto-connect: %v", err)
 			appSvc.emitLog("gui", "error", msg)

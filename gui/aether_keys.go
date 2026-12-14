@@ -316,7 +316,7 @@ func aetherKeyRead(path string) (AetherKeyInfo, bool) {
 // holding the ones in use.
 func aetherKeysRenewalDir() string {
 	dir := filepath.Join(filepath.Dir(aetherWorkDir()), "aether-renewal")
-	_ = os.MkdirAll(dir, 0o755)
+	_ = os.MkdirAll(dir, 0o700)
 	return dir
 }
 
@@ -547,7 +547,7 @@ func (a *App) aetherKeysRenew(ctx context.Context, s aetherKeysSettings, workDir
 	if err := os.RemoveAll(renewalDir); err != nil {
 		return fmt.Errorf("clear the renewal folder: %w", err)
 	}
-	if err := os.MkdirAll(renewalDir, 0o755); err != nil {
+	if err := os.MkdirAll(renewalDir, 0o700); err != nil {
 		return fmt.Errorf("make the renewal folder: %w", err)
 	}
 	if err := a.aetherKeysRun(ctx, s, renewalDir); err != nil {

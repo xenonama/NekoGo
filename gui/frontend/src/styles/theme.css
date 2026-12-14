@@ -353,6 +353,23 @@ button,
   font-size: 14px; cursor: pointer; padding: 2px 6px;
 }
 
+/* Preflight findings (ProfileForm + ImportModal): the same backend rules
+   Save/Connect apply, rendered before either button runs. */
+.nb-preflight {
+  margin-top: 10px; padding: 8px 10px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--accent-soft);
+  display: flex; flex-direction: column; gap: 6px; font-size: 13px;
+}
+.nb-preflight--error { border-color: var(--danger); }
+.nb-preflight-row { display: flex; gap: 7px; align-items: flex-start; line-height: 1.35; }
+.nb-preflight-row.is-error { color: var(--danger); }
+.nb-preflight-row.is-warning { color: var(--warn); }
+.nb-preflight-row svg { flex: none; margin-top: 2px; }
+.nb-preflight-note { color: var(--muted); font-size: 12px; margin: 2px 0 0; }
+
+.about-diag-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.about-diag-note { color: var(--muted); font-size: 12px; margin: 8px 0 0; word-break: break-all; }
+
 /* Quick actions */
 .nb-qa-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .nb-qa {
@@ -1604,6 +1621,11 @@ input.nb-field:not([type="checkbox"]):not([type="radio"]):focus {
   .nb-sidebar { width: 64px; flex: 0 0 64px; padding: 14px 8px 10px; align-items: center; }
   .nb-logo { padding: 0 0 14px; }
   .nb-logo-text { display: none; }
+  /* In RTL the rail sits on the right, so the logo row's natural width
+     (32px mark + gap + 36px toggle) would run off the window edge and
+     clip. Stack the two so both stay inside the 64px rail. LTR keeps
+     its original one-line logo row. */
+  html[dir="rtl"] .nb-logo { flex-direction: column; gap: 8px; }
   .nb-nav-item { justify-content: center; padding: 10px 0; }
   .nb-nav-item span:last-child { display: none; }
   .nb-side-foot { width: 100%; }
@@ -1638,4 +1660,156 @@ input.nb-field:not([type="checkbox"]):not([type="radio"]):focus {
   .nb-card, .stg-card { padding: 14px; }
   .nb-qa-grid { grid-template-columns: 1fr 1fr; }
   .ts-cards { flex-direction: column; }
+}
+
+/* ---------- Farsi (RTL) ----------
+   Farsi switches the document to dir="rtl". Flex/grid order mirrors
+   itself, but physical borders, one-sided margins, the search icon and
+   the toggle knob do not, so those are corrected here. Latin/code
+   surfaces stay LTR so addresses, keys and URLs read naturally. */
+
+/* The Persian font applies in both layout modes; only the mirroring
+   rules below are gated on dir="rtl". */
+html.nb-locale-fa body,
+html.nb-locale-fa button,
+html.nb-locale-fa input,
+html.nb-locale-fa select,
+html.nb-locale-fa textarea {
+  font-family: Tahoma, "Segoe UI", "Iranian Sans", "B Nazanin", sans-serif;
+}
+
+/* Windows-style caption chrome stays left-to-right so the close button
+   keeps its familiar top-right corner. */
+html[dir="rtl"] .nb-titlebar { direction: ltr; }
+
+/* Explicit left alignment in the English layout becomes right. */
+html[dir="rtl"] button,
+html[dir="rtl"] .nb-nav-item,
+html[dir="rtl"] .nb-qa,
+html[dir="rtl"] .nb-appinfo,
+html[dir="rtl"] .nb-srv,
+html[dir="rtl"] .nb-conn-top,
+html[dir="rtl"] .nb-pick-opt,
+html[dir="rtl"] .nb-insp-top,
+html[dir="rtl"] .nb-px-rowmenu .nb-mi,
+html[dir="rtl"] .about-link {
+  text-align: right;
+}
+
+/* The two rails swap sides; their inner borders must follow. */
+html[dir="rtl"] .nb-sidebar {
+  border-right: 0;
+  border-left: 1px solid var(--border);
+}
+html[dir="rtl"] .nb-servers {
+  border-left: 0;
+  border-right: 1px solid var(--border);
+}
+
+/* Auto margins that push a control to the trailing edge. */
+html[dir="rtl"] .nb-servers-count,
+html[dir="rtl"] .nb-live-rate,
+html[dir="rtl"] .nb-select-chev,
+html[dir="rtl"] .nb-select-check,
+html[dir="rtl"] .lv-count,
+html[dir="rtl"] .upd-found,
+html[dir="rtl"] .nb-px-group-actions {
+  margin-left: 0;
+  margin-right: auto;
+}
+
+/* Search pill: icon on the leading (right) edge, clear on the trailing. */
+html[dir="rtl"] .nb-search > svg {
+  left: auto;
+  right: 14px;
+}
+html[dir="rtl"] .nb-clear {
+  right: auto;
+  left: 4px;
+}
+
+/* Settings hero art: the flex row starts at the right in RTL, so the
+   absolute NekoGo cat (and the cloud) must mirror to the left edge or
+   they sit on top of the gear chip and the title. Reserve the same band
+   on the text so a long Persian subtitle never runs under the cat. */
+html[dir="rtl"] .stg-hero-cat {
+  right: auto;
+  left: 24px;
+}
+html[dir="rtl"] .stg-hero-cloud {
+  right: auto;
+  left: 150px;
+}
+@media (min-width: 981px) {
+  html[dir="rtl"] .stg-hero-text {
+    padding-left: 160px;
+  }
+}
+
+/* Directional chevrons point the other way. */
+html[dir="rtl"] .nb-chev,
+html[dir="rtl"] .about-link-chev,
+html[dir="rtl"] .nb-px-chev {
+  transform: scaleX(-1);
+}
+
+/* Selection rail on proxy rows moves to the right edge. */
+html[dir="rtl"] .nb-px-row {
+  border-left: 3px solid transparent;
+  border-right: 3px solid transparent;
+}
+html[dir="rtl"] .nb-px-row.selected,
+html[dir="rtl"] .nb-px-row.active {
+  border-left-color: transparent;
+  border-right-color: var(--accent);
+}
+html[dir="rtl"] .nb-px-row.failed {
+  border-left-color: transparent;
+  border-right-color: var(--danger);
+}
+
+/* Toggle knobs travel the other way. */
+html[dir="rtl"] .stg-toggle .knob {
+  left: auto;
+  right: 3px;
+  transition: right 0.15s ease;
+}
+html[dir="rtl"] .stg-toggle.on .knob {
+  left: auto;
+  right: calc(100% - 21px);
+}
+
+/* Lists and code-ish values remain readable left-to-right. */
+html[dir="rtl"] .about-credits {
+  padding-left: 0;
+  padding-right: 20px;
+}
+html[dir="rtl"] pre,
+html[dir="rtl"] code,
+html[dir="rtl"] .logbox,
+html[dir="rtl"] .nb-mono,
+html[dir="rtl"] .mono,
+html[dir="rtl"] .nb-px-addr,
+html[dir="rtl"] .nb-px-proto,
+html[dir="rtl"] .nb-px-net {
+  direction: ltr;
+  text-align: left;
+}
+
+/* Rates read "0 B/s", not "B/s 0"; digits plus a Latin unit need an LTR
+   inline base even inside the RTL page. */
+html[dir="rtl"] .nb-live-rate,
+html[dir="rtl"] .nb-speed,
+html[dir="rtl"] .nb-live-total,
+html[dir="rtl"] .ts-card .v,
+html[dir="rtl"] .ts-rate span,
+html[dir="rtl"] .num {
+  direction: ltr;
+}
+
+/* Perso-Arabic shaping for form fields without forcing URL inputs to
+   right-align their Latin content. */
+html.nb-locale-fa input,
+html.nb-locale-fa textarea {
+  unicode-bidi: plaintext;
 }

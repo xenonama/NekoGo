@@ -55,6 +55,15 @@
       <label>Raw outbound JSON</label><textarea v-model="model.rawOutbound" rows="3" placeholder='{"type":"vless",...} or xray outbound' />
       <label>Test URL</label><input v-model="model.testUrl" />
     </div>
+    <div v-if="validation && validation.issues?.length && (model.name || model.address)" class="nb-preflight" :class="{ 'nb-preflight--error': !validation.ok }" role="status">
+      <div v-for="(issue, idx) in validation.issues" :key="idx" class="nb-preflight-row" :class="'is-' + issue.severity">
+        <Icon :name="issue.severity === 'error' ? 'warn' : 'info'" :size="14" />
+        <span>{{ issue.message }}</span>
+      </div>
+      <p v-if="!validation.ok" class="nb-preflight-note">
+        These errors block Connect. Save still stores the draft so it can be fixed later.
+      </p>
+    </div>
     <div class="toolbar" style="padding: 12px 0 0">
       <button class="nb-act nb-act--primary" :disabled="saving" @click="save">
         <Icon name="check" :size="14" />{{ saving ? 'Saving…' : 'Save' }}
@@ -68,10 +77,11 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, watch } from 'vue'
+import { onUnmounted, reactive, ref, watch } from 'vue'
+import { backend } from '../api'
 import { useProfilesStore } from '../stores/profiles'
 import { aetherPortUnused } from '../aether'
-import type { Profile } from '../types'
+import type { Profile, ProfileValidation } from '../types'
 import AetherFields from './AetherFields.vue'
 import Icon from './Icon.vue'
 import PickSelect from './PickSelect.vue'
@@ -161,6 +171,33 @@ const model = reactive<Profile>({ ...blank })
 // BUG-007: busy guard — without it a double-click fires two concurrent
 // saves and a new profile gets two fresh ids (duplicates).
 const saving = ref(false)
+// Live preflight: the same backend rules Save/Connect apply, shown while
+// the user types. Debounced so a fast typist does not spawn a call per key.
+const validation = ref<ProfileValidation | null>(null)
+let validateTimer: number | undefined
+let validateGen = 0
+
+function scheduleValidation() {
+  window.clearTimeout(validateTimer)
+  validateTimer = window.setTimeout(runValidation, 250)
+}
+
+async function runValidation() {
+  if (!backend.available()) {
+    validation.value = null
+    return
+  }
+  const gen = ++validateGen
+  try {
+    const result = await backend.validateProfile({ ...model, aether: { ...model.aether } })
+    if (gen === validateGen) validation.value = result
+  } catch {
+    if (gen === validateGen) validation.value = null
+  }
+}
+
+watch(model, scheduleValidation, { deep: true, immediate: true })
+onUnmounted(() => window.clearTimeout(validateTimer))
 
 function applyProfile(p: Profile | null) {
   // Reset every field to the full defaults first, then overlay the

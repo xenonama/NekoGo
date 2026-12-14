@@ -84,7 +84,9 @@ func sysproxyWriteMarker() error {
 	if p == "" {
 		return nil
 	}
-	_ = os.MkdirAll(filepath.Dir(p), 0o755)
+	// The marker preserves the pre-set OS proxy server, which can embed
+	// proxy credentials; keep it private to the user.
+	_ = os.MkdirAll(filepath.Dir(p), 0o700)
 	st := sysproxyMarkerState{
 		HaveEnable:   sysproxyPrev.haveEnable,
 		Enable:       sysproxyPrev.enable,
@@ -98,7 +100,7 @@ func sysproxyWriteMarker() error {
 		return err
 	}
 	tmp := p + ".tmp"
-	if err := sysproxyMarkerWrite(tmp, data, 0o644); err != nil {
+	if err := sysproxyMarkerWrite(tmp, data, 0o600); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}

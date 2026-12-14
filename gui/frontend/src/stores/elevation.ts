@@ -6,9 +6,9 @@ import { ref } from 'vue'
  *
  *  ask() resolves when the dialog answers, which keeps each caller's own
  *  follow-up: the connect path reports a backend refusal and hands off to
- *  RelaunchAsAdmin, the SNI tab refreshes its privilege readout after a
- *  failed attempt. Both would have had to duplicate the dialog's state to
- *  do that themselves. */
+ *  RelaunchAsAdmin. The SNI tab's plain "Relaunch as admin" deliberately
+ *  skips this dialog and calls RelaunchAsAdminOnly — UAC is its only
+ *  confirmation and nothing else happens. */
 export const useElevationStore = defineStore('elevation', () => {
   const prompt = ref('')
   let settle: (ok: boolean) => void = () => {}

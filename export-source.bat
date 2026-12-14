@@ -12,11 +12,11 @@ REM    export-source.bat zip                 (folder + zip in dist\)
 REM    export-source.bat "" D:\tmp\test-out  (folder to a scratch output,
 REM                      for checking the rules without touching source\)
 REM
-REM  Included: root build files + architecture docs (NEKOGO_PATTERNS.md,
-REM    PATTN_*.md), core/, gui/ (no build outputs, no frontend
-REM    node_modules/dist), third_party/ (local sing-box fork, needed to
-REM    build), aether-reference/ (CLI docs + Kotlin reference; binaries
-REM    excluded - see below), runtime/ docs/, script/, pages/,
+REM  Included: root build files + architecture docs (CHANGELOG.md,
+REM    NEKOGO_PATTERNS.md, PATTN_*.md), core/, gui/ (no build outputs, no
+REM    frontend node_modules/dist), third_party/ (local sing-box fork,
+REM    needed to build), aether-reference/ (CLI docs + Kotlin reference;
+REM    binaries excluded - see below), runtime/ docs/, script/, pages/,
 REM    .github/, plus the sibling projects (sni spoofing).
 REM  Skipped: xray/ (build.bat clones Xray-core when missing),
 REM    aether-reference/bin binaries (aether.exe, pt/, zip - add them
@@ -67,7 +67,7 @@ echo   [ok] source\ is empty
 REM ---------- 2. Root files ----------
 echo.
 echo [2/6] Copying root files ...
-for %%F in (build.bat export-source.bat installer.nsi README.md LICENSE VERSION BUILD_NOTES.md NEKOGO_PATTERNS.md PATTN_BACKEND_PATTERNS.md PATTN_DEEP_DIVE_PATTERNS.md PATTN_VS_NEKOGO_GAP_ANALYSIS.md .gitignore) do (
+for %%F in (build.bat export-source.bat installer.nsi README.md CHANGELOG.md LICENSE VERSION BUILD_NOTES.md NEKOGO_PATTERNS.md PATTN_BACKEND_PATTERNS.md PATTN_DEEP_DIVE_PATTERNS.md PATTN_VS_NEKOGO_GAP_ANALYSIS.md .gitignore) do (
     if exist "%ROOT%\%%F" (
         copy /Y "%ROOT%\%%F" "%SRC%\%%F" >nul
         echo   [ok] %%F

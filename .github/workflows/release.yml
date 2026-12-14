@@ -188,6 +188,9 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+          # The release-notes fallback walks the commit range since the
+          # previous tag, so the release job needs the tag history.
+          fetch-depth: 0
 
       - name: Download build artifact
         uses: actions/download-artifact@v8
@@ -205,14 +208,43 @@ jobs:
         env:
           VERSION: ${{ needs.build.outputs.version }}
         run: |
+          tag="v${VERSION}"
+          # The changelog is the single source of truth. A release without a
+          # matching section (a hotfix tag, a renamed version) still gets
+          # useful notes from the commit range instead of a dead link.
+          notes="$(awk -v header="## [${VERSION}]" '
+            index($0, header) == 1 { found=1; next }
+            found && index($0, "## [") == 1 { exit }
+            found { print }
+          ' CHANGELOG.md)"
+
           {
             printf '# NekoGo %s\n\n' "$VERSION"
             printf '%s\n' '- Platform: Windows 10/11 x64'
             printf '%s\n\n' '- These binaries are not code-signed. Windows SmartScreen may show a warning.'
+            printf '%s\n' '## Changes' ''
+            if [ -n "$(printf '%s' "$notes" | tr -d '[:space:]')" ]; then
+              printf '%s\n\n' "$notes"
+            else
+              printf '_No CHANGELOG.md section for %s; listing commits since the previous tag._\n\n' "$VERSION"
+              # A manual publish may run before the tag exists; the tip SHA
+              # is then the end of the range.
+              ref="$tag"
+              if ! git rev-parse --verify "$ref" >/dev/null 2>&1; then
+                ref="$GITHUB_SHA"
+              fi
+              previous="$(git describe --tags --abbrev=0 "${ref}^" 2>/dev/null || true)"
+              if [ -n "$previous" ]; then
+                git log --no-merges --pretty='- %s (%h)' "${previous}..${ref}" || true
+              else
+                git log --no-merges --pretty='- %s (%h)' -50 "$ref" || true
+              fi
+              printf '\n'
+            fi
             printf '%s\n' '## SHA-256' '' '```text'
             cat release-assets/SHA256SUMS.txt
             printf '%s\n\n' '```'
-            printf '[Full changelog](https://github.com/%s/blob/%s/CHANGELOG.md)\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+            printf 'Full changelog: https://github.com/%s/blob/%s/CHANGELOG.md\n' "$GITHUB_REPOSITORY" "$tag"
           } > release-notes.md
 
       - name: Create or update release
@@ -224,7 +256,10 @@ jobs:
         run: |
           tag="v${VERSION}"
           args=(release create "$tag" --target "$GITHUB_SHA" --title "NekoGo ${VERSION}" --notes-file release-notes.md)
-          if [[ "$GITHUB_REF" == refs/tags/* || "$DRAFT_INPUT" == "true" ]]; then
+          # Draft only when a human asked for one from the manual workflow.
+          # A pushed tag is a decision to publish already; the old behavior
+          # left every automatic release invisible until it was edited.
+          if [[ "$DRAFT_INPUT" == "true" && "$GITHUB_REF" != refs/tags/* ]]; then
             args+=(--draft)
           fi
           if [[ "$VERSION" == *-* ]]; then
@@ -233,6 +268,8 @@ jobs:
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh "${args[@]}"
           fi
+          # Re-runs and hand-edited notes converge on the generated file.
+          gh release edit "$tag" --notes-file release-notes.md
           # `gh release create` does not take assets here, so always upload.
           # This runs for both new and pre-existing releases, which also makes
           # re-runs repair a release that was created without assets.

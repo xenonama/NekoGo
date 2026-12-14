@@ -314,6 +314,9 @@ export interface Settings {
   /** aether.exe override (empty = bin\ next to the app; omitted by Go when empty). */
   aetherPath?: string
   language: string
+  /** Keep the Persian interface left-to-right and translate only the copy.
+   *  Absent/null means on; false mirrors the whole app right-to-left. */
+  persianLeftToRight?: boolean | null
   logLevel: string
   /** Newest buffered lines shown in the Console; 0 = no display limit. */
   consoleLogLimit?: number | null
@@ -473,6 +476,7 @@ export const defaultSettings: Settings = {
   coreEngine: 'custom',
   aetherPath: '',
   language: 'en',
+  persianLeftToRight: true,
   logLevel: 'info',
   consoleLogLimit: 300,
   startMinimized: false,
@@ -534,9 +538,49 @@ export interface ConnStatus {
   connectedAt?: number
 }
 
+/** One preflight finding for a profile. Errors block Connect; warnings
+ *  describe a shape that usually fails but is allowed to be saved. */
+export interface ProfileIssue {
+  severity: 'error' | 'warning' | string
+  field?: string
+  message: string
+}
+
+export interface ProfileValidation {
+  ok: boolean
+  issues?: ProfileIssue[]
+}
+
+/** A preflight finding attached to an imported profile (ImportModal). */
+export interface ImportIssue {
+  profile?: string
+  severity: 'error' | 'warning' | string
+  message: string
+}
+
 export interface LinkImportResult {
   profiles: Profile[]
   invalid: number
+  issues?: ImportIssue[]
+}
+
+/** Result of writing the About -> Diagnostics zip. */
+export interface DiagnosticsExport {
+  path: string
+  files: number
+  bytes: number
+  logs: number
+}
+
+/** What Repair config changed. */
+export interface ConfigRepairReport {
+  removedProfiles?: string[]
+  prunedStateEntries?: number
+  clearedActiveProfile?: string
+  removedProxyGroups?: string[]
+  removedSubscriptions?: string[]
+  removedCollapsedGroups?: number
+  changed: boolean
 }
 
 export interface Subscription {

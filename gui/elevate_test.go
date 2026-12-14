@@ -72,6 +72,17 @@ func TestQuoteElevateArgs(t *testing.T) {
 	if got := quoteElevateArgs([]string{"--connect", "a b"}); got != `--connect "a b"` {
 		t.Fatalf("got %q, want quoted", got)
 	}
+	if got := quoteElevateArgs([]string{"--connect", ""}); got != `--connect ""` {
+		t.Fatalf("got %q, want an empty argument preserved", got)
+	}
+	// A quote is escaped, never stripped: stripping turned one crafted
+	// id into two arguments on the elevated command line.
+	if got := quoteElevateArgs([]string{"--connect", `a"b`}); got != `--connect "a\"b"` {
+		t.Fatalf("got %q, want the quote escaped", got)
+	}
+	if got := quoteElevateArgs([]string{"--connect", `a b\`}); got != `--connect "a b\\"` {
+		t.Fatalf("got %q, want the trailing backslash doubled", got)
+	}
 }
 
 // TestRelaunchAsAdminAlreadyElevated: honest error, no spawn.
@@ -89,6 +100,52 @@ func TestRelaunchAsAdminAlreadyElevated(t *testing.T) {
 	}
 	if len(*calls) != 0 {
 		t.Fatalf("relaunch calls = %v, want none", *calls)
+	}
+}
+
+// TestRelaunchAsAdminOnlyDoesNothingElse: the SNI stats button must
+// request a plain elevated restart — no --connect resume, no profile
+// switch, and the child is told to skip AutoConnect.
+func TestRelaunchAsAdminOnlyDoesNothingElse(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("elevated relaunch is a Windows path")
+	}
+	withElevated(t, false)
+	calls := withRelaunchStub(t)
+	app := discoveryTestApp(t)
+	p, err := app.store.SaveProfile(Profile{Name: "keep", Protocol: "trojan",
+		Address: "example.com", Port: 443, IDOrPassword: "pw"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := app.store.SetActiveProfileID(p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := app.RelaunchAsAdminOnly(); err != nil {
+		t.Fatalf("RelaunchAsAdminOnly: %v", err)
+	}
+	if len(*calls) != 1 {
+		t.Fatalf("relaunch calls = %v, want exactly one", *calls)
+	}
+	got := (*calls)[0]
+	want := []string{"--no-auto-connect"}
+	if strings.Join(got, " ") != strings.Join(want, " ") {
+		t.Fatalf("relaunch args = %v, want %v (no --connect, no state changes)", got, want)
+	}
+	if got := app.store.GetSettings().ActiveProfileID; got != p.ID {
+		t.Fatalf("active profile = %q, want %q unchanged", got, p.ID)
+	}
+}
+
+func TestHasNoAutoConnectArg(t *testing.T) {
+	if !hasNoAutoConnectArg([]string{"--connect", "x", "--no-auto-connect"}) {
+		t.Fatal("flag not detected")
+	}
+	if hasNoAutoConnectArg([]string{"--connect", "x"}) {
+		t.Fatal("unrelated argv reported the flag")
+	}
+	if hasNoAutoConnectArg(nil) {
+		t.Fatal("nil argv reported the flag")
 	}
 }
 
@@ -352,7 +409,7 @@ func spoofConnectTestApp(t *testing.T) (*App, string, *bool) {
 	}
 	p, err := store.SaveProfile(Profile{Name: "spoof", Core: CoreSpoof,
 		Protocol: "trojan", Address: "203.0.113.10", Port: 443,
-		IDOrPassword: "pw"})
+		TLS: true, Network: "ws", IDOrPassword: "pw"})
 	if err != nil {
 		t.Fatal(err)
 	}

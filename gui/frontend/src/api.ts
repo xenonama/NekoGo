@@ -5,7 +5,7 @@
 // fails and the stores fall back to mock data.
 import * as App from '../bindings/nekogo/app.js'
 import { ref } from 'vue'
-import type { AetherKeyInfo, AetherKeysSettings, AetherKeysStatus, AetherScanResult, AetherScanStatus, ConnectionList, ConnStatus, CountryRefreshResult, GeoIPStatus, IPTestResult, LastNetworkResults, LinkImportResult, LogEntry, Profile, Settings, SNIPairResult, SNIScanStatus, SNIConfig, SpoofStats, SpoofStatus, SpeedTestResult, Stats, Subscription, TestResult, UpdatableComponent, URLTestResult, WgKeyPair } from './types'
+import type { AetherKeyInfo, AetherKeysSettings, AetherKeysStatus, AetherScanResult, AetherScanStatus, ConfigRepairReport, ConnectionList, ConnStatus, CountryRefreshResult, DiagnosticsExport, GeoIPStatus, IPTestResult, LastNetworkResults, LinkImportResult, LogEntry, Profile, ProfileValidation, Settings, SNIPairResult, SNIScanStatus, SNIConfig, SpoofStats, SpoofStatus, SpeedTestResult, Stats, Subscription, TestResult, UpdatableComponent, URLTestResult, WgKeyPair } from './types'
 import { defaultSettings } from './types'
 
 let useBackend = false
@@ -169,6 +169,13 @@ export const backend = {
   aetherVersion: () => Promise.resolve(App.AetherVersion()),
   runtimeInfo: () => Promise.resolve(App.RuntimeInfo()) as Promise<Record<string, string>>,
   openConfigFolder: () => Promise.resolve(App.OpenConfigFolder()),
+  /** About -> Diagnostics: write a redacted support bundle and reveal it. */
+  exportDiagnostics: async (): Promise<DiagnosticsExport> =>
+    (await App.ExportDiagnostics()) as unknown as DiagnosticsExport,
+  revealPath: (path: string) => Promise.resolve(App.RevealPath(path)),
+  /** Advanced Settings: dedupe profiles, prune state, drop dangling refs. */
+  repairConfig: async (): Promise<ConfigRepairReport> =>
+    (await App.RepairConfig()) as unknown as ConfigRepairReport,
   detectCountry: async (id: string): Promise<Profile> => {
     const r = await App.DetectCountry(id)
     if (!r) throw new Error('empty country result')
@@ -205,26 +212,48 @@ export const backend = {
   cancelUpdate: (id: string) => Promise.resolve(App.CancelUpdate(id)),
   updateComponent: async (id: string): Promise<UpdatableComponent> =>
     (await App.UpdateComponent(id)) ?? { id, name: id, current: '', latest: '', updateAvail: false, checkEnabled: true, lastError: 'empty result' },
+  /** Preflight findings a Save/Connect would hit, computed without
+   *  persisting or opening a listener. */
+  validateProfile: async (p: Profile): Promise<ProfileValidation> =>
+    (await App.ValidateProfile(
+      p as unknown as Parameters<typeof App.ValidateProfile>[0],
+    )) ?? { ok: true, issues: [] },
   previewLinks: async (text: string): Promise<LinkImportResult> => {
     const r = await App.PreviewLinks(text)
-    if (!r) return { profiles: [], invalid: 0 }
-    return { profiles: (r.profiles ?? []) as unknown as Profile[], invalid: r.invalid ?? 0 }
+    if (!r) return { profiles: [], invalid: 0, issues: [] }
+    return {
+      profiles: (r.profiles ?? []) as unknown as Profile[],
+      invalid: r.invalid ?? 0,
+      issues: (r.issues ?? []) as LinkImportResult['issues'],
+    }
   },
   importLinks: async (text: string): Promise<LinkImportResult> => {
     const r = await App.ImportLinks(text)
-    if (!r) return { profiles: [], invalid: 0 }
-    return { profiles: (r.profiles ?? []) as unknown as Profile[], invalid: r.invalid ?? 0 }
+    if (!r) return { profiles: [], invalid: 0, issues: [] }
+    return {
+      profiles: (r.profiles ?? []) as unknown as Profile[],
+      invalid: r.invalid ?? 0,
+      issues: (r.issues ?? []) as LinkImportResult['issues'],
+    }
   },
   /** Same as importLinks, with a display name for the subscription feed. */
   importLinksNamed: async (text: string, name: string): Promise<LinkImportResult> => {
     const r = await App.ImportLinksNamed(text, name)
-    if (!r) return { profiles: [], invalid: 0 }
-    return { profiles: (r.profiles ?? []) as unknown as Profile[], invalid: r.invalid ?? 0 }
+    if (!r) return { profiles: [], invalid: 0, issues: [] }
+    return {
+      profiles: (r.profiles ?? []) as unknown as Profile[],
+      invalid: r.invalid ?? 0,
+      issues: (r.issues ?? []) as LinkImportResult['issues'],
+    }
   },
   updateSubscriptions: async (): Promise<LinkImportResult> => {
     const r = await App.UpdateSubscriptions()
-    if (!r) return { profiles: [], invalid: 0 }
-    return { profiles: (r.profiles ?? []) as unknown as Profile[], invalid: r.invalid ?? 0 }
+    if (!r) return { profiles: [], invalid: 0, issues: [] }
+    return {
+      profiles: (r.profiles ?? []) as unknown as Profile[],
+      invalid: r.invalid ?? 0,
+      issues: (r.issues ?? []) as LinkImportResult['issues'],
+    }
   },
   listSubscriptions: async (): Promise<Subscription[]> =>
     (await App.ListSubscriptions()) ?? [],
@@ -280,6 +309,8 @@ export const backend = {
   importAllData: (blob: string) => Promise.resolve(App.ImportAllData(blob)),
   viewRawConfig: () => Promise.resolve(App.ViewRawConfig()),
   resetToDefaults: (confirm: string) => Promise.resolve(App.ResetToDefaults(confirm)),
+  relaunchAsAdminOnly: () =>
+    Promise.resolve(App.RelaunchAsAdminOnly()),
   relaunchAsAdmin: () =>
     Promise.resolve(App.RelaunchAsAdmin()),
   // Advanced Mode Phase D: system tools (Console -> System).

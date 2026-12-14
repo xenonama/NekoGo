@@ -179,7 +179,10 @@ func NewConfigStore(dir string) (*ConfigStore, error) {
 		}
 		dir = d
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	// 0o700: the directory holds config.json, state.json, logs and
+	// diagnostic bundles, all of which can carry profile credentials or
+	// subscription tokens.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("create config dir: %w", err)
 	}
 	// One-time migration from the pre-rename location (P3-8): if the new
@@ -430,10 +433,10 @@ func migrateFromOldAppDataDir(newDir, oldDir string) (bool, error) {
 		return false, err
 	}
 	fixed := rewriteLegacyPaths(raw)
-	if err := os.MkdirAll(newDir, 0o755); err != nil {
+	if err := os.MkdirAll(newDir, 0o700); err != nil {
 		return false, err
 	}
-	if err := os.WriteFile(newPath, []byte(fixed), 0o644); err != nil {
+	if err := os.WriteFile(newPath, []byte(fixed), 0o600); err != nil {
 		return false, err
 	}
 	log.Print("[config] migrated from SNI-NekoBox")
@@ -593,7 +596,7 @@ func readConfigBytes(path string) ([]byte, error) {
 		return nil, fmt.Errorf("parse config.json: %w (config.json.bak is corrupt too: %v)", err, uerr)
 	}
 	_ = os.Rename(path, path+".corrupt")
-	if werr := os.WriteFile(path, bdata, 0o644); werr != nil {
+	if werr := os.WriteFile(path, bdata, 0o600); werr != nil {
 		return nil, fmt.Errorf("restore config.json from backup: %w", werr)
 	}
 	log.Printf("[config] config.json was unreadable; restored from config.json.bak (the broken copy is config.json.corrupt)")
@@ -1353,4 +1356,27 @@ func newID() (string, error) {
 		return "", fmt.Errorf("random id: %w", err)
 	}
 	return hex.EncodeToString(b[:]), nil
+}
+
+// validProfileID reports whether id is safe to persist and to hand to a
+// child process as `--connect <id>`. Generated ids are 16 lowercase hex
+// chars; legacy imports are UUIDs or short names. Whitespace, quotes,
+// path separators and other punctuation are refused outright: they have
+// no legitimate use in an id, and keeping them out means an untrusted
+// import can never lean on the command-line quoting or on id being used
+// as a path component later.
+func validProfileID(id string) bool {
+	if id == "" || len(id) > 64 || id == "." || id == ".." {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '-', c == '_', c == '.':
+		default:
+			return false
+		}
+	}
+	return true
 }

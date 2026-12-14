@@ -84,10 +84,55 @@ func parseSubUserInfo(header string) SubUserInfo {
 	return out
 }
 
+// ImportIssue is one preflight finding attached to an imported profile.
+// The import preview shows these before the user commits, so a link the
+// core would refuse is visible instead of silently counted as "invalid"
+// after the fact.
+type ImportIssue struct {
+	Profile  string `json:"profile,omitempty"`
+	Severity string `json:"severity"`
+	Message  string `json:"message"`
+}
+
 // LinkImportResult reports what a preview/import run produced.
 type LinkImportResult struct {
-	Profiles []Profile `json:"profiles"`
-	Invalid  int       `json:"invalid"`
+	Profiles []Profile     `json:"profiles"`
+	Invalid  int           `json:"invalid"`
+	Issues   []ImportIssue `json:"issues,omitempty"`
+}
+
+// issuesForProfiles folds each profile's validation findings into one
+// import-level list for the modal.
+func issuesForProfiles(profiles []Profile) []ImportIssue {
+	var out []ImportIssue
+	for i := range profiles {
+		for _, issue := range profileValidation(profiles[i]).Issues {
+			out = append(out, ImportIssue{
+				Profile:  profiles[i].Name,
+				Severity: issue.Severity,
+				Message:  issue.Message,
+			})
+		}
+	}
+	return out
+}
+
+// previewIssues is issuesForProfiles plus the settings-aware port
+// conflicts ValidateProfile adds, so the import preview shows the same
+// errors the editor would show before the user commits.
+func (a *App) previewIssues(profiles []Profile) []ImportIssue {
+	out := issuesForProfiles(profiles)
+	s := a.store.GetSettings()
+	for i := range profiles {
+		for _, issue := range portConflictIssues(profiles[i], s) {
+			out = append(out, ImportIssue{
+				Profile:  profiles[i].Name,
+				Severity: issue.Severity,
+				Message:  issue.Message,
+			})
+		}
+	}
+	return out
 }
 
 // maxSubRedirects is the chain length the default net/http policy would

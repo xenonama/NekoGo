@@ -162,6 +162,49 @@ export class AetherScanStatus {
 }
 
 /**
+ * ConfigRepairReport describes what RepairConfig changed. Empty lists and
+ * zero counts mean that part was already clean.
+ */
+export class ConfigRepairReport {
+    "removedProfiles"?: string[];
+    "prunedStateEntries"?: number;
+    "clearedActiveProfile"?: string;
+    "removedProxyGroups"?: string[];
+    "removedSubscriptions"?: string[];
+    "removedCollapsedGroups"?: number;
+    "changed": boolean;
+
+    /** Creates a new ConfigRepairReport instance. */
+    constructor($$source: Partial<ConfigRepairReport> = {}) {
+        if (!("changed" in $$source)) {
+            this["changed"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ConfigRepairReport instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ConfigRepairReport {
+        const $$createField0_0 = $$createType0;
+        const $$createField3_0 = $$createType0;
+        const $$createField4_0 = $$createType0;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("removedProfiles" in $$parsedSource) {
+            $$parsedSource["removedProfiles"] = $$createField0_0($$parsedSource["removedProfiles"]);
+        }
+        if ("removedProxyGroups" in $$parsedSource) {
+            $$parsedSource["removedProxyGroups"] = $$createField3_0($$parsedSource["removedProxyGroups"]);
+        }
+        if ("removedSubscriptions" in $$parsedSource) {
+            $$parsedSource["removedSubscriptions"] = $$createField4_0($$parsedSource["removedSubscriptions"]);
+        }
+        return new ConfigRepairReport($$parsedSource as Partial<ConfigRepairReport>);
+    }
+}
+
+/**
  * Connection describes one active proxied connection (sing-box only;
  * Xray exposes no connection table via its API).
  */
@@ -242,7 +285,7 @@ export class ConnectionList {
      * Creates a new ConnectionList instance from a string or object.
      */
     static createFrom($$source: any = {}): ConnectionList {
-        const $$createField0_0 = $$createType1;
+        const $$createField0_0 = $$createType2;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("connections" in $$parsedSource) {
             $$parsedSource["connections"] = $$createField0_0($$parsedSource["connections"]);
@@ -315,12 +358,48 @@ export class CountryRefreshResult {
      * Creates a new CountryRefreshResult instance from a string or object.
      */
     static createFrom($$source: any = {}): CountryRefreshResult {
-        const $$createField3_0 = $$createType2;
+        const $$createField3_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("errors" in $$parsedSource) {
             $$parsedSource["errors"] = $$createField3_0($$parsedSource["errors"]);
         }
         return new CountryRefreshResult($$parsedSource as Partial<CountryRefreshResult>);
+    }
+}
+
+/**
+ * DiagnosticsExport is the result of one diagnostics bundle write.
+ */
+export class DiagnosticsExport {
+    "path": string;
+    "files": number;
+    "bytes": number;
+    "logs": number;
+
+    /** Creates a new DiagnosticsExport instance. */
+    constructor($$source: Partial<DiagnosticsExport> = {}) {
+        if (!("path" in $$source)) {
+            this["path"] = "";
+        }
+        if (!("files" in $$source)) {
+            this["files"] = 0;
+        }
+        if (!("bytes" in $$source)) {
+            this["bytes"] = 0;
+        }
+        if (!("logs" in $$source)) {
+            this["logs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new DiagnosticsExport instance from a string or object.
+     */
+    static createFrom($$source: any = {}): DiagnosticsExport {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new DiagnosticsExport($$parsedSource as Partial<DiagnosticsExport>);
     }
 }
 
@@ -381,6 +460,38 @@ export class IPTestResult {
 }
 
 /**
+ * ImportIssue is one preflight finding attached to an imported profile.
+ * The import preview shows these before the user commits, so a link the
+ * core would refuse is visible instead of silently counted as "invalid"
+ * after the fact.
+ */
+export class ImportIssue {
+    "profile"?: string;
+    "severity": string;
+    "message": string;
+
+    /** Creates a new ImportIssue instance. */
+    constructor($$source: Partial<ImportIssue> = {}) {
+        if (!("severity" in $$source)) {
+            this["severity"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ImportIssue instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ImportIssue {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ImportIssue($$parsedSource as Partial<ImportIssue>);
+    }
+}
+
+/**
  * LastNetworkResults bundles the last-known tool results without
  * running anything: sing-box reporter reads (draining) or the xray
  * manager's in-memory cache. Nil sections mean "no data yet".
@@ -432,6 +543,7 @@ export class LastNetworkResults {
 export class LinkImportResult {
     "profiles": Profile[];
     "invalid": number;
+    "issues"?: ImportIssue[];
 
     /** Creates a new LinkImportResult instance. */
     constructor($$source: Partial<LinkImportResult> = {}) {
@@ -450,9 +562,13 @@ export class LinkImportResult {
      */
     static createFrom($$source: any = {}): LinkImportResult {
         const $$createField0_0 = $$createType11;
+        const $$createField2_0 = $$createType13;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("profiles" in $$parsedSource) {
             $$parsedSource["profiles"] = $$createField0_0($$parsedSource["profiles"]);
+        }
+        if ("issues" in $$parsedSource) {
+            $$parsedSource["issues"] = $$createField2_0($$parsedSource["issues"]);
         }
         return new LinkImportResult($$parsedSource as Partial<LinkImportResult>);
     }
@@ -751,7 +867,7 @@ export class Profile {
      * Creates a new Profile instance from a string or object.
      */
     static createFrom($$source: any = {}): Profile {
-        const $$createField36_0 = $$createType12;
+        const $$createField36_0 = $$createType14;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("aether" in $$parsedSource) {
             $$parsedSource["aether"] = $$createField36_0($$parsedSource["aether"]);
@@ -769,6 +885,70 @@ export const AetherConfig = Profile;
  * AetherConfig is the profile shape a saved scan result becomes.
  */
 export type AetherConfig = Profile;
+
+/**
+ * ProfileIssue is one preflight finding for a profile. Errors block a
+ * save/connect; warnings describe something that will probably not work
+ * but that the user is allowed to keep.
+ */
+export class ProfileIssue {
+    /**
+     * error | warning
+     */
+    "severity": string;
+    "field"?: string;
+    "message": string;
+
+    /** Creates a new ProfileIssue instance. */
+    constructor($$source: Partial<ProfileIssue> = {}) {
+        if (!("severity" in $$source)) {
+            this["severity"] = "";
+        }
+        if (!("message" in $$source)) {
+            this["message"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ProfileIssue instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ProfileIssue {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new ProfileIssue($$parsedSource as Partial<ProfileIssue>);
+    }
+}
+
+/**
+ * ProfileValidation is the result of validating a profile without saving
+ * or connecting. OK is false when at least one issue is an error.
+ */
+export class ProfileValidation {
+    "ok": boolean;
+    "issues"?: ProfileIssue[];
+
+    /** Creates a new ProfileValidation instance. */
+    constructor($$source: Partial<ProfileValidation> = {}) {
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new ProfileValidation instance from a string or object.
+     */
+    static createFrom($$source: any = {}): ProfileValidation {
+        const $$createField1_0 = $$createType16;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("issues" in $$parsedSource) {
+            $$parsedSource["issues"] = $$createField1_0($$parsedSource["issues"]);
+        }
+        return new ProfileValidation($$parsedSource as Partial<ProfileValidation>);
+    }
+}
 
 /**
  * ProxyPorts describes the local inbound ports that the active core
@@ -1246,6 +1426,13 @@ export class Settings {
     "language": string;
 
     /**
+     * PersianLeftToRight keeps the window left-to-right when Persian is
+     * selected, so only the copy is translated. Nil means true; an
+     * explicit false mirrors the whole interface to RTL.
+     */
+    "persianLeftToRight"?: boolean | null;
+
+    /**
      * debug | info | warn | error (legacy "warning" migrates to "warn" on save)
      */
     "logLevel": string;
@@ -1601,46 +1788,46 @@ export class Settings {
      * Creates a new Settings instance from a string or object.
      */
     static createFrom($$source: any = {}): Settings {
-        const $$createField21_0 = $$createType2;
-        const $$createField51_0 = $$createType14;
-        const $$createField56_0 = $$createType15;
-        const $$createField58_0 = $$createType2;
-        const $$createField59_0 = $$createType2;
-        const $$createField76_0 = $$createType16;
-        const $$createField79_0 = $$createType18;
-        const $$createField80_0 = $$createType20;
-        const $$createField81_0 = $$createType22;
-        const $$createField82_0 = $$createType23;
+        const $$createField21_0 = $$createType0;
+        const $$createField52_0 = $$createType18;
+        const $$createField57_0 = $$createType19;
+        const $$createField59_0 = $$createType0;
+        const $$createField60_0 = $$createType0;
+        const $$createField77_0 = $$createType20;
+        const $$createField80_0 = $$createType22;
+        const $$createField81_0 = $$createType24;
+        const $$createField82_0 = $$createType26;
+        const $$createField83_0 = $$createType27;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tunRouteExclude" in $$parsedSource) {
             $$parsedSource["tunRouteExclude"] = $$createField21_0($$parsedSource["tunRouteExclude"]);
         }
         if ("subscriptions" in $$parsedSource) {
-            $$parsedSource["subscriptions"] = $$createField51_0($$parsedSource["subscriptions"]);
+            $$parsedSource["subscriptions"] = $$createField52_0($$parsedSource["subscriptions"]);
         }
         if ("coreOverrides" in $$parsedSource) {
-            $$parsedSource["coreOverrides"] = $$createField56_0($$parsedSource["coreOverrides"]);
+            $$parsedSource["coreOverrides"] = $$createField57_0($$parsedSource["coreOverrides"]);
         }
         if ("collapsedProxyGroups" in $$parsedSource) {
-            $$parsedSource["collapsedProxyGroups"] = $$createField58_0($$parsedSource["collapsedProxyGroups"]);
+            $$parsedSource["collapsedProxyGroups"] = $$createField59_0($$parsedSource["collapsedProxyGroups"]);
         }
         if ("proxyGroups" in $$parsedSource) {
-            $$parsedSource["proxyGroups"] = $$createField59_0($$parsedSource["proxyGroups"]);
+            $$parsedSource["proxyGroups"] = $$createField60_0($$parsedSource["proxyGroups"]);
         }
         if ("sniConfig" in $$parsedSource) {
-            $$parsedSource["sniConfig"] = $$createField76_0($$parsedSource["sniConfig"]);
+            $$parsedSource["sniConfig"] = $$createField77_0($$parsedSource["sniConfig"]);
         }
         if ("sniIps" in $$parsedSource) {
-            $$parsedSource["sniIps"] = $$createField79_0($$parsedSource["sniIps"]);
+            $$parsedSource["sniIps"] = $$createField80_0($$parsedSource["sniIps"]);
         }
         if ("sniSnis" in $$parsedSource) {
-            $$parsedSource["sniSnis"] = $$createField80_0($$parsedSource["sniSnis"]);
+            $$parsedSource["sniSnis"] = $$createField81_0($$parsedSource["sniSnis"]);
         }
         if ("aetherScanResults" in $$parsedSource) {
-            $$parsedSource["aetherScanResults"] = $$createField81_0($$parsedSource["aetherScanResults"]);
+            $$parsedSource["aetherScanResults"] = $$createField82_0($$parsedSource["aetherScanResults"]);
         }
         if ("aetherKeys" in $$parsedSource) {
-            $$parsedSource["aetherKeys"] = $$createField82_0($$parsedSource["aetherKeys"]);
+            $$parsedSource["aetherKeys"] = $$createField83_0($$parsedSource["aetherKeys"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }
@@ -1791,7 +1978,7 @@ export class SpoofStats {
      * Creates a new SpoofStats instance from a string or object.
      */
     static createFrom($$source: any = {}): SpoofStats {
-        const $$createField8_0 = $$createType25;
+        const $$createField8_0 = $$createType29;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("methods" in $$parsedSource) {
             $$parsedSource["methods"] = $$createField8_0($$parsedSource["methods"]);
@@ -1903,8 +2090,8 @@ export class Stats {
      * Creates a new Stats instance from a string or object.
      */
     static createFrom($$source: any = {}): Stats {
-        const $$createField2_0 = $$createType26;
-        const $$createField3_0 = $$createType26;
+        const $$createField2_0 = $$createType30;
+        const $$createField3_0 = $$createType30;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("uplinkByTag" in $$parsedSource) {
             $$parsedSource["uplinkByTag"] = $$createField2_0($$parsedSource["uplinkByTag"]);
@@ -2303,9 +2490,9 @@ export class aetherSettings {
 }
 
 // Private type creation functions
-const $$createType0 = Connection.createFrom;
-const $$createType1 = $Create.Array($$createType0);
-const $$createType2 = $Create.Array($Create.Any);
+const $$createType0 = $Create.Array($Create.Any);
+const $$createType1 = Connection.createFrom;
+const $$createType2 = $Create.Array($$createType1);
 const $$createType3 = IPTestResult.createFrom;
 const $$createType4 = $Create.Nullable($$createType3);
 const $$createType5 = SpeedTestResult.createFrom;
@@ -2315,18 +2502,22 @@ const $$createType8 = $Create.Nullable($$createType7);
 const $$createType9 = $Create.Array($$createType5);
 const $$createType10 = Profile.createFrom;
 const $$createType11 = $Create.Array($$createType10);
-const $$createType12 = aetherSettings.createFrom;
-const $$createType13 = Subscription.createFrom;
-const $$createType14 = $Create.Array($$createType13);
-const $$createType15 = $Create.Map($Create.Any, $Create.Any);
-const $$createType16 = SNIConfig.createFrom;
-const $$createType17 = SNIIP.createFrom;
+const $$createType12 = ImportIssue.createFrom;
+const $$createType13 = $Create.Array($$createType12);
+const $$createType14 = aetherSettings.createFrom;
+const $$createType15 = ProfileIssue.createFrom;
+const $$createType16 = $Create.Array($$createType15);
+const $$createType17 = Subscription.createFrom;
 const $$createType18 = $Create.Array($$createType17);
-const $$createType19 = SNISNI.createFrom;
-const $$createType20 = $Create.Array($$createType19);
-const $$createType21 = AetherScanResult.createFrom;
+const $$createType19 = $Create.Map($Create.Any, $Create.Any);
+const $$createType20 = SNIConfig.createFrom;
+const $$createType21 = SNIIP.createFrom;
 const $$createType22 = $Create.Array($$createType21);
-const $$createType23 = aetherKeysSettings.createFrom;
-const $$createType24 = SpoofRanked.createFrom;
-const $$createType25 = $Create.Array($$createType24);
-const $$createType26 = $Create.Map($Create.Any, $Create.Any);
+const $$createType23 = SNISNI.createFrom;
+const $$createType24 = $Create.Array($$createType23);
+const $$createType25 = AetherScanResult.createFrom;
+const $$createType26 = $Create.Array($$createType25);
+const $$createType27 = aetherKeysSettings.createFrom;
+const $$createType28 = SpoofRanked.createFrom;
+const $$createType29 = $Create.Array($$createType28);
+const $$createType30 = $Create.Map($Create.Any, $Create.Any);
