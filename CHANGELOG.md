@@ -5,6 +5,17 @@ section whose heading matches the version in `VERSION`, so a release needs a
 matching entry before its tag is pushed. Entries are grouped by release, newest
 first.
 
+## [1.0.0-beta.13] - 2026-12-16
+
+### Fixed
+
+- **MASQUE SNI reaches Aether again.** The Aether tab's MASQUE SNI field
+  used to be saved but never sent, on the belief that aether 2.3.0 had
+  dropped `--masque-sni`. Aether 2.4.0 restored the flag (with
+  `www.cloudflare.com` as its default) and 2.5.0 accepts several names, so a
+  profile's value is now passed as `--masque-sni` on both HTTP/2 and HTTP/3.
+  The field hint and README say so instead of warning that it is ignored.
+
 ## [1.0.0-beta.12] - 2026-12-14
 
 ### Added

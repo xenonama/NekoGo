@@ -2,7 +2,7 @@
 
 A fork of NekoBox with a completely new GUI (Go + Wails3 + Vue 3).
 
-Current version: **1.0.0-beta.12**. See [CHANGELOG.md](CHANGELOG.md) for the
+Current version: **1.0.0-beta.13**. See [CHANGELOG.md](CHANGELOG.md) for the
 canonical, release-by-release notes (the section below is the long-form
 history kept from before that file existed).
 
@@ -693,9 +693,9 @@ the earlier long-form history.
   box shows the line these settings build, rendered by the backend that will
   run it, and editing it runs that line as written — with a note saying the
   settings above are then not applied, and a "Use the settings" button that
-  returns to the generated line. MASQUE SNI is kept for parity and says
-  plainly that aether 2.3.0 has no flag for it, so the value is saved but not
-  sent.
+  returns to the generated line. MASQUE SNI is forwarded as
+  `--masque-sni` — aether 2.5.0 takes a list of names and defaults to
+  www.cloudflare.com — on both HTTP/2 and HTTP/3.
 
 - Aether's fingerprint list gained `chrome-120`: Chrome's TLS 1.2 suites
   with `--tls-groups X25519:P-256:P-384`, so the ClientHello offers no

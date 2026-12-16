@@ -113,8 +113,17 @@ func buildAetherArguments(p *Profile, port int) []string {
 		if v, ok := aetherSettingValue(cfg.ExitLoc); ok {
 			args = append(args, "--exit-loc", v)
 		}
-		// aether 2.3.0 removed --masque-sni; no replacement flag or
-		// AETHER_MASQUE_SNI env var exists in the current release.
+		// The server name the MASQUE handshakes present. aether 2.3.0
+		// shipped MASQUE without --masque-sni, but 2.4.0 brought it back
+		// (www.cloudflare.com is its default) and 2.5.0 takes a list of
+		// names, so an override is forwarded on either transport.
+		// normalizeMasqueSNI drops the default, and an old profile that
+		// still carries it is no different from saying nothing.
+		if aetherIsOverMasque(protocol) {
+			if v, ok := aetherSettingValue(cfg.MasqueSNI); ok && v != aetherMasqueSNI && aetherIsMasqueSNI(v) {
+				args = append(args, "--masque-sni", v)
+			}
+		}
 		if aetherIsOverMasque(protocol) && transport == "h2" {
 			args = append(args, "--h2")
 			// The ClientHello of the MASQUE handshake and of the calls

@@ -634,19 +634,31 @@ func TestAetherFragmentUnsetKeepsCoreDefault(t *testing.T) {
 	}
 }
 
-// TestAetherRejectsMasqueSni: aether 2.3.0 rejects --masque-sni, so
-// the setting stays stored but is never forwarded.
-func TestAetherRejectsMasqueSni(t *testing.T) {
+// TestAetherForwardsMasqueSni: aether 2.3.0 shipped MASQUE without the
+// flag, but 2.4.0 brought --masque-sni back (defaulting to
+// www.cloudflare.com) and 2.5.0 takes several names. A saved override
+// must reach the core on both carriers; a WireGuard tunnel never sends
+// it, and the core default is not repeated as an override.
+func TestAetherForwardsMasqueSni(t *testing.T) {
 	p := &Profile{Protocol: "aether", Core: CoreSingBox, Name: "t", Address: "203.0.113.9", Port: 2053,
-		Aether: aetherSettings{Protocol: "masque", MasqueSNI: "stealth.example.com"}}
+		Aether: aetherSettings{Protocol: "masque", Transport: "h2", MasqueSNI: "chatgpt.com"}}
+	for _, transport := range []string{"h2", "h3"} {
+		p.Aether.Transport = transport
+		args := buildAetherArguments(p, 10819)
+		if got := strings.Join(args, " "); !strings.Contains(got, "--masque-sni chatgpt.com") {
+			t.Fatalf("masque SNI not forwarded over %s: %v", transport, args)
+		}
+	}
+	p.Aether.Protocol = "wg"
 	args := buildAetherArguments(p, 10819)
 	if containsArg(args, "--masque-sni") {
-		t.Fatalf("--masque-sni emitted: %v", args)
+		t.Fatalf("--masque-sni emitted for a WireGuard tunnel: %v", args)
 	}
-	for _, arg := range args {
-		if arg == "stealth.example.com" {
-			t.Fatalf("masque SNI value emitted: %v", args)
-		}
+	p.Aether.Protocol = "masque"
+	p.Aether.MasqueSNI = aetherMasqueSNI
+	args = buildAetherArguments(p, 10819)
+	if containsArg(args, "--masque-sni") {
+		t.Fatalf("the core default emitted as an override: %v", args)
 	}
 }
 

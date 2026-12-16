@@ -14,7 +14,7 @@
       <PickSelect v-model="model.aether.transport" icon="bolt" title="Transport" aria-label="Transport" quiet :options="transportOptions" />
       <label>MASQUE SNI</label><input v-model="model.aether.masqueSni" placeholder="www.cloudflare.com" />
       <p v-if="model.aether.masqueSni?.trim()" class="muted aether-span">
-        Saved with the profile, but aether 2.3.0 has no MASQUE SNI flag, so this one is not sent.
+        Sent to Aether as --masque-sni: the server name it presents for the MASQUE handshake. The core defaults to www.cloudflare.com.
       </p>
     </template>
     <template v-if="showFragment">
