@@ -9,31 +9,34 @@ import "strings"
 // per-row probe the tab runs: TCP dial to ip:443 + handshake with
 // ServerName=sni and full chain validation, TLS 1.2+). The IPs cover
 // all 15 official Cloudflare IPv4 ranges
-// (https://www.cloudflare.com/ips-v4); the SNIs are Cloudflare-fronted
-// hostnames whose certificates validate against any generic CF edge
-// IP. Verified 2026-10-16; re-scan if a region throttles a specific
-// anycast address.
+// (https://www.cloudflare.com/ips-v4), one edge per range; the SNIs are
+// Cloudflare-fronted hostnames whose certificates validate against any
+// generic CF edge IP. Verified 2026-12-16 from a filtered Iranian
+// network: twelve of the fifteen edges answered there, while three
+// ranges (103.22.200.0/22, 131.0.72.0/22, 197.234.240.0/22) timed out
+// on every sampled address and stay listed so other networks keep full
+// range coverage. Re-scan if an ISP throttles a specific anycast
+// address.
 //
 // NOTE: ICMP ping is NOT a health signal here — several CF edge IPs
 // drop ping while serving TLS fine. The tab scans TLS, not ping.
 
 var defaultCloudflareIPs = []string{
-	"103.21.246.10", // 103.21.244.0/22
+	"103.21.244.5",  // 103.21.244.0/22
 	"103.22.201.10", // 103.22.200.0/22
 	"103.31.4.1",    // 103.31.4.0/22
 	"104.19.0.1",    // 104.16.0.0/13
 	"104.25.0.10",   // 104.24.0.0/14
 	"108.162.192.1", // 108.162.192.0/18
 	"131.0.73.5",    // 131.0.72.0/22
-	"141.101.65.10", // 141.101.64.0/18
+	"141.101.120.1", // 141.101.64.0/18
 	"162.159.192.1", // 162.158.0.0/15
-	"172.64.0.1",    // 172.64.0.0/13
-	"172.67.130.1",  // 172.64.0.0/13 (second-half anycast)
-	"173.245.48.1",  // 173.245.48.0/20
+	"172.67.130.1",  // 172.64.0.0/13
+	"173.245.49.5",  // 173.245.48.0/20
 	"188.114.96.5",  // 188.114.96.0/20
-	"190.93.240.1",  // 190.93.240.0/20
+	"190.93.244.5",  // 190.93.240.0/20
 	"197.234.240.1", // 197.234.240.0/22
-	"198.41.130.10", // 198.41.128.0/17
+	"198.41.192.1",  // 198.41.128.0/17
 }
 
 var defaultDecoySNIs = []string{
@@ -41,12 +44,14 @@ var defaultDecoySNIs = []string{
 	"cloudflare.com",
 	"developers.cloudflare.com",
 	"cdnjs.cloudflare.com",
-	"one.one.one.one",
-	"www.digitalocean.com",
 	"www.speedtest.net",
-	"www.shopify.com",
-	"www.discord.com",
+	"www.digitalocean.com",
 	"www.canva.com",
+	"www.chess.com",
+	"www.gitlab.com",
+	"www.upwork.com",
+	"www.notion.so",
+	"www.stackexchange.com",
 }
 
 // defaultSNISelectedIP/SNI are the pre-pinned endpoint + fake SNI:

@@ -5,6 +5,27 @@ section whose heading matches the version in `VERSION`, so a release needs a
 matching entry before its tag is pushed. Entries are grouped by release, newest
 first.
 
+## [1.0.0-beta.14] - 2026-12-16
+
+### Fixed
+
+- **Aether settings line up with their labels.** A note paragraph inside the
+  shared profile grid took only the label column, so every field after it —
+  Aether protocol, transport, obfuscation, Psiphon, Tor, address, port, IP
+  version — slid one cell over and rendered its label on the right and its
+  control on the left. Notes now span both columns, which fixes the Aether
+  editor in Proxies and any other grid that carries a hint.
+- **SNI Spoofing defaults refreshed.** The curated edge list now has one
+  verified address per official Cloudflare range (twelve of the fifteen
+  answered from a filtered Iranian network; the three throttled ranges stay
+  listed for other networks), and the decoy names no longer include
+  `one.one.one.one`, `www.shopify.com` or `www.discord.com`, which fail the
+  tab's TLS probe. `www.chess.com`, `www.gitlab.com`, `www.upwork.com`,
+  `www.notion.so` and `www.stackexchange.com` replace them after passing
+  full-chain validation against every reachable edge. Existing installs keep
+  their saved lists; **Reset to defaults** in the SNI Spoofing tab applies the
+  new ones.
+
 ## [1.0.0-beta.13] - 2026-12-16
 
 ### Fixed

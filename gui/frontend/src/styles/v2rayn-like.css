@@ -256,3 +256,8 @@ table.grid tr.active td { background: var(--accent-soft); }
 .panel { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; overflow: auto; }
 .logbox { font-family: Consolas, monospace; font-size: 12px; background: var(--logbox-bg); color: var(--logbox-fg); padding: 10px; border-radius: 8px; height: 100%; overflow: auto; white-space: pre-wrap; }
 .form-grid { display: grid; grid-template-columns: 150px 1fr; gap: 8px 10px; align-items: center; max-width: 720px; }
+/* A note between two label/control pairs spans the whole row. Left as a
+   single cell it takes the label column and every pair after it shifts
+   one cell over: the Aether editor's rows then show their labels on the
+   right and their controls on the left. */
+.form-grid > p { grid-column: 1 / -1; }

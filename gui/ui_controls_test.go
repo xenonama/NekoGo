@@ -49,6 +49,18 @@ func TestSNIConfigSavesShareOneQueue(t *testing.T) {
 	}
 }
 
+// TestFormGridNotesSpanBothColumns: a note paragraph placed between two
+// label/control pairs used to occupy only the label column, shifting every
+// pair after it one cell over. That is what put the Aether editor's labels
+// on the right and its controls on the left in the Proxies tab.
+func TestFormGridNotesSpanBothColumns(t *testing.T) {
+	css := readFrontendSrc(t, filepath.Join("styles", "v2rayn-like.css"))
+	rule := regexp.MustCompile(`(?m)^\.form-grid > p\s*\{[^}]*grid-column:\s*1\s*/\s*-1`)
+	if !rule.MatchString(css) {
+		t.Fatal("a note inside .form-grid must span both columns")
+	}
+}
+
 func TestProxiesStatusMessagesAutoDismiss(t *testing.T) {
 	panel := withoutComments(readFrontendSrc(t, filepath.Join("components", "ProxiesTable.vue")))
 	for _, want := range []string{
