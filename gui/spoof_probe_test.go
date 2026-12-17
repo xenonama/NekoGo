@@ -618,8 +618,7 @@ func fakeSNIsOf(cfg map[string]any) []string {
 // TestSpoofEligibleDirectProfilePingUsesEngineSettings is the Proxies
 // ping path for a stale direct-domain import: Connect rescues it to the
 // spoof engine, so the ping must do the same and render the SNI tab's
-// current Plan A/manual-endpoint/engine options — not dial the domain
-// directly.
+// pinned endpoint + engine options — not dial the domain directly.
 func TestSpoofEligibleDirectProfilePingUsesEngineSettings(t *testing.T) {
 	cfgOut := filepath.Join(t.TempDir(), "engine-config.json")
 	t.Setenv("SPOOFRELAY_CONFIG_OUT", cfgOut)
@@ -636,11 +635,12 @@ func TestSpoofEligibleDirectProfilePingUsesEngineSettings(t *testing.T) {
 	trojanPort := startTrojanWSTLSServer(t, "pw")
 	settings := DefaultSettings()
 	settings.SNIConfig = SNIConfig{
-		Plan: "A", ManualIP: "127.0.0.1", Method: "padding",
+		Method:      "padding",
 		Fingerprint: "chrome", QUICMode: "block", IPMode: "ipv4",
 		HandshakeTimeout: 2.5, MaxConnections: 77, FakeDelay: 0.25,
 		SeqOverlap: 3, PaddingSize: 17,
 	}
+	settings.SNISelectedIP = "127.0.0.1"
 	settings.SNISelectedSNI = "decoy.example.test"
 	profile := &Profile{
 		ID: "direct-rescue", Name: "direct-rescue", Core: CoreSingBox,
@@ -681,14 +681,11 @@ func TestSpoofEligibleDirectProfilePingUsesEngineSettings(t *testing.T) {
 		cfg["PADDING_SIZE"] != float64(17) {
 		t.Fatalf("probe rendered %v, want the SNI tab's engine options", cfg)
 	}
-	if cfg["CONNECT_OVERRIDE"] != "127.0.0.1" {
-		t.Fatalf("CONNECT_OVERRIDE = %v, want Plan A's manual endpoint", cfg["CONNECT_OVERRIDE"])
-	}
-	if _, ok := cfg["RESOLVE_SNI"]; ok {
-		t.Fatalf("probe rendered RESOLVE_SNI with a manual IP: %v", cfg)
+	if _, ok := cfg["CONNECT_OVERRIDE"]; ok {
+		t.Fatalf("probe rendered CONNECT_OVERRIDE: %v", cfg)
 	}
 	if ip, port := endpointOf(t, cfg); ip != "127.0.0.1" || port != trojanPort {
-		t.Fatalf("endpoint = %s:%d, want 127.0.0.1:%d (Plan A manual endpoint)", ip, port, trojanPort)
+		t.Fatalf("endpoint = %s:%d, want the pinned 127.0.0.1:%d", ip, port, trojanPort)
 	}
 	found := false
 	for _, sni := range fakeSNIsOf(cfg) {
@@ -729,7 +726,7 @@ func TestSpoofEligibleLoopbackProfilePingUsesEngine(t *testing.T) {
 	defer origin.Close()
 
 	settings := DefaultSettings()
-	settings.SNIConfig = SNIConfig{Plan: "B", Method: "wrong_seq", Fingerprint: "firefox"}
+	settings.SNIConfig = SNIConfig{Method: "wrong_seq", Fingerprint: "firefox"}
 	settings.SNISelectedIP = "127.0.0.1"
 	settings.SNISelectedSNI = "decoy.example.test"
 	profile := &Profile{
@@ -762,10 +759,10 @@ func TestSpoofEligibleLoopbackProfilePingUsesEngine(t *testing.T) {
 
 	cfg := readSpoofRelayConfig(t, cfgOut)
 	if cfg["BYPASS_METHOD"] != "wrong_seq" || cfg["TLS_FINGERPRINT"] != "firefox" {
-		t.Fatalf("probe rendered %v, want Plan B's engine options", cfg)
+		t.Fatalf("probe rendered %v, want the engine options", cfg)
 	}
 	if _, ok := cfg["CONNECT_OVERRIDE"]; ok {
-		t.Fatalf("Plan B rendered CONNECT_OVERRIDE: %v", cfg)
+		t.Fatalf("probe rendered CONNECT_OVERRIDE: %v", cfg)
 	}
 	if ip, port := endpointOf(t, cfg); ip != "127.0.0.1" || port != 443 {
 		t.Fatalf("endpoint = %s:%d, want the loopback shape's 127.0.0.1:443", ip, port)

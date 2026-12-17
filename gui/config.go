@@ -951,8 +951,7 @@ func mergeSNIIPStamps(incoming, live []SNIIP) []SNIIP {
 	return incoming
 }
 
-// mergeSNIStamps is mergeSNIIPStamps for the decoy-SNI list, which also
-// carries Plan A's resolved address.
+// mergeSNIStamps is mergeSNIIPStamps for the decoy-SNI list.
 func mergeSNIStamps(incoming, live []SNISNI) []SNISNI {
 	if len(incoming) == 0 || len(live) == 0 {
 		return incoming
@@ -965,7 +964,6 @@ func mergeSNIStamps(incoming, live []SNISNI) []SNISNI {
 		if old, ok := by[incoming[i].Host]; ok {
 			incoming[i].LastOK, incoming[i].LastMs = old.LastOK, old.LastMs
 			incoming[i].LastAt, incoming[i].LastTLS = old.LastAt, old.LastTLS
-			incoming[i].LastIP = old.LastIP
 		}
 	}
 	return incoming

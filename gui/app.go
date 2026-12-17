@@ -1472,9 +1472,6 @@ var (
 	validSpoofFPS     = []string{"legacy", "chrome", "firefox"}
 	validSpoofQUIC    = []string{"block", "spoof", "passthrough"}
 	validSpoofIPMode  = []string{"ipv4", "ipv6", "both"}
-	// Plans are matched case-insensitively (spoofEnumOk lowercases), but
-	// the tab stores them upper-case so the mode reads as "Plan A"/"Plan B".
-	validSpoofPlans = []string{"a", "b"}
 )
 
 // retiredSpoofMethods mirrors config::migrate: names v3 deleted are
@@ -1531,17 +1528,6 @@ func (a *App) SpoofSetConfig(cfg SNIConfig) error {
 	if to, ok := retiredSpoofFPS[cfg.Fingerprint]; ok {
 		cfg.Fingerprint = to
 	}
-	// Plan is the SNI tab's mode switch: "A" = resolve the fake SNIs over
-	// DoH, "B" = dial the curated IP pool (the historical behaviour). The
-	// empty value that every settings file predating the switch carries
-	// normalizes to "B", so the tab always shows an active mode.
-	cfg.Plan = strings.ToUpper(strings.TrimSpace(cfg.Plan))
-	if cfg.Plan == "" {
-		cfg.Plan = "B"
-	}
-	if !spoofEnumOk(cfg.Plan, validSpoofPlans) {
-		return fmt.Errorf(`plan must be "A" (resolve the SNI over DoH) or "B" (use the IP list)`)
-	}
 	defaults := DefaultSettings().SNIConfig
 	if cfg.Method == "" {
 		cfg.Method = defaults.Method
@@ -1555,11 +1541,6 @@ func (a *App) SpoofSetConfig(cfg SNIConfig) error {
 	if cfg.IPMode == "" {
 		cfg.IPMode = defaults.IPMode
 	}
-	manualIP, err := normalizeManualSpoofIP(cfg.ManualIP)
-	if err != nil {
-		return err
-	}
-	cfg.ManualIP = manualIP
 	if !spoofEnumOk(cfg.Method, validSpoofMethods) {
 		return fmt.Errorf("method must be one of %s", strings.Join(validSpoofMethods, ", "))
 	}

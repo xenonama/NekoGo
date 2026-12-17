@@ -584,15 +584,11 @@ export const fa: Record<string, string> = {
     "نام‌های میزبان در کنار IPهای CDN خودتان (بدون آن‌ها نادیده گرفته می‌شوند)",
   "Limit not saved": "محدودیت ذخیره نشد",
   "Loading section…": "در حال بارگذاری بخش…",
-  "Manual endpoint IPv4": "نقطه پایانی دستی IPv4",
   "Max connections (10–2000)": "حداکثر ارتباط‌ها (10–2000)",
   "Move it when this range is already routed on your machine (applies on reconnect)":
     "آن را جابه‌جا کنید وقتی این محدوده از قبل روی دستگاه شما مسیریابی شده است (پس از اتصال دوباره اعمال می‌شود)",
   "Only enabled components are checked.": "فقط اجزای فعال بررسی می‌شوند.",
   "Ping (ICMP)": "پینگ (ICMP)",
-  "Plan A — SNI endpoint": "طرح A — نقطه پایانی SNI",
-  "Plan A is using the manual endpoint": "طرح A از نقطه پایانی دستی استفاده می‌کند",
-  "Plan B — dial the IPs": "طرح B — شماره‌گیری IPها",
   "Point the OS proxy at the running core": "پروکسی سیستم را به هسته در حال اجرا اشاره دهید",
   "Probe a custom URL through the active core": "بررسی یک URL سفارشی از طریق هسته فعال",
   "Range A-B, e.g. 10-20 (empty = 10-20)": "بازه A-B، مثلاً 10-20 (خالی = 10-20)",
@@ -676,7 +672,6 @@ export const fa: Record<string, string> = {
   "Not checked yet": "هنوز بررسی نشده",
   Administrator: "مدیر",
   "Standard user": "کاربر عادی",
-  "Manual IP": "IP دستی",
   "Pinned IP": "IP ثابت",
   "Resolved IP": "IP حل‌شده",
   "Re-resolve": "حل دوباره",
@@ -721,7 +716,6 @@ export const fa: Record<string, string> = {
   OS: "سیستم‌عامل",
   Error: "خطا",
   Unknown: "ناشناخته",
-  "Plan B active": "طرح B فعال",
   "New Aether profile": "پروفایل جدید Aether",
   "Other settings": "تنظیمات دیگر",
   "Decoy SNIs": "SNIهای فریب",
@@ -772,12 +766,8 @@ export const fa: Record<string, string> = {
   "DE,SE allows only those; !IR,RU refuses those":
     "DE,SE فقط همان‌ها را مجاز می‌کند؛ !IR,RU آن‌ها را رد می‌کند",
   "Detect countries for all profiles": "تشخیص کشور برای همه پروفایل‌ها",
-  "Dial the checked IPs below and present the checked decoy SNIs — the historical behaviour":
-    "IPهای انتخاب‌شده در پایین را شماره‌گیری می‌کند و SNIهای فریب انتخاب‌شده را ارائه می‌دهد — رفتار پیشین",
   "Filter IPs": "فیلتر IPها",
   "Filter SNIs": "فیلتر SNIها",
-  "Resolve checked decoy SNIs over DoH, or dial one manual IPv4 with DoH disabled":
-    "SNIهای فریب انتخاب‌شده را با DoH حل می‌کند، یا یک IPv4 دستی را با DoH خاموش شماره‌گیری می‌کند",
   "Restore the curated IPs + decoy SNIs (keeps scan results for kept entries)":
     "بازیابی IPها + SNIهای فریب گزیده (نتایج اسکن برای موارد نگه‌داشته‌شده حفظ می‌شود)",
   "blank = the address of the API server name": "خالی = نشانی نام سرور API",

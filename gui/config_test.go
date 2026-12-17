@@ -597,10 +597,9 @@ func TestSaveSettingsKeepsNewerSNIConfig(t *testing.T) {
 	}
 	stale := store.GetSettings()
 	stale.SNIConfig.Method = "auto"
-	stale.SNIConfig.Plan = "B"
 	want := SNIConfig{
-		Plan: "A", Method: "hello_split", Fingerprint: "chrome", QUICMode: "spoof", IPMode: "ipv4",
-		ManualIP: "192.0.2.10", HandshakeTimeout: 3, MaxConnections: 200,
+		Method: "hello_split", Fingerprint: "chrome", QUICMode: "spoof", IPMode: "ipv4",
+		HandshakeTimeout: 3, MaxConnections: 200,
 	}
 	if err := store.UpdateSNI(func(s *Settings) { s.SNIConfig = want }); err != nil {
 		t.Fatal(err)
@@ -622,7 +621,7 @@ func TestSaveSettingsKeepsNewerSNIConfig(t *testing.T) {
 }
 
 // The SNI lists are shared: the tab curates them (add, remove, check) and
-// the scanner stamps LastOK/LastMs/LastAt/LastTLS/LastIP onto the live
+// the scanner stamps LastOK/LastMs/LastAt/LastTLS onto the live
 // store, even when the run is cancelled. SaveSettings used to take the
 // lists wholesale from the frontend's startup snapshot, so any later
 // settings save — a theme toggle — erased the stamps of a scan the tab had
@@ -646,7 +645,6 @@ func TestSaveSettingsKeepsSNIScanStamps(t *testing.T) {
 		s.SNIIPs[0].LastAt = "2026-11-17T00:00:00Z"
 		s.SNIIPs[0].LastTLS = "TLS 1.3"
 		s.SNISNIs[0].LastOK = true
-		s.SNISNIs[0].LastIP = "192.0.2.20"
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -668,7 +666,7 @@ func TestSaveSettingsKeepsSNIScanStamps(t *testing.T) {
 	if !ip.LastOK || ip.LastMs != 42 || ip.LastAt != "2026-11-17T00:00:00Z" || ip.LastTLS != "TLS 1.3" {
 		t.Fatalf("SNIIPs[0] = %+v, want the scan stamps the backend wrote", ip)
 	}
-	if len(got.SNISNIs) != 1 || !got.SNISNIs[0].LastOK || got.SNISNIs[0].LastIP != "192.0.2.20" {
+	if len(got.SNISNIs) != 1 || !got.SNISNIs[0].LastOK {
 		t.Fatalf("SNISNIs = %+v, want the scan stamps the backend wrote", got.SNISNIs)
 	}
 	if err := store.Flush(); err != nil {

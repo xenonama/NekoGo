@@ -10,14 +10,16 @@ import (
 	"testing"
 )
 
-func TestSNIPanelExposesManualPlanAAndStatsClear(t *testing.T) {
+func TestSNIPanelExposesPingAndStatsClear(t *testing.T) {
 	panel := withoutComments(readFrontendSrc(t, filepath.Join("components", "SNIPanel.vue")))
 	for _, want := range []string{
-		`v-model="draft.manualIp"`,
+		`@ping-use="pingUseIp"`,
+		`@ping-use="pingUseSni"`,
+		`backend.pingUseSpoofIP(`,
+		`backend.pingUseSpoofSNI(`,
 		`@click="clearStats"`,
 		`backend.spoofClearStats()`,
 		`method: 'hello_split'`,
-		`String(cfg.manualIp ?? '')`,
 	} {
 		if !strings.Contains(panel, want) {
 			t.Errorf("SNI panel does not contain %q", want)
@@ -32,15 +34,12 @@ func TestSNIConfigSavesShareOneQueue(t *testing.T) {
 			t.Errorf("SNI panel has no serialized config queue: missing %q", want)
 		}
 	}
-	for _, fn := range []string{"persistKnob", "applyPlan"} {
+	for _, fn := range []string{"persistKnob"} {
 		if !strings.Contains(fnBody(t, panel, fn), "queueConfigSave(") {
 			t.Errorf("SNI %s bypasses the config save queue", fn)
 		}
 	}
 	persist := fnBody(t, panel, "persistKnob")
-	if strings.Contains(persist, "plan: savedPlan.value") {
-		t.Error("a queued knob save captures the old plan and can undo a newer plan save")
-	}
 	if !strings.Contains(persist, "queueConfigSave({ [k]: wire }") {
 		t.Error("a knob save must merge only its own field onto the latest queued config")
 	}

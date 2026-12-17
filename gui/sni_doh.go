@@ -1,22 +1,21 @@
 package main
 
-// sni_doh.go — DNS-over-HTTPS A-record lookup for Plan A.
+// sni_doh.go — DNS-over-HTTPS A-record lookup for the SNI tab's
+// "Ping & use" action on a decoy SNI.
 //
-// Plan A hands the engine only the decoy SNI and lets it derive the
-// connect endpoint (core "RESOLVE_SNI", CORE_REPORT.md section 17).
-// NekoGo needs the same answer two other times: before spawning the
-// engine (to report a dead SNI as a Start error instead of a silent
-// 10 s timeout) and when the SNI tab scans a row. Both must agree with
-// what the core will do, so this follows core/src/net.rs: dns-json
-// providers dialed at their pinned anycast address so a hijacked local
-// resolver cannot steer the answer, successes cached for the process,
-// failures never cached.
+// The engine itself only ever dials explicit ENDPOINTS IPs from the
+// curated pool: there is no automatic SNI-resolution mode. When the user
+// clicks "Ping & use" on a decoy SNI, NekoGo resolves that hostname over
+// DoH (never through the local resolver, which is often poisoned or
+// intercepted), probes the answer with a real TLS handshake, and offers
+// to pin that IP as the primary endpoint. This follows core/src/net.rs:
+// dns-json providers dialed at their pinned anycast address, successes
+// cached for the process, failures never cached.
 //
 // Where it deliberately goes further: an answer is only usable if it can
-// actually be a decoy endpoint (spoofEndpointUsable). The resolved address
-// IS what gets dialed, so a loopback/RFC1918 reply — a poisoned resolver or
-// a captive portal — must move on to the next provider instead of handing
-// the tunnel to the interceptor. Plan B has always refused those answers.
+// actually be a spoof endpoint (spoofEndpointUsable). A loopback/RFC1918
+// reply — a poisoned resolver or a captive portal — must move on to the
+// next provider instead of becoming a pinned tunnel endpoint.
 
 import (
 	"context"
@@ -97,10 +96,10 @@ var dohCache = struct {
 
 // resolveA returns the first dialable IPv4 A record for host. Every DoH
 // provider is tried in order; in production (no test override) a final
-// OS-resolver fallback runs when all of them fail, because a dead DoH path
-// must not make Plan A unusable. The fallback is skipped while
-// dohServersOverride is set so offline tests stay deterministic and never
-// touch the real resolver. Answers that cannot be a real decoy endpoint
+// OS-resolver fallback runs when all of them fail, so a dead DoH path
+// cannot make the Ping & use action fail outright. The fallback is skipped
+// while dohServersOverride is set so offline tests stay deterministic and
+// never touch the real resolver. Answers that cannot be a real endpoint
 // (spoofEndpointUsable) are rejected here rather than passed on, on every
 // path including the fallback.
 func resolveA(ctx context.Context, host string) (string, error) {
@@ -110,7 +109,7 @@ func resolveA(ctx context.Context, host string) (string, error) {
 	}
 	if len(dohServersOverride) == 0 {
 		if osIP, osErr := resolveAOS(ctx, host); osErr == nil && osIP != "" {
-			log.Printf("[WARN] Plan A: DoH failed for %s (%v); OS resolver fallback -> %s", host, err, osIP)
+			log.Printf("[WARN] SNI resolve: DoH failed for %s (%v); OS resolver fallback -> %s", host, err, osIP)
 			return osIP, nil
 		}
 	}
@@ -118,17 +117,17 @@ func resolveA(ctx context.Context, host string) (string, error) {
 }
 
 // osLookupIP is the OS-resolver seam behind resolveAOS. A poisoned local
-// resolver is the case Plan A exists for, so the last-resort path has to be
-// testable without one: tests swap this for a function that returns answers.
+// resolver is the whole reason the DoH path exists, so the last-resort
+// fallback has to be testable without one: tests swap this for a function
+// that returns answers.
 var osLookupIP = func(ctx context.Context, host string) ([]net.IP, error) {
 	return net.DefaultResolver.LookupIP(ctx, "ip4", host)
 }
 
-// resolveAOS is the last-resort OS-resolver lookup (first dialable IPv4).
-// Plan A exists to bypass a poisoned local resolver, so this is only reached
-// when every DoH provider fails; the caller warns when it is used. It is also
-// the single most likely source of an intercepted answer, so the same gate
-// that Plan B applies to its resolver output runs here.
+// resolveAOS is the last-resort OS-resolver lookup (first dialable IPv4),
+// reached only when every DoH provider fails. It is also the single most
+// likely source of an intercepted answer, so it runs the same usability
+// gate that the engine's endpoint picker applies.
 func resolveAOS(ctx context.Context, host string) (string, error) {
 	host = normalizeFakeSNI(host)
 	if host == "" {
@@ -253,7 +252,7 @@ func pinnedDialer(pin string) func(context.Context, string, string) (net.Conn, e
 // accepted (same tolerance as the core).
 //
 // An address the engine cannot legitimately dial is reported as an error,
-// not as "no record": this answer IS the Plan A connect endpoint, so a
+// not as "no record": this answer would become a pinned endpoint, so a
 // loopback or RFC1918 reply means the lookup was intercepted and must not
 // be cached, must not be handed downstream, and should push the caller on
 // to the next provider.

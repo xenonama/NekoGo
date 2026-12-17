@@ -357,5 +357,9 @@ export const backend = {
   scanSNIStatus: async (): Promise<SNIScanStatus> =>
     (await App.ScanSNIStatus()) ?? { running: false, done: 0, total: 0 },
   cancelSNIScan: () => Promise.resolve(App.CancelSNIScan()),
+  pingUseSpoofIP: (ip: string): Promise<SNIPairResult> =>
+    Promise.resolve(App.SpoofPingAndUseIP(ip) as unknown as SNIPairResult),
+  pingUseSpoofSNI: (host: string): Promise<SNIPairResult> =>
+    Promise.resolve(App.SpoofPingAndUseSNI(host) as unknown as SNIPairResult),
   resetSNIDefaults: () => Promise.resolve(App.ResetSNIDefaults()),
 }

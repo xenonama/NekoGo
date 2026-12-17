@@ -39,7 +39,6 @@ type sniSNIRuntimeState struct {
 	LastMs  int    `json:"lastMs,omitempty"`
 	LastAt  string `json:"lastAt,omitempty"`
 	LastTLS string `json:"lastTls,omitempty"`
-	LastIP  string `json:"lastIp,omitempty"`
 }
 
 type configState struct {
@@ -148,7 +147,7 @@ func (r sniIPRuntimeState) empty() bool {
 }
 
 func sniSNIRuntime(e SNISNI) sniSNIRuntimeState {
-	return sniSNIRuntimeState{LastOK: e.LastOK, LastMs: e.LastMs, LastAt: e.LastAt, LastTLS: e.LastTLS, LastIP: e.LastIP}
+	return sniSNIRuntimeState{LastOK: e.LastOK, LastMs: e.LastMs, LastAt: e.LastAt, LastTLS: e.LastTLS}
 }
 
 func (r sniSNIRuntimeState) apply(e *SNISNI) {
@@ -156,7 +155,6 @@ func (r sniSNIRuntimeState) apply(e *SNISNI) {
 	e.LastMs = r.LastMs
 	e.LastAt = r.LastAt
 	e.LastTLS = r.LastTLS
-	e.LastIP = r.LastIP
 }
 
 func (r sniSNIRuntimeState) empty() bool {
@@ -182,7 +180,6 @@ func durableSettings(s Settings) Settings {
 			snis[i].LastMs = 0
 			snis[i].LastAt = ""
 			snis[i].LastTLS = ""
-			snis[i].LastIP = ""
 		}
 		s.SNISNIs = snis
 	}

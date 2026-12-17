@@ -1042,17 +1042,6 @@ export class SNIConfig {
     "seqOverlap"?: number;
     "paddingSize"?: number;
 
-    /**
-     * Plan picks where the engine gets its connect endpoint:
-     * "" or "B" = Plan B, the curated IP list is the endpoint pool
-     * (the historical behaviour); "A" = Plan A, the engine resolves
-     * each fake SNI itself (DoH) and dials that, so the IP list
-     * becomes a read-out of what Plan A derived. ManualIP disables
-     * that resolution and dials one user-supplied IPv4 instead.
-     */
-    "plan"?: string;
-    "manualIp"?: string;
-
     /** Creates a new SNIConfig instance. */
     constructor($$source: Partial<SNIConfig> = {}) {
 
@@ -1109,13 +1098,6 @@ export class SNIPairResult {
     "tlsVersion"?: string;
     "error"?: string;
 
-    /**
-     * Warning is Plan A's non-fatal note: the handshake worked against an
-     * address that is not a Cloudflare edge, so the engine dials the SNI's
-     * own IP rather than riding a CF edge.
-     */
-    "warning"?: string;
-
     /** Creates a new SNIPairResult instance. */
     constructor($$source: Partial<SNIPairResult> = {}) {
         if (!("ip" in $$source)) {
@@ -1153,13 +1135,6 @@ export class SNISNI {
     "lastMs"?: number;
     "lastAt"?: string;
     "lastTls"?: string;
-
-    /**
-     * LastIP is Plan A's read-out: the address the last resolve of
-     * this host returned (empty until a Plan A scan runs). Plan B
-     * never writes it — its endpoints come from the IP list.
-     */
-    "lastIp"?: string;
     "selected"?: boolean | null;
 
     /** Creates a new SNISNI instance. */

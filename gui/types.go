@@ -561,14 +561,6 @@ type SNIConfig struct {
 	FakeDelay        float64 `json:"fakeDelay,omitempty"`
 	SeqOverlap       int     `json:"seqOverlap,omitempty"`
 	PaddingSize      int     `json:"paddingSize,omitempty"`
-	// Plan picks where the engine gets its connect endpoint:
-	// "" or "B" = Plan B, the curated IP list is the endpoint pool
-	// (the historical behaviour); "A" = Plan A, the engine resolves
-	// each fake SNI itself (DoH) and dials that, so the IP list
-	// becomes a read-out of what Plan A derived. ManualIP disables
-	// that resolution and dials one user-supplied IPv4 instead.
-	Plan     string `json:"plan,omitempty"`
-	ManualIP string `json:"manualIp,omitempty"`
 }
 
 // SNIIP is one Cloudflare endpoint candidate in the SNI tab list.
@@ -589,16 +581,12 @@ func (e SNIIP) IsSelected() bool { return e.Selected == nil || *e.Selected }
 
 // SNISNI is one decoy-SNI candidate in the SNI tab list.
 type SNISNI struct {
-	Host    string `json:"host"`
-	Source  string `json:"source,omitempty"`
-	LastOK  bool   `json:"lastOk,omitempty"`
-	LastMs  int    `json:"lastMs,omitempty"`
-	LastAt  string `json:"lastAt,omitempty"`
-	LastTLS string `json:"lastTls,omitempty"`
-	// LastIP is Plan A's read-out: the address the last resolve of
-	// this host returned (empty until a Plan A scan runs). Plan B
-	// never writes it — its endpoints come from the IP list.
-	LastIP   string `json:"lastIp,omitempty"`
+	Host     string `json:"host"`
+	Source   string `json:"source,omitempty"`
+	LastOK   bool   `json:"lastOk,omitempty"`
+	LastMs   int    `json:"lastMs,omitempty"`
+	LastAt   string `json:"lastAt,omitempty"`
+	LastTLS  string `json:"lastTls,omitempty"`
 	Selected *bool  `json:"selected,omitempty"`
 }
 

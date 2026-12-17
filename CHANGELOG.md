@@ -5,6 +5,27 @@ section whose heading matches the version in `VERSION`, so a release needs a
 matching entry before its tag is pushed. Entries are grouped by release, newest
 first.
 
+## [1.0.0-beta.15] - 2026-12-18
+
+### Changed
+
+- **SNI Spoofing has one mode again.** The Plan A/Plan B switch, the manual
+  endpoint field and the Plan A scan/render paths are gone. The tab always
+  uses its saved IP pool and decoy-SNI list: checked entries are handed to the
+  engine and a star picks the primary. Obsolete `plan`/`manualIp` keys in an
+  existing config are ignored instead of migrating anything, and the saved
+  lists are left untouched. The old `LastIP` read-out is removed as well.
+- **Per-row "Ping & use" on both SNI lists.** Each IP row can probe itself
+  against the pinned decoy SNI; a passing handshake checks the row and makes
+  it the primary endpoint. Each decoy-SNI row resolves its address over DoH,
+  probes that address with the same split-ClientHello handshake, and when it
+  passes adds the address to the IP pool and selects both as primary. A failed
+  probe stamps the failure on the row but leaves the current primary alone.
+  Probes share the scanner's one-at-a-time guard, and DoH lookups still run
+  only on this explicit action, never at connect time.
+- **New bindings.** `SpoofPingAndUseIP` and `SpoofPingAndUseSNI` are exposed to
+  the frontend for the per-row action.
+
 ## [1.0.0-beta.14] - 2026-12-16
 
 ### Fixed

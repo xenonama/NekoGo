@@ -2,7 +2,7 @@
 
 A fork of NekoBox with a completely new GUI (Go + Wails3 + Vue 3).
 
-Current version: **1.0.0-beta.14**. See [CHANGELOG.md](CHANGELOG.md) for the
+Current version: **1.0.0-beta.15**. See [CHANGELOG.md](CHANGELOG.md) for the
 canonical, release-by-release notes (the section below is the long-form
 history kept from before that file existed).
 
@@ -111,6 +111,19 @@ replacing `source\`.
 
 The release workflow reads [CHANGELOG.md](CHANGELOG.md); the notes below are
 the earlier long-form history.
+
+### 1.0.0-beta.15
+
+- SNI Spoofing no longer has Plan A or Plan B. The mode card, manual endpoint
+  field, Plan A scan/render paths and `LastIP` read-out are removed; the tab
+  always works from the saved IP pool and decoy-SNI list, and old
+  `plan`/`manualIp` config keys are simply ignored. Existing lists are kept.
+
+- Both lists have a per-row **Ping & use** button. An IP row is probed against
+  the pinned decoy SNI and becomes the checked primary endpoint when the
+  handshake passes. A decoy-SNI row is resolved over DoH, the returned address
+  is probed, and on success that address joins the IP pool while both entries
+  become primary. Failures stamp the row without changing the current primary.
 
 ### 1.0.0-beta.10
 

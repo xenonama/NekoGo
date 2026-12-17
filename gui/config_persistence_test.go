@@ -49,7 +49,7 @@ func TestConfigSeparatesDurableAndVolatileState(t *testing.T) {
 	}
 	if err := store.UpdateSNI(func(s *Settings) {
 		s.SNIIPs = []SNIIP{{IP: "192.0.2.20", Source: "test", LastOK: true, LastMs: 12, LastAt: tested.Format(time.RFC3339), LastTLS: "TLS 1.3"}}
-		s.SNISNIs = []SNISNI{{Host: "example.com", Source: "test", LastOK: true, LastIP: "192.0.2.21"}}
+		s.SNISNIs = []SNISNI{{Host: "example.com", Source: "test", LastOK: true}}
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func TestConfigSeparatesDurableAndVolatileState(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"lastLatency", "lastTestedAt", "countryCode", "countryName", "countryAt", "lastConnectedAt", "aetherScanResults", "lastOk", "lastMs", "lastAt", "lastTls", "lastIp"} {
+	for _, key := range []string{"lastLatency", "lastTestedAt", "countryCode", "countryName", "countryAt", "lastConnectedAt", "aetherScanResults", "lastOk", "lastMs", "lastAt", "lastTls"} {
 		if bytes.Contains(configRaw, []byte(`"`+key+`"`)) {
 			t.Fatalf("durable config contains volatile key %q:\n%s", key, configRaw)
 		}
@@ -85,7 +85,7 @@ func TestConfigSeparatesDurableAndVolatileState(t *testing.T) {
 	if len(s.AetherScanResults) != 1 || s.AetherScanResults[0].LatencyMs != 42 {
 		t.Fatalf("reloaded Aether results = %+v", s.AetherScanResults)
 	}
-	if len(s.SNIIPs) != 1 || !s.SNIIPs[0].LastOK || s.SNIIPs[0].LastMs != 12 || len(s.SNISNIs) != 1 || s.SNISNIs[0].LastIP != "192.0.2.21" {
+	if len(s.SNIIPs) != 1 || !s.SNIIPs[0].LastOK || s.SNIIPs[0].LastMs != 12 || len(s.SNISNIs) != 1 || !s.SNISNIs[0].LastOK {
 		t.Fatalf("reloaded SNI state = %+v / %+v", s.SNIIPs, s.SNISNIs)
 	}
 }

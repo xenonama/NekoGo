@@ -1,13 +1,12 @@
 package main
 
-// Plan A's trust boundary: the decoy SNI's DNS answer IS the address the
-// engine dials (resolvePlanATarget -> resolveA -> the config endpoint).
-// An answer that is loopback, RFC1918, link-local or multicast is not a
-// decoy host — it is a poisoned resolver or a captive-portal redirect,
-// which is precisely the thing Plan A exists to bypass. Plan B already
-// refuses those (pickSpoofEndpointIP); the DoH path accepted them and
-// handed the engine a local address, so the tunnel connected to whatever
-// listens on the interceptor's port instead of failing.
+// The trust boundary of the Ping & use resolver: a decoy SNI's DNS
+// answer becomes the address that is probed and offered as the primary
+// endpoint. An answer that is loopback, RFC1918, link-local or multicast
+// is not a decoy host — it is a poisoned resolver or a captive-portal
+// redirect. The IP pool picker already refuses those; the DoH path must
+// reject them too instead of handing the tunnel to whatever listens on
+// the interceptor's port.
 //
 // All resolution is driven at loopback fakes, so no test reaches a real
 // resolver, and the OS fallback runs through the osLookupIP seam.
@@ -64,22 +63,18 @@ func resolveCtx(t *testing.T) context.Context {
 	return ctx
 }
 
-// The user-visible failure: Start succeeds, the engine dials a local
-// address, and every connection hangs or lands on the interceptor.
-func TestPlanARejectsAPoisonedSNIAnswer(t *testing.T) {
+// The user-visible failure: a poisoned answer is offered as the primary
+// endpoint, and every connection hangs or lands on the interceptor.
+func TestResolveARejectsAPoisonedSNIAnswer(t *testing.T) {
 	forgetDoH(t, "decoy.example")
 	useDoHRecords(t, dohRecordsServer(t, map[string][]string{"decoy.example": {"127.0.0.1"}}))
 
-	s := DefaultSettings()
-	s.SNIConfig.Plan = "A"
-	s.SNISNIs = []SNISNI{{Host: "decoy.example", Source: "test"}}
-	s.SNISelectedSNI = "decoy.example"
-	ip, _, _, err := resolvePlanATarget(&Profile{Name: "p", Address: "www.node.example", Port: 443}, s)
+	ip, err := resolveA(resolveCtx(t), "decoy.example")
 	if err == nil {
-		t.Fatalf("plan A handed the engine the answer %q, want a rejection", ip)
+		t.Fatalf("Ping & use accepted the answer %q, want a rejection", ip)
 	}
 	if ip != "" {
-		t.Fatalf("rejected target still returned an endpoint: %q", ip)
+		t.Fatalf("rejected answer still returned an endpoint: %q", ip)
 	}
 	if !strings.Contains(err.Error(), "127.0.0.1") {
 		t.Fatalf("error %q does not name the intercepted answer", err)

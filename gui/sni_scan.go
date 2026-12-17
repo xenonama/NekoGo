@@ -29,10 +29,6 @@ type SNIPairResult struct {
 	LatencyMs  int    `json:"latencyMs"`
 	TLSVersion string `json:"tlsVersion,omitempty"`
 	Error      string `json:"error,omitempty"`
-	// Warning is Plan A's non-fatal note: the handshake worked against an
-	// address that is not a Cloudflare edge, so the engine dials the SNI's
-	// own IP rather than riding a CF edge.
-	Warning string `json:"warning,omitempty"`
 }
 
 // SNIScanStatus is the live scanner state polled by the SNI tab.
@@ -128,12 +124,6 @@ func probeOnePair(ctx context.Context, ip, sni string) SNIPairResult {
 // Unknown ips/snis (not in the curated lists) are still probed and
 // returned — they just have nowhere to persist to.
 func (a *App) ScanSNIPairs(ips []string, snis []string) ([]SNIPairResult, error) {
-	if spoofPlanA(a.store.GetSettings()) {
-		// Plan A: the endpoint comes from the SNI itself, so the IP
-		// argument has no meaning here (the tab sends none) and the scan
-		// becomes resolve-then-dial.
-		return a.scanPlanA(snis)
-	}
 	if len(ips) == 0 || len(snis) == 0 {
 		return nil, fmt.Errorf("nothing to scan: need at least one IP and one SNI")
 	}
@@ -218,144 +208,6 @@ func (a *App) ScanSNIPairs(ips []string, snis []string) ([]SNIPairResult, error)
 				s.SNISNIs[i].LastAt = now
 				s.SNISNIs[i].LastTLS = r.TLSVersion
 			}
-		}
-	}); err != nil {
-		a.emitLog("gui", "error", fmt.Sprintf("SNI scan: save results failed: %v", err))
-	}
-	if ctx.Err() != nil {
-		return out, ctx.Err()
-	}
-	return out, nil
-}
-
-// probePlanAPair is Plan A's probe of one SNI: resolve it over DoH, then
-// run one real TLS handshake against the address that answer produced —
-// precisely what the engine will dial on the next connect. A failed
-// resolve is reported as the row's error with the handshake skipped, so
-// the tab shows which half broke.
-func probePlanAPair(ctx context.Context, sni, manualIP string) SNIPairResult {
-	res := SNIPairResult{SNI: sni}
-	ip, err := normalizeManualSpoofIP(manualIP)
-	if err != nil {
-		res.Error = err.Error()
-		return res
-	}
-	if ip == "" {
-		ip, err = resolveA(ctx, sni)
-		if err != nil {
-			res.Error = err.Error()
-			return res
-		}
-	}
-	res.IP = ip
-	out := probeOnePair(ctx, ip, sni)
-	if out.OK && !isCloudflareIP(ip) {
-		origin := "resolved to"
-		if manualIP != "" {
-			origin = "manually set to"
-		}
-		out.Warning = fmt.Sprintf("%s %s, which is not a Cloudflare edge — the engine dials this address directly", origin, ip)
-	}
-	return out
-}
-
-// scanPlanA probes every checked SNI the way Plan A will actually
-// connect (resolve + handshake), one job per SNI, and stamps each entry
-// with the outcome plus the address it resolved to. The IP pool is never
-// read and never written: in Plan A the "IPs" card is a read-out of
-// these stamps, and the curated Plan B pool stays exactly as it was.
-func (a *App) scanPlanA(snis []string) ([]SNIPairResult, error) {
-	manualIP, err := normalizeManualSpoofIP(a.store.GetSettings().SNIConfig.ManualIP)
-	if err != nil {
-		return nil, err
-	}
-	clean := make([]string, 0, len(snis))
-	seen := map[string]bool{}
-	for _, s := range snis {
-		host := normalizeFakeSNI(s)
-		if host == "" || seen[host] {
-			continue
-		}
-		seen[host] = true
-		clean = append(clean, host)
-	}
-	if len(clean) == 0 {
-		return nil, fmt.Errorf("nothing to scan: plan A needs at least one SNI")
-	}
-	sniScanState.mu.Lock()
-	if sniScanState.running {
-		sniScanState.mu.Unlock()
-		return nil, fmt.Errorf("scan already running")
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	sniScanState.running = true
-	sniScanState.cancel = cancel
-	sniScanState.done = 0
-	sniScanState.total = len(clean)
-	sniScanState.last = ""
-	sniScanState.mu.Unlock()
-	defer func() {
-		sniScanState.mu.Lock()
-		sniScanState.running = false
-		sniScanState.cancel = nil
-		sniScanState.mu.Unlock()
-	}()
-
-	jobs := make(chan string)
-	results := make(chan SNIPairResult, len(clean))
-	var wg sync.WaitGroup
-	workers := 8
-	if len(clean) < workers {
-		workers = len(clean)
-	}
-	for w := 0; w < workers; w++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for host := range jobs {
-				r := probePlanAPair(ctx, host, manualIP)
-				results <- r
-				sniScanState.mu.Lock()
-				sniScanState.done++
-				sniScanState.last = r.IP + " / " + host
-				sniScanState.mu.Unlock()
-			}
-		}()
-	}
-	go func() {
-		defer close(jobs)
-		for _, host := range clean {
-			select {
-			case <-ctx.Done():
-				return
-			case jobs <- host:
-			}
-		}
-	}()
-	wg.Wait()
-	close(results)
-	out := make([]SNIPairResult, 0, len(clean))
-	bySNI := map[string]SNIPairResult{}
-	for r := range results {
-		out = append(out, r)
-		bySNI[r.SNI] = r
-	}
-	// Persist into the curated SNI list only. NEVER add or remove
-	// entries, and leave SNIIPs untouched (Plan B's pool).
-	now := time.Now().Format(time.RFC3339)
-	if err := a.store.UpdateSNI(func(s *Settings) {
-		for i := range s.SNISNIs {
-			r, ok := bySNI[s.SNISNIs[i].Host]
-			if !ok {
-				continue
-			}
-			s.SNISNIs[i].LastOK = r.OK
-			s.SNISNIs[i].LastMs = r.LatencyMs
-			s.SNISNIs[i].LastAt = now
-			s.SNISNIs[i].LastTLS = r.TLSVersion
-			// An empty IP means the resolve failed: drop the previous
-			// answer, it is no longer known-good.
-			s.SNISNIs[i].LastIP = r.IP
 		}
 	}); err != nil {
 		a.emitLog("gui", "error", fmt.Sprintf("SNI scan: save results failed: %v", err))

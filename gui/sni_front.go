@@ -19,7 +19,6 @@ package main
 //     same rewrite (chained setup). Domain addresses never rewrite.
 
 import (
-	"context"
 	"fmt"
 	"net"
 	"runtime"
@@ -226,9 +225,6 @@ func resolveSNITarget(p *Profile, settings Settings) (ip, sni string, port int, 
 	if p == nil {
 		return "", "", 0, fmt.Errorf("nil profile")
 	}
-	if spoofPlanA(settings) {
-		return resolvePlanATarget(p, settings)
-	}
 	if isLoopbackAddress(p.Address) {
 		// SNI: checked-entry pin wins, else the profile's own SNI
 		// (the link already carries sni=...&host=...).
@@ -285,51 +281,6 @@ func resolveSNITarget(p *Profile, settings Settings) (ip, sni string, port int, 
 	// resolved CF IP apply.
 	port = p.Port
 	if port < 1 || port > 65535 {
-		port = 443
-	}
-	return ip, sni, port, nil
-}
-
-// resolvePlanATarget is Plan A's target rule: the pinned decoy SNI (or
-// the profile's own SNI/Host with no pin) drives everything, and its
-// address comes from DoH — never from the curated IP pool and never from
-// the local resolver, which is the thing Plan A exists to bypass.
-//
-// The engine re-resolves on its own (RESOLVE_SNI); NekoGo resolves here
-// only so that (a) a SNI with no usable A record fails as a readable
-// Start error instead of a child process that dies after the startup
-// timeout, and (b) the ENDPOINTS entry the config still carries is the
-// honest current answer rather than a stale pool IP. The Cloudflare
-// range check that Plan B applies is deliberately NOT applied: in Plan A
-// the endpoint is whatever the SNI resolves to, and requiring Cloudflare
-// here would reject the whole point of the mode. Address usability (not
-// being a private/loopback answer) is enforced one layer down, in
-// resolveA, which is the same gate Plan B's picker applies.
-func resolvePlanATarget(p *Profile, settings Settings) (ip, sni string, port int, err error) {
-	sni = spoofPinSNI(&settings)
-	if sni == "" {
-		sni = normalizeFakeSNI(p.ServerName)
-	}
-	if sni == "" {
-		sni = normalizeFakeSNI(p.Host)
-	}
-	if sni == "" {
-		return "", "", 0, fmt.Errorf("plan A has nothing to resolve: check a decoy SNI in the SNI Spoofing tab, or set sni/host on profile %q", p.Name)
-	}
-	ip, err = normalizeManualSpoofIP(settings.SNIConfig.ManualIP)
-	if err != nil {
-		return "", "", 0, fmt.Errorf("plan A: %w", err)
-	}
-	if ip == "" {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*dohAttemptTimeout)
-		defer cancel()
-		ip, err = resolveA(ctx, sni)
-		if err != nil {
-			return "", "", 0, fmt.Errorf("plan A: %w (switch the SNI tab back to Plan B, or check a plain IP there)", err)
-		}
-	}
-	port = p.Port
-	if isLoopbackAddress(p.Address) || port < 1 || port > 65535 {
 		port = 443
 	}
 	return ip, sni, port, nil

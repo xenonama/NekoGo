@@ -217,22 +217,6 @@ func normalizeFakeSNI(s string) string {
 	return strings.Trim(s, ".")
 }
 
-func spoofPlanA(settings Settings) bool {
-	return strings.EqualFold(strings.TrimSpace(settings.SNIConfig.Plan), "A")
-}
-
-func normalizeManualSpoofIP(value string) (string, error) {
-	value = strings.TrimSpace(value)
-	if value == "" {
-		return "", nil
-	}
-	ip := net.ParseIP(value)
-	if ip == nil || ip.To4() == nil {
-		return "", fmt.Errorf("manualIp must be an IPv4 address")
-	}
-	return ip.To4().String(), nil
-}
-
 // spoofTransportEligible reports whether the engine can serve a
 // profile's transport. The engine is a TCP listener that forwards the
 // TLS stream after rewriting the ClientHello, so the classic ws shape,
@@ -400,13 +384,11 @@ func appendSeenIPAddrs(seen, add []net.IPAddr) []net.IPAddr {
 // unspecified address are never the real decoy host — they mean the
 // resolver was poisoned or a captive portal swallowed the lookup, and
 // dialing one hands the tunnel to the interceptor instead of failing.
-// Both address pickers share this predicate so Plan A's DoH path and
-// Plan B's resolver path cannot drift apart.
+// Both address pickers also share it: the OS-resolver path in Start and
+// the explicit DoH lookup behind the SNI tab's "Ping & use" action.
 //
-// It is a var for the same reason dohServersOverride is: a hermetic test
-// can only ever dial loopback, so the Plan A scan tests must be able to
-// answer with a local address and still reach the code they exercise. No
-// production path changes it.
+// It is a var so a hermetic test can answer with a local address and
+// still reach the code it exercises. No production path changes it.
 var spoofEndpointUsable = publiclyDialableV4
 
 func publiclyDialableV4(v4 net.IP) bool {
@@ -589,6 +571,10 @@ func activeSNISNIs(in []SNISNI) []SNISNI {
 // buildSpoofConfigJSON renders the exact engine config schema
 // (CORE_REPORT.md section 3). Option keys with zero/empty values are
 // omitted so the engine default applies. MODE is always "SNI Only".
+// The engine dials the ENDPOINTS pool (checked IPs, health-ordered) and
+// rotates the FAKE_SNIS pool (checked decoys) — there is no Plan A/B
+// switch: a per-row "Ping & use" action in the SNI tab resolves and pins
+// an exact IP instead.
 func buildSpoofConfigJSON(profile *Profile, settings Settings, listenPort int, endpointIP string, endpointPort int, fakeSNI string) ([]byte, error) {
 	if endpointPort < 1 || endpointPort > 65535 {
 		return nil, fmt.Errorf("spoof endpoint port must be 1..65535 (got %d)", endpointPort)
@@ -605,20 +591,6 @@ func buildSpoofConfigJSON(profile *Profile, settings Settings, listenPort int, e
 		"ENDPOINTS":   buildSpoofEndpoints(endpointIP, endpointPort, settings),
 		"FAKE_SNIS":   buildSpoofSNIs(fakeSNI, settings),
 		"MODE":        "SNI Only",
-	}
-	if spoofPlanA(settings) {
-		manualIP, err := normalizeManualSpoofIP(settings.SNIConfig.ManualIP)
-		if err != nil {
-			return nil, err
-		}
-		if manualIP != "" {
-			cfg["ENDPOINTS"] = []map[string]any{{"ip": manualIP, "port": endpointPort}}
-			cfg["CONNECT_OVERRIDE"] = manualIP
-		} else {
-			// ENDPOINTS stays in the document because the core reads its
-			// port even though DoH supplies every dial address.
-			cfg["RESOLVE_SNI"] = true
-		}
 	}
 	sc := settings.SNIConfig
 	if strings.TrimSpace(sc.Method) != "" {

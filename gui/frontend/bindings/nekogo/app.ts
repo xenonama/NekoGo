@@ -999,6 +999,31 @@ export function SpoofGetStatus(): $CancellablePromise<$models.SpoofStatus> {
 }
 
 /**
+ * SpoofPingAndUseIP probes one IP row against the pinned decoy SNI with a
+ * real TLS handshake. On success it stamps the row, checks it and makes
+ * it the primary IP (SNISelectedIP). On failure it only stamps the failed
+ * scan, leaving the current primary untouched.
+ */
+export function SpoofPingAndUseIP(rawIP: string): $CancellablePromise<$models.SNIPairResult> {
+    return $Call.ByID(3809495759, rawIP).then(($result: any) => {
+        return $$createType36($result);
+    });
+}
+
+/**
+ * SpoofPingAndUseSNI resolves a decoy SNI over DoH, probes the returned
+ * address with a real TLS handshake and, when it passes, adds/updates
+ * that IP in the pool and makes it the primary endpoint together with
+ * the SNI. A resolve or handshake failure is reported on the row and
+ * never changes the current selection.
+ */
+export function SpoofPingAndUseSNI(rawHost: string): $CancellablePromise<$models.SNIPairResult> {
+    return $Call.ByID(1280706470, rawHost).then(($result: any) => {
+        return $$createType36($result);
+    });
+}
+
+/**
  * SpoofSetConfig validates and persists the engine options. Empty
  * values select the engine's current defaults; other zero values are
  * omitted from the generated config.

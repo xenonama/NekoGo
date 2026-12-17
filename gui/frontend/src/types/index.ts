@@ -432,11 +432,11 @@ export interface Settings {
   sniSelectedIp?: string
   /** Loopback-profile decoy SNI override. */
   sniSelectedSni?: string
-  /** Plan B endpoint pool (mirrors gui SNIIP). Under Plan A the tab shows
-   *  the derived addresses instead, and this list stays saved untouched. */
+  /** Curated endpoint pool (mirrors gui SNIIP): the checked IPs are
+   *  handed to the engine, best-scanned first. */
   sniIps?: SNIIP[]
-  /** Curated decoy-SNI list (mirrors gui SNISNI). Under Plan A these are
-   *  the endpoints: each checked host is resolved over DoH and dialed. */
+  /** Curated decoy-SNI list (mirrors gui SNISNI): checked hosts rotate
+   *  as the per-connection fake ClientHello. */
   sniSnis?: SNISNI[]
   /** Persisted Aether scan results (mirrors gui Settings). */
   aetherScanResults?: AetherScanResult[]
@@ -678,13 +678,6 @@ export interface SNIConfig {
   fakeDelay?: number
   seqOverlap?: number
   paddingSize?: number
-  /** SNI tab mode: "A" resolves each decoy SNI over DoH and dials that
-   *  (the IP list becomes a read-out); "B" (or absent) dials the curated
-   *  IP pool — the historical behaviour. Backend normalizes "" to "B". */
-  plan?: string
-  /** Plan A endpoint override. Empty uses DoH; an IPv4 disables DoH and
-   *  is dialed for every checked decoy SNI. */
-  manualIp?: string
 }
 
 export interface SNIIP {
@@ -707,9 +700,6 @@ export interface SNISNI {
   lastMs?: number
   lastAt?: string
   lastTls?: string
-  /** Plan A's read-out: the address the last DoH resolve of this host
-   *  returned (empty until a Plan A scan runs; Plan B never writes it). */
-  lastIp?: string
   /** Checked in the SNI tab = handed to the spoof engine. Absent/null
    *  = active (legacy configs); explicit false = the user unchecked
    *  it. null mirrors the Go *bool binding. */
@@ -781,9 +771,6 @@ export interface SNIPairResult {
   latencyMs: number
   tlsVersion?: string
   error?: string
-  /** Plan A only: the handshake passed but the resolved address is not
-   *  Cloudflare-fronted, so a Cloudflare-hosted profile cannot ride it. */
-  warning?: string
 }
 
 export interface SNIScanStatus {

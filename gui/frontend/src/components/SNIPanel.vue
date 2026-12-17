@@ -1,15 +1,15 @@
-<!-- SNI Spoofing tab: status + mode + engine options + IP list +
+<!-- SNI Spoofing tab: status + Psiphon chain + engine options + IP list +
      decoy-SNI list + live stats + engine logs for the sni-spoof core.
      All state comes from the backend (SpoofGetStatus/Stats/Config):
      Stop never flips an optimistic flag — every click round-trips and the
      card re-renders from the next poll. Starting happens through Connect
      (Home / Proxies) for the selected profile; the Psiphon chain button
      below is the only start path this tab owns.
-     The Mode card picks where the engine gets its connect endpoint:
-     Plan B dials the curated IP list. Plan A resolves each decoy SNI over
-     DoH, or dials one manually entered IPv4 with DoH disabled. Every card
-     below renders from the saved plan; under Plan A the IPs card is a
-     read-only endpoint read-out. -->
+     The engine always dials the checked IPs and rotates the checked decoy
+     SNIs. Every row has a "Ping & use" button: an IP is probed against the
+     pinned SNI and, when it passes, selected as the primary IP; an SNI is
+     resolved over DoH, probed, and its IP is added to the pool and pinned
+     as the primary endpoint together with the SNI. -->
 <template>
   <div class="nb-card nb-page">
     <h3>SNI Spoofing</h3>
@@ -45,10 +45,10 @@
       </span>
     </div>
     <div class="sni-status-grid">
-      <div class="sni-status-k">{{ planIsA ? (manualPlanA ? 'Manual IP' : 'Resolved IP') : 'Pinned IP' }}</div>
+      <div class="sni-status-k">Pinned IP</div>
       <div class="sni-status-v">
-        <span class="mono">{{ planIsA ? resolvedIp || '—' : selectedIp || '—' }}</span>
-        <span class="sni-status-sub" :class="planIsA ? resolvedIpCls : pinIp.cls">{{ planIsA ? resolvedIpText : pinIp.text }}</span>
+        <span class="mono">{{ selectedIp || '—' }}</span>
+        <span class="sni-status-sub" :class="pinIp.cls">{{ pinIp.text }}</span>
       </div>
       <div class="sni-status-k">Pinned SNI</div>
       <div class="sni-status-v">
@@ -71,80 +71,7 @@
     </div>
   </div>
 
-  <!-- 2. Mode: where the engine gets its connect endpoint. Applying a
-         mode writes the whole engine option set (the last loaded
-         snapshot + the new plan), so the two buttons are one click and
-         take effect on the next Connect — the running engine keeps the
-         mode it started with. -->
-  <div class="nb-card nb-page">
-    <h3>Mode <span class="sni-count">Plan {{ savedPlan }} active</span></h3>
-    <div class="toolbar">
-      <button
-        class="nb-act"
-        :class="{ 'nb-act--primary': !planIsA }"
-        :disabled="busy || planApplying"
-        title="Dial the checked IPs below and present the checked decoy SNIs — the historical behaviour"
-        @click="applyPlan('B')"
-      >
-        <Icon name="globe" :size="14" />Plan B — dial the IPs
-      </button>
-      <button
-        class="nb-act"
-        :class="{ 'nb-act--primary': planIsA }"
-        :disabled="busy || planApplying"
-        title="Resolve checked decoy SNIs over DoH, or dial one manual IPv4 with DoH disabled"
-        @click="applyPlan('A')"
-      >
-        <Icon name="search" :size="14" />Plan A — SNI endpoint
-      </button>
-      <span v-if="planApplying" class="muted">Applying…</span>
-      <span v-else-if="planIsA && status.running" class="muted">The running engine keeps its current endpoint mode until you reconnect.</span>
-    </div>
-    <p class="muted">
-      <template v-if="planIsA && manualPlanA">
-        Plan A is using the manual endpoint <span class="mono">{{ manualIpConfigured }}</span> for every checked decoy SNI.
-        Automatic SNI resolution is off: Connect and scans make no DoH request. Clear the address to restore DoH.
-        Your Plan B IP list stays saved and is used again when you switch back.
-      </template>
-      <template v-else-if="planIsA">
-        Plan A is active: the engine looks each checked decoy SNI up over DoH (Cloudflare 1.1.1.1, pinned so a local
-        resolver cannot steer the answer) and connects to the address it gets. Enter an IPv4 below to disable DoH and
-        use that address for every checked SNI instead. The “IPs” card is a read-out; your Plan B list stays saved.
-        Plan A needs outbound DNS-over-HTTPS — on a network that blocks it, Connect reports which SNI could not be resolved.
-      </template>
-      <template v-else>
-        Plan B is active: the engine dials the checked IPs below (best-scanned first) and presents the checked decoy
-        SNIs as the fake ClientHello. Switch to Plan A to resolve the SNIs or enter one manual endpoint IPv4.
-      </template>
-    </p>
-    <template v-if="planIsA">
-      <div class="form-grid sni-manual-grid">
-        <label for="sni-plan-a-manual-ip">Manual endpoint IPv4</label>
-        <input
-          id="sni-plan-a-manual-ip"
-          v-model="draft.manualIp"
-          class="mono"
-          type="text"
-          inputmode="decimal"
-          autocomplete="off"
-          spellcheck="false"
-          placeholder="Empty = automatic DoH"
-          :disabled="busy || planApplying"
-        />
-        <span v-if="manualIpProblem" class="latency-bad sni-manual-error">{{ manualIpProblem }}</span>
-      </div>
-      <div class="toolbar" style="padding: 10px 0 0">
-        <button class="nb-act nb-act--ghost nb-act--sm" :disabled="busy || planApplying || !draft.manualIp" @click="draft.manualIp = ''">
-          <Icon name="refresh" :size="12" />Use automatic DoH
-        </button>
-        <span v-if="cfgSaving" class="muted">Saving…</span>
-        <span v-else-if="cfgError" class="latency-bad">{{ cfgError }}</span>
-      </div>
-      <p class="muted">The manual IP replaces the endpoint for every checked decoy SNI and takes effect on the next Connect. Only IPv4 addresses are accepted.</p>
-    </template>
-  </div>
-
-  <!-- 3. Psiphon chain -->
+  <!-- 2. Psiphon chain -->
   <div class="nb-card nb-page">
     <h3>Psiphon chain</h3>
     <label class="sni-chain-row">
@@ -208,56 +135,51 @@
     </div>
   </div>
 
-  <!-- 5. IPs: Plan B's editable endpoint pool; Plan A's read-only endpoint read-out. -->
+  <!-- 4. IPs: the editable endpoint pool the engine dials. -->
   <SniListCard
     title="IPs"
     :hint="ipHint"
     :rows="ipRows"
-    :primary-key="ipPrimaryKey"
-    :readonly="planIsA"
+    :primary-key="selectedIp"
     check-title="Check to hand this IP to the engine (star = primary)"
     :scan-title="ipScanTitle"
-    :can-scan="planIsA || !!selectedSni"
+    :can-scan="!!selectedSni"
     :scanning="scanning"
     :scanning-key="scanningKey"
+    :pinging="pinging"
+    :pinging-key="pingingKey"
+    :can-ping="!!selectedSni"
+    :ping-title="ipPingTitle"
     placeholder="1.2.3.4 or a batch"
     search-placeholder="Filter IPs"
     add-label="+ Add IP(s)"
-    :empty-text="planIsA ? (manualPlanA ? 'No decoy SNIs checked — the manual IP needs an SNI to present.' : 'Nothing resolved yet — scan a decoy SNI and the address Plan A dials shows up here.') : 'No IPs yet — add one above.'"
+    empty-text="No IPs yet — add one above."
     remove-failed-title="Remove scanned-failing IPs (the primary entry is kept)"
     :busy="busy"
     @toggle="toggleIp"
     @set-checked="setIpsChecked"
     @make-primary="makeIpPrimary"
     @scan="scanIp"
+    @ping-use="pingUseIp"
     @remove="removeIp"
     @remove-failed="removeFailedIps"
     @add-bulk="addIps"
   >
     <template #toolbar>
-      <button
-        v-if="planIsA"
-        class="nb-act nb-act--accent"
-        :disabled="busy || scanning || checkedSniCount === 0"
-        :title="rescanTitle"
-        @click="scanCheckedSnis"
-      >
-        <Icon name="search" :size="14" />{{ manualPlanA ? 'Probe checked' : 'Re-resolve' }} ({{ checkedSniCount }})
-      </button>
-      <button v-else class="nb-act nb-act--accent" :disabled="busy || scanning || !selectedSni || checkedIpCount === 0" :title="scanCheckedIpsTitle" @click="scanCheckedIps">
+      <button class="nb-act nb-act--accent" :disabled="busy || scanning || pinging || !selectedSni || checkedIpCount === 0" :title="scanCheckedIpsTitle" @click="scanCheckedIps">
         <Icon name="search" :size="14" />Scan checked ({{ checkedIpCount }})
       </button>
       <button v-if="scanning" class="nb-act nb-act--warn" title="Abort the running probe" @click="cancelScan">
         <Icon name="x" :size="14" />Cancel scan
       </button>
       <span v-if="scanning" class="muted">probe {{ scanDone }}/{{ scanTotal }}</span>
-      <button v-if="!planIsA" class="nb-act nb-act--ghost" :disabled="busy || scanning" title="Restore the curated IPs + decoy SNIs (keeps scan results for kept entries)" @click="resetLists">
+      <button class="nb-act nb-act--ghost" :disabled="busy || scanning || pinging" title="Restore the curated IPs + decoy SNIs (keeps scan results for kept entries)" @click="resetLists">
         <Icon name="refresh" :size="14" />Reset to defaults
       </button>
     </template>
   </SniListCard>
 
-  <!-- 6. Decoy SNIs: the rotation pool in Plan B, the endpoint source in automatic Plan A. -->
+  <!-- 5. Decoy SNIs: the per-connection rotation pool. -->
   <SniListCard
     title="Decoy SNIs"
     :hint="sniHint"
@@ -265,9 +187,13 @@
     :primary-key="selectedSni"
     check-title="Check to hand this SNI to the engine (star = primary)"
     :scan-title="sniScanTitle"
-    :can-scan="planIsA || !!selectedIp"
+    :can-scan="!!selectedIp"
     :scanning="scanning"
     :scanning-key="scanningKey"
+    :pinging="pinging"
+    :pinging-key="pingingKey"
+    :can-ping="true"
+    :ping-title="sniPingTitle"
     placeholder="example.com or a batch"
     search-placeholder="Filter SNIs"
     add-label="+ Add SNI(s)"
@@ -278,25 +204,26 @@
     @set-checked="setSnisChecked"
     @make-primary="makeSniPrimary"
     @scan="scanSni"
+    @ping-use="pingUseSni"
     @remove="removeSni"
     @remove-failed="removeFailedSnis"
     @add-bulk="addSnis"
   >
     <template #toolbar>
-      <button class="nb-act nb-act--accent" :disabled="busy || scanning || (!planIsA && !selectedIp) || checkedSniCount === 0" :title="scanCheckedSnisTitle" @click="scanCheckedSnis">
-        <Icon name="search" :size="14" />{{ planIsA ? (manualPlanA ? 'Probe checked' : 'Resolve + probe') : 'Scan checked' }} ({{ checkedSniCount }})
+      <button class="nb-act nb-act--accent" :disabled="busy || scanning || pinging || !selectedIp || checkedSniCount === 0" :title="scanCheckedSnisTitle" @click="scanCheckedSnis">
+        <Icon name="search" :size="14" />Scan checked ({{ checkedSniCount }})
       </button>
       <button v-if="scanning" class="nb-act nb-act--warn" title="Abort the running probe" @click="cancelScan">
         <Icon name="x" :size="14" />Cancel scan
       </button>
       <span v-if="scanning" class="muted">probe {{ scanDone }}/{{ scanTotal }}</span>
-      <button v-if="planIsA" class="nb-act nb-act--ghost" :disabled="busy || scanning" title="Restore the curated IPs + decoy SNIs (keeps scan results for kept entries)" @click="resetLists">
+      <button class="nb-act nb-act--ghost" :disabled="busy || scanning || pinging" title="Restore the curated IPs + decoy SNIs (keeps scan results for kept entries)" @click="resetLists">
         <Icon name="refresh" :size="14" />Reset to defaults
       </button>
     </template>
   </SniListCard>
 
-  <!-- 7. Stats -->
+  <!-- 6. Stats -->
   <div class="nb-card nb-page">
     <h3>Stats</h3>
     <div class="toolbar sni-stats-toolbar">
@@ -331,7 +258,7 @@
     </template>
   </div>
 
-  <!-- 8. Logs -->
+  <!-- 7. Logs -->
   <div class="nb-card nb-page">
     <h3>Logs</h3>
     <div class="toolbar">
@@ -408,26 +335,11 @@ const quicOptions = withDefault(quics)
 const ipModeOptions = withDefault(ipmodes)
 
 const draft = reactive({
-  method: 'hello_split', fingerprint: 'legacy', quicMode: 'block', ipMode: 'ipv4', manualIp: '',
+  method: 'hello_split', fingerprint: 'legacy', quicMode: 'block', ipMode: 'ipv4',
   handshakeTimeout: '', maxConnections: '', fakeDelay: '', seqOverlap: '', paddingSize: '',
 })
 const cfgMsg = ref('')
 
-// --- SNI spoofing mode (Plan A / Plan B) ------------------------------
-// The plan decides where the engine gets its connect endpoint, so it is a
-// persisted engine option, not view state: every card below renders from
-// what is stored (the Mode buttons save on click). The settings store's
-// sniConfig is that stored value — the same struct SpoofGetConfig reads —
-// so there is only one source for which mode the tab shows.
-// cfgSnapshot is the saved engine option set, kept so a mode click can
-// re-send the other knobs untouched (a half-typed draft never rides along).
-const savedPlan = computed<'A' | 'B'>(() =>
-  String(settings.settings.sniConfig?.plan ?? '').toUpperCase() === 'A' ? 'A' : 'B',
-)
-const planIsA = computed(() => savedPlan.value === 'A')
-const manualIpConfigured = computed(() => String(settings.settings.sniConfig?.manualIp ?? '').trim())
-const manualPlanA = computed(() => planIsA.value && manualIpConfigured.value !== '')
-const planApplying = ref(false)
 const cfgSnapshot = ref<SNIConfig>({})
 
 const ipList = computed(() => settings.settings.sniIps ?? [])
@@ -469,8 +381,7 @@ const selectedSni = computed(() => {
 
 // Store entries -> list-card rows (scan line + health stamps for the
 // card's sort/filter; `index` stays the store position for removal).
-// Plan B's editable pool.
-const poolIpRows = computed<SniListRow[]>(() =>
+const ipRows = computed<SniListRow[]>(() =>
   ipList.value.map((e, index) => ({
     key: e.ip, index, label: e.ip,
     sub: scanText(e.lastOk, e.lastMs, e.lastAt, e.lastTls),
@@ -480,38 +391,15 @@ const poolIpRows = computed<SniListRow[]>(() =>
     primary: isChecked(e) && String(e.ip ?? '').trim() === selectedIp.value,
   })),
 )
-const derivedIpRows = computed<SniListRow[]>(() =>
-  sniList.value
-    .filter(isChecked)
-    .map((e) => {
-      const host = normSni(e.host)
-      const ip = manualIpConfigured.value || String(e.lastIp ?? '').trim()
-      const origin = manualPlanA.value ? 'manual endpoint' : `from ${host}`
-      return {
-        key: String(e.host ?? ''), index: -1, label: ip || 'not resolved yet',
-        sub: `${scanText(e.lastOk, e.lastMs, e.lastAt, e.lastTls)} · ${origin}`,
-        cls: scanClass(e.lastOk, e.lastAt),
-        ok: !!e.lastOk, ms: e.lastMs ?? 0, at: e.lastAt ?? '',
-        checked: true,
-        primary: host === selectedSni.value,
-      }
-    }),
-)
-const ipRows = computed(() => (planIsA.value ? derivedIpRows.value : poolIpRows.value))
-// In Plan A the same stamp line also names the address the host resolved
-// to, so one card shows both halves of the probe.
 const sniRows = computed<SniListRow[]>(() =>
-  sniList.value.map((e, index) => {
-    const ip = String(e.lastIp ?? '').trim()
-    return {
-      key: e.host, index, label: e.host,
-      sub: scanText(e.lastOk, e.lastMs, e.lastAt, e.lastTls) + (planIsA.value && ip ? ` · → ${manualIpConfigured.value || ip}` : ''),
-      cls: scanClass(e.lastOk, e.lastAt),
-      ok: !!e.lastOk, ms: e.lastMs ?? 0, at: e.lastAt ?? '',
-      checked: isChecked(e),
-      primary: isChecked(e) && normSni(e.host) === selectedSni.value,
-    }
-  }),
+  sniList.value.map((e, index) => ({
+    key: e.host, index, label: e.host,
+    sub: scanText(e.lastOk, e.lastMs, e.lastAt, e.lastTls),
+    cls: scanClass(e.lastOk, e.lastAt),
+    ok: !!e.lastOk, ms: e.lastMs ?? 0, at: e.lastAt ?? '',
+    checked: isChecked(e),
+    primary: isChecked(e) && normSni(e.host) === selectedSni.value,
+  })),
 )
 
 const spoofable = computed(() => profiles.profiles.filter((p) => p.core === 2))
@@ -606,16 +494,6 @@ const pinnedIpEntry = computed(() => ipList.value.find((e) => e.ip === selectedI
 const pinnedSniEntry = computed(() => sniList.value.find((e) => e.host === selectedSni.value))
 const pinIp = computed(() => pinHealth(pinnedIpEntry.value))
 const pinSni = computed(() => pinHealth(pinnedSniEntry.value))
-
-const resolvedIp = computed(() => manualIpConfigured.value || String(pinnedSniEntry.value?.lastIp ?? '').trim())
-const resolvedIpText = computed(() => {
-  if (manualPlanA.value) return 'manual endpoint — automatic DoH is off'
-  if (!selectedSni.value) return 'nothing checked to resolve'
-  return resolvedIp.value ? `resolved from ${selectedSni.value}` : 'not resolved yet — scan the SNI'
-})
-const resolvedIpCls = computed(() => (resolvedIp.value ? 'lat-ok' : 'lat-warn'))
-// The card's "Primary:" line names what the engine actually dials.
-const ipPrimaryKey = computed(() => (planIsA.value ? resolvedIp.value : selectedIp.value))
 
 const rateText = computed(() => {
   if (!stats.value) return '—'
@@ -813,12 +691,12 @@ async function startChain() {
 // card and said so only in the banner at the top of the page, which is
 // how "I pressed Save and nothing was saved" happened.
 type Knob =
-  | 'method' | 'fingerprint' | 'quicMode' | 'ipMode' | 'manualIp'
+  | 'method' | 'fingerprint' | 'quicMode' | 'ipMode'
   | 'handshakeTimeout' | 'maxConnections' | 'fakeDelay' | 'seqOverlap' | 'paddingSize'
 
 const selectKnobs = ['method', 'fingerprint', 'quicMode', 'ipMode'] as const
 const numberKnobs = ['handshakeTimeout', 'maxConnections', 'fakeDelay', 'seqOverlap', 'paddingSize'] as const
-const debouncedKnobs = [...numberKnobs, 'manualIp'] as const
+const debouncedKnobs = [...numberKnobs] as const
 
 // Mirrors the ranges App.SpoofSetConfig enforces (gui/app.go). Autosaving
 // makes them a UI concern: "1" is a half-typed "10", and sending it would
@@ -831,17 +709,6 @@ const knobRange: Partial<Record<Knob, [number, number]>> = {
   seqOverlap: [0, 16],
   paddingSize: [0, 128],
 }
-
-function manualIpValidation(value: unknown): string {
-  const raw = String(value ?? '').trim()
-  if (raw === '') return ''
-  const parts = raw.split('.')
-  if (parts.length !== 4 || parts.some((part) => !/^(0|[1-9]\d{0,2})$/.test(part) || Number(part) > 255)) {
-    return 'Manual IP must be an IPv4 address such as 104.21.0.1'
-  }
-  return ''
-}
-const manualIpProblem = computed(() => manualIpValidation(draft.manualIp))
 
 const cfgSaving = ref(false)
 const cfgError = ref('')
@@ -858,7 +725,6 @@ function knobWire(k: Knob): string | number | undefined {
 }
 
 function knobProblem(k: Knob): string {
-  if (k === 'manualIp') return manualIpProblem.value
   const range = knobRange[k]
   if (!range) return ''
   const raw = String(draft[k] ?? '').trim()
@@ -934,9 +800,8 @@ for (const k of debouncedKnobs) {
   })
 }
 
-// loadConfig pulls the persisted engine options: cfgSnapshot for the mode
-// buttons and the draft for the knobs above. (The active mode itself is
-// store-derived, and settings.load() refreshes it.)
+// loadConfig pulls the persisted engine options: cfgSnapshot for the
+// config queue and the draft for the knobs above.
 async function loadConfig() {
   const cfg = await backend.spoofGetConfig()
   cfgSnapshot.value = cfg
@@ -945,32 +810,11 @@ async function loadConfig() {
   draft.fingerprint = String(cfg.fingerprint ?? 'legacy')
   draft.quicMode = String(cfg.quicMode ?? 'block')
   draft.ipMode = String(cfg.ipMode ?? 'ipv4')
-  draft.manualIp = String(cfg.manualIp ?? '')
   draft.handshakeTimeout = cfg.handshakeTimeout?.toString() ?? ''
   draft.maxConnections = cfg.maxConnections?.toString() ?? ''
   draft.fakeDelay = cfg.fakeDelay?.toString() ?? ''
   draft.seqOverlap = cfg.seqOverlap?.toString() ?? ''
   draft.paddingSize = cfg.paddingSize?.toString() ?? ''
-}
-
-// The Mode card: one click, saved immediately. Everything but the plan is
-// re-sent exactly as loaded, so switching cannot commit half-typed knobs.
-// The running engine keeps the mode it started with — the config file is
-// only rewritten on Connect.
-async function applyPlan(p: 'A' | 'B') {
-  if (planApplying.value || p === savedPlan.value) return
-  planApplying.value = true
-  err.value = ''
-  msg.value = ''
-  try {
-    const next = await queueConfigSave({ plan: p })
-    msg.value = p === 'A'
-      ? (next?.manualIp
-        ? `Plan A active — the engine dials ${next.manualIp} with automatic DoH off.`
-        : 'Plan A active — the engine resolves the checked decoy SNIs and dials the answers.')
-      : 'Plan B active — the engine dials the checked IPs.'
-    if (status.value.running) msg.value += ' The running engine keeps its current mode until you reconnect.'
-  } catch (e) { err.value = String(e) } finally { planApplying.value = false }
 }
 
 async function persistLists() {
@@ -1110,14 +954,15 @@ async function removeFailedSnis() {
 }
 
 const scanning = ref(false)
-// Row key of the probe in flight — a bare IP (Plan B's pool) or a bare
-// host (SNI rows, and Plan A's derived IP rows, which are keyed by the
-// SNI they came from). Same values the cards put in `key`.
+// Row key of the scan in flight — a bare IP or host (same values the
+// cards put in `key`).
 const scanningKey = ref('')
+// Row key of a Ping & use probe in flight (same key shape).
+const pinging = ref(false)
+const pingingKey = ref('')
 
 // Live progress of the in-flight probe ("probe 3/12"), polled from the
-// backend status so it is always clear exactly which pairs run — the
-// engine fingerprint of the old "scan all" impression.
+// backend status so it is always clear exactly which pairs run.
 const scanKind = ref<'ip' | 'sni' | ''>('')
 const scanDone = ref(0)
 const scanTotal = ref(0)
@@ -1137,8 +982,7 @@ function startScanPoll(kind: 'ip' | 'sni') {
       scanTotal.value = s.total
       const [ip, sni] = String(s.last ?? '').split(' / ')
       // Row keys are bare (an IP or a host), so the in-flight row is
-      // found by value — the prefix the old code compared with never
-      // matched a key and the row never lit up.
+      // found by value.
       if (kind === 'ip' && ip) {
         const row = ipList.value.find((e) => String(e.ip ?? '').trim() === ip)
         if (row) scanningKey.value = String(row.ip ?? '').trim()
@@ -1156,87 +1000,61 @@ function stopScanPoll() {
 }
 
 const ipHint = computed(() => {
-  if (manualPlanA.value) {
-    return `Every checked decoy SNI uses the manual endpoint ${manualIpConfigured.value}; automatic DoH is off. This card is read-only and your Plan B IPs stay saved. Probe a row to test that SNI against the manual address.`
-  }
-  if (planIsA.value) {
-    return 'Plan A derives these addresses — each checked decoy SNI below is resolved over DoH and dialed, so this card is a read-out of those answers, not a pool. Nothing to edit here: your Plan B IPs stay saved and are used again when you switch back. Scan a row (or the SNI itself) to re-resolve and re-probe.'
-  }
-  const base = 'Checked IPs are handed to the engine (best-scanned first); click rows to check/uncheck, star one to make it the primary endpoint. Unchecked entries stay in the list but the engine never uses them.'
+  const base = 'Checked IPs are handed to the engine (best-scanned first); click rows to check/uncheck, star one to make it the primary endpoint. "Ping & use" probes a row against the pinned SNI and selects it as primary when it passes. Unchecked entries stay in the list but the engine never uses them.'
   if (!ipList.value.some(isChecked)) {
     return `${base} None checked — the engine falls back to the profile's own endpoint only.`
   }
   return base
 })
 const sniHint = computed(() => {
-  if (manualPlanA.value) {
-    return `Every checked SNI is presented as the decoy while the engine dials ${manualIpConfigured.value}; no DoH lookup is made. Unchecked entries stay in the list but the engine never uses them.`
-  }
-  if (planIsA.value) {
-    return 'Plan A: every checked SNI here is resolved over DoH and dialed, so the checked rows ARE the endpoint list (the starred one is the primary, and its port is the one used). Unchecked entries stay in the list but are never resolved.'
-  }
-  const base = 'Checked SNIs rotate as per-connection decoys; click rows to check/uncheck, star one to make it the primary. Unchecked entries stay in the list but the engine never uses them.'
+  const base = 'Checked SNIs rotate as per-connection decoys; click rows to check/uncheck, star one to make it the primary. "Ping & use" resolves a row over DoH, probes the address it returns, and adds/selects that IP as primary. Unchecked entries stay in the list but the engine never uses them.'
   if (!sniList.value.some(isChecked)) {
     return `${base} None checked — the engine uses the profile's own SNI only.`
   }
   return base
 })
 
-const ipScanTitle = computed(() => {
-  if (manualPlanA.value) return `Probe this row’s SNI against the manual endpoint ${manualIpConfigured.value} with a real TLS handshake`
-  if (planIsA.value) return 'Re-resolve this row’s SNI over DoH and probe the address it returns'
-  return selectedSni.value
+const ipScanTitle = computed(() =>
+  selectedSni.value
     ? `Probe this IP against the pinned SNI (${selectedSni.value}) with a real TLS handshake`
-    : 'Check a decoy SNI first — an IP probe needs a ServerName to dial'
-})
-const sniScanTitle = computed(() => {
-  if (manualPlanA.value) return `Probe this SNI against the manual endpoint ${manualIpConfigured.value} with a real TLS handshake`
-  if (planIsA.value) return 'Resolve this SNI over DoH and probe the address it returns with a real TLS handshake'
-  return selectedIp.value
+    : 'Check a decoy SNI first — an IP probe needs a ServerName to dial',
+)
+const ipPingTitle = computed(() =>
+  selectedSni.value
+    ? `Ping this IP against the pinned SNI (${selectedSni.value}) and, on success, select it as the primary IP`
+    : 'Check a decoy SNI first — a ping needs a ServerName to present',
+)
+const sniScanTitle = computed(() =>
+  selectedIp.value
     ? `Probe this SNI against the pinned IP (${selectedIp.value}) with a real TLS handshake`
-    : 'Check an IP first — an SNI probe needs an endpoint to dial'
-})
+    : 'Check an IP first — an SNI probe needs an endpoint to dial',
+)
+const sniPingTitle = 'Resolve this SNI over DoH, ping the address it returns, and on success add/select that IP as primary and use this SNI'
 const scanCheckedIpsTitle = computed(() =>
   selectedSni.value
     ? `Probe every checked IP against the pinned SNI (${selectedSni.value}) — one TLS handshake per IP`
     : 'Check a decoy SNI first — IP probes need a ServerName to dial',
 )
-const scanCheckedSnisTitle = computed(() => {
-  if (manualPlanA.value) return `Probe every checked SNI against the manual endpoint ${manualIpConfigured.value} — one TLS handshake per SNI, no DoH`
-  if (planIsA.value) return 'Resolve every checked SNI over DoH and probe the address each returns — one resolve + handshake per SNI'
-  return selectedIp.value
+const scanCheckedSnisTitle = computed(() =>
+  selectedIp.value
     ? `Probe the pinned IP (${selectedIp.value}) against every checked SNI — one TLS handshake per SNI`
-    : 'Check an IP first — SNI probes need an endpoint to dial'
-})
-const rescanTitle = computed(() =>
-  manualPlanA.value
-    ? `Probe every checked decoy SNI against the manual endpoint ${manualIpConfigured.value}`
-    : 'Re-run Plan A for every checked decoy SNI: resolve it over DoH, then probe the address it returned',
+    : 'Check an IP first — SNI probes need an endpoint to dial',
 )
 
 async function scanIp(key: string) {
-  // Plan A: the derived row's key is its SNI host.
-  if (planIsA.value) {
-    await scanPair([], [key], key, 'sni')
-    return
-  }
   const sni = selectedSni.value
   if (!sni) return
   await scanPair([key], [sni], key, 'ip')
 }
 
 async function scanSni(host: string) {
-  if (planIsA.value) {
-    await scanPair([], [host], host, 'sni')
-    return
-  }
   const ip = selectedIp.value
   if (!ip) return
   await scanPair([ip], [host], host, 'sni')
 }
 
-// "Scan checked (N)" / Plan A's "Re-resolve": the checked subset only —
-// in Plan B against the pinned counterpart, never the full matrix.
+// "Scan checked (N)": the checked subset only, against the pinned
+// counterpart — never the full matrix.
 async function scanCheckedIps() {
   const sni = selectedSni.value
   const ips = ipList.value.filter((e) => isChecked(e)).map((e) => String(e.ip ?? '').trim()).filter(Boolean)
@@ -1247,13 +1065,57 @@ async function scanCheckedIps() {
 async function scanCheckedSnis() {
   const snis = sniList.value.filter((e) => isChecked(e)).map((e) => normSni(e.host)).filter(Boolean)
   if (snis.length === 0) return
-  if (planIsA.value) {
-    await scanPair([], snis, '', 'sni')
-    return
-  }
   const ip = selectedIp.value
   if (!ip) return
   await scanPair([ip], snis, '', 'sni')
+}
+
+// Ping & use: one row at a time. The backend resolves (SNI rows only),
+// probes with a real TLS handshake and writes the selection; the store is
+// reloaded so the card shows the new primary and stamps.
+async function pingUseIp(ip: string) {
+  if (busy.value || scanning.value || pinging.value) return
+  pinging.value = true
+  pingingKey.value = ip
+  err.value = ''
+  msg.value = ''
+  try {
+    const r = await backend.pingUseSpoofIP(ip)
+    if (r.ok) {
+      msg.value = `Ping ${r.sni} @ ${r.ip}: OK${r.latencyMs ? ` · ${r.latencyMs} ms` : ''} — selected as the primary IP.`
+    } else {
+      msg.value = `Ping ${r.sni} @ ${r.ip}: failed${r.error ? ` — ${r.error}` : ''}.`
+    }
+    await settings.load()
+  } catch (e) {
+    err.value = String(e)
+  } finally {
+    pinging.value = false
+    pingingKey.value = ''
+  }
+}
+
+async function pingUseSni(host: string) {
+  if (busy.value || scanning.value || pinging.value) return
+  pinging.value = true
+  pingingKey.value = host
+  err.value = ''
+  msg.value = ''
+  try {
+    const r = await backend.pingUseSpoofSNI(host)
+    const target = `${r.sni} → ${r.ip || 'no address'}`
+    if (r.ok) {
+      msg.value = `Ping ${target}: OK${r.latencyMs ? ` · ${r.latencyMs} ms` : ''} — IP ${r.ip} added and selected as primary.`
+    } else {
+      msg.value = `Ping ${target}: failed${r.error ? ` — ${r.error}` : ''}.`
+    }
+    await settings.load()
+  } catch (e) {
+    err.value = String(e)
+  } finally {
+    pinging.value = false
+    pingingKey.value = ''
+  }
 }
 
 // One probe at a time (the backend rejects concurrent runs): flag the
@@ -1271,9 +1133,7 @@ async function scanPair(ips: string[], snis: string[], key: string, kind: 'ip' |
       const hit = r[0]
       const target = `${hit.sni} @ ${hit.ip}`
       if (hit.ok) {
-        // Plan A can pass the handshake and still flag the answer as
-        // non-Cloudflare — shown, not swallowed.
-        msg.value = `Scan ${target}: OK${hit.latencyMs ? ` · ${hit.latencyMs} ms` : ''}${hit.warning ? ` — ${hit.warning}` : ''}.`
+        msg.value = `Scan ${target}: OK${hit.latencyMs ? ` · ${hit.latencyMs} ms` : ''}.`
       } else {
         msg.value = `Scan ${target}: failed${hit.error ? ` — ${hit.error}` : ''}.`
       }
