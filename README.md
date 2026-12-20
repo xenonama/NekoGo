@@ -2,7 +2,7 @@
 
 A fork of NekoBox with a completely new GUI (Go + Wails3 + Vue 3).
 
-Current version: **1.0.0-beta.16**. See [CHANGELOG.md](CHANGELOG.md) for the
+Current version: **1.0.0-beta.17**. See [CHANGELOG.md](CHANGELOG.md) for the
 canonical, release-by-release notes (the section below is the long-form
 history kept from before that file existed).
 
@@ -111,6 +111,19 @@ replacing `source\`.
 
 The release workflow reads [CHANGELOG.md](CHANGELOG.md); the notes below are
 the earlier long-form history.
+
+### 1.0.0-beta.17
+
+- Exports (backup, Aether identity, selected profile) use the native Windows
+  save dialog and write directly; cancelling is a no-op.
+- Opt-in SNI auto-scan on connect and after a failed **Ping & use**, with
+  startup/network-change/daily scheduling, persisted toggles and run history.
+  Lists and pins are never invented, deleted or rewritten; when nothing passes
+  the existing selection stays.
+- One connection-state palette (idle slate, connecting amber, connected teal,
+  error rose) and one typography scale across the UI, with tabular figures for
+  live metrics.
+- Fullscreen/maximized windows no longer paint resize cursors on their edges.
 
 ### 1.0.0-beta.16
 

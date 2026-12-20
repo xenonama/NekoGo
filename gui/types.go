@@ -273,8 +273,11 @@ type ConnectionList struct {
 
 // Settings are global GUI settings persisted to config.json.
 type Settings struct {
-	Theme     string `json:"theme"`     // dark | light
-	MixedPort int    `json:"mixedPort"` // HTTP inbound port (SOCKS listens on MixedPort+1)
+	Theme string `json:"theme"` // dark | light
+	// ColoredText applies the high-contrast colored text palette
+	// (Settings -> Appearance). Frontend toggles the <html> class.
+	ColoredText bool `json:"coloredText"`
+	MixedPort   int  `json:"mixedPort"` // HTTP inbound port (SOCKS listens on MixedPort+1)
 	// InboundAddress is the listen address for local inbounds
 	// ("127.0.0.1" default; "0.0.0.0" shares on the LAN). Empty
 	// means loopback. Validated + normalized on save.
@@ -471,6 +474,30 @@ type Settings struct {
 	// of through the engine — e.g. a local 127.0.0.1 tunnel the user
 	// runs themselves.
 	SpoofEnabled *bool `json:"spoofEnabled,omitempty"`
+	// SNIAutoScanOnConnect enables the connect-time SNI auto scanner and
+	// the failed-ping fallback scan. On a CoreSpoof connect it first pings
+	// the checked entries the user configured — checked IPs against the
+	// selected/fallback SNI, checked SNIs against the selected/fallback IP,
+	// or both when both lists have checked entries. Only when that check
+	// fails does it scan the checked IP and decoy-SNI matrix and pin the
+	// fastest passing pair as the primary endpoint/SNI. A failed manual
+	// "Ping & use" row runs the same checked-matrix scan. Opt-in and
+	// default off: B7 was an auto-scan the user could not disable. It
+	// never adds or removes list entries, and when no pair passes the
+	// existing selection stays in force.
+	SNIAutoScanOnConnect bool `json:"sniAutoScanOnConnect,omitempty"`
+	// SNI auto-scan scheduler toggles, the Aether scan scheduler's SNI
+	// counterpart: run the checked IP x SNI scan after startup, when the
+	// local network changes, and once a day. Each run uses the one shared
+	// scanner slot, stamps the checked rows, pins the fastest passing
+	// pair and records SNIAutoScanHistory. Opt-in and default off.
+	SNIAutoScanOnStartup       bool `json:"sniAutoScanOnStartup,omitempty"`
+	SNIAutoScanOnNetworkChange bool `json:"sniAutoScanOnNetworkChange,omitempty"`
+	SNIAutoScanDaily           bool `json:"sniAutoScanDaily,omitempty"`
+	// SNIAutoScanHistory is the newest-first log of SNI auto-scan runs
+	// (scheduled, connect, failed-ping and manual), capped in the backend
+	// and carried over on save.
+	SNIAutoScanHistory []SNIAutoScanHistoryEntry `json:"sniAutoScanHistory,omitempty"`
 	// AetherPsiphon runs Psiphon on top of an Aether connect through the
 	// Aether core's own chain mode: Psiphon's servers are dialled
 	// through the tunnel, and the app keeps dialling the Psiphon
@@ -530,6 +557,13 @@ type Settings struct {
 	// spoofPinSNI).
 	SNISelectedIP  string `json:"sniSelectedIp,omitempty"`
 	SNISelectedSNI string `json:"sniSelectedSni,omitempty"`
+	// SNISelectionRev is the backend's monotonic revision for the pinned
+	// pair above. Backend writers (auto scanner, ping & use, reset) bump
+	// it whenever they change a pin. The frontend bumps it when the user
+	// changes a pin in the SNI tab; SaveSettings carries the live pins
+	// over when a posted snapshot has an older revision, so a stale
+	// settings save cannot clobber a pin the scanner just chose.
+	SNISelectionRev int64 `json:"sniSelectionRev,omitempty"`
 	// SNIIPs/SNISNIs are the user-curated Cloudflare IP and decoy-SNI
 	// lists shown in the SNI Spoofing tab. Scanner results persist
 	// here (LastOK/LastMs/LastAt/LastTLS); the scanner never adds or
@@ -669,6 +703,7 @@ const defaultConsoleLogLimit = 300
 func DefaultSettings() Settings {
 	return Settings{
 		Theme:          "dark",
+		ColoredText:    false,
 		MixedPort:      2080,
 		TunEnabled:     false,
 		TunStack:       tunStackDefault,
@@ -707,6 +742,12 @@ func DefaultSettings() Settings {
 		// SNI spoofing defaults to enabled; the toggle turns the engine
 		// off so SNI Spoofing profiles dial their own address.
 		SpoofEnabled: boolPtr(true),
+		// The connect-time auto scanner and its scheduler toggles are
+		// opt-in (B7 was an auto-scan that could not be turned off).
+		SNIAutoScanOnConnect:       false,
+		SNIAutoScanOnStartup:       false,
+		SNIAutoScanOnNetworkChange: false,
+		SNIAutoScanDaily:           false,
 		// The Reconnect button restarts every leg, which is what it did
 		// before the mode existed; the chain handoff is opt-in.
 		ReconnectMode:     reconnectRestart,

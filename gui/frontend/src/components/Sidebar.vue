@@ -23,7 +23,7 @@
         :class="{ active: modelValue === item.key }"
         @click="$emit('update:modelValue', item.key)"
       >
-        <img v-if="item.key === 'aether'" class="nb-aether-logo" :src="aetherLogo" width="20" height="20" alt="" draggable="false" />
+        <span v-if="item.key === 'aether'" class="nb-aether-logo" :style="aetherMask" aria-hidden="true" />
         <Icon v-else :name="item.icon" :size="20" />
         <span v-if="settings.settings.sidebarLabels !== false">{{ item.label }}</span>
       </button>
@@ -68,6 +68,14 @@ import aetherLogo from '../assets/aether_logo.png'
 import { useSettingsStore } from '../stores/settings'
 import { useProfilesStore } from '../stores/profiles'
 import { useConnectionStore } from '../stores/connection'
+
+// Tint the Aether logo through a CSS mask instead of a fixed filter: the
+// mask paints with currentColor, so the icon follows nav hover/active and
+// the colored-text palette exactly like the outline icons do.
+const aetherMask = {
+  WebkitMaskImage: `url(${aetherLogo})`,
+  maskImage: `url(${aetherLogo})`,
+}
 
 export type NavKey =
   | 'home'

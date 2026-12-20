@@ -95,7 +95,7 @@ import { useConnectionStore } from '../stores/connection'
 import { useSubscriptionsStore } from '../stores/subscriptions'
 import { useConfirmStore } from '../stores/confirm'
 import { configTargetProfile } from '../configTarget'
-import { syncThemeClass } from '../theme'
+import { syncColoredTextClass, syncThemeClass } from '../theme'
 import type { BackupBlob } from '../types'
 
 const profiles = useProfilesStore()
@@ -136,6 +136,7 @@ function pad(n: number): string {
 async function reloadStores() {
   await settings.load()
   syncThemeClass(settings.settings.theme)
+  syncColoredTextClass(settings.settings.coloredText === true)
   await profiles.load()
   try {
     await useSubscriptionsStore().load()
@@ -148,18 +149,14 @@ async function doExport() {
   busy.value = true
   toast.value = ''
   try {
-    const text = await backend.exportAllData()
     const d = new Date()
     const name = `NekoGo-backup-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.json`
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = name
-    document.body.appendChild(a)
-    a.click()
-    document.body.removeChild(a)
-    URL.revokeObjectURL(url)
-    say('export', `Exported to ${name}.`)
+    const path = await backend.saveAllData(name)
+    if (!path) {
+      say('export', 'Export cancelled.')
+      return
+    }
+    say('export', `Saved to ${path}.`)
   } catch (e) {
     say('export', String(e))
   } finally {

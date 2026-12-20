@@ -1572,6 +1572,46 @@ export class RefreshProgress {
 }
 
 /**
+ * SNIAutoScanHistoryEntry is one SNI auto-scan run record kept
+ * newest-first, the SNI counterpart of AetherScanHistoryEntry. Trigger is
+ * startup | network | daily | manual | connect | ping.
+ */
+export class SNIAutoScanHistoryEntry {
+    "at": string;
+    "trigger": string;
+    "ip"?: string;
+    "sni"?: string;
+    "latencyMs"?: number;
+    "probed"?: number;
+    "passed"?: number;
+    "ok": boolean;
+    "error"?: string;
+
+    /** Creates a new SNIAutoScanHistoryEntry instance. */
+    constructor($$source: Partial<SNIAutoScanHistoryEntry> = {}) {
+        if (!("at" in $$source)) {
+            this["at"] = "";
+        }
+        if (!("trigger" in $$source)) {
+            this["trigger"] = "";
+        }
+        if (!("ok" in $$source)) {
+            this["ok"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new SNIAutoScanHistoryEntry instance from a string or object.
+     */
+    static createFrom($$source: any = {}): SNIAutoScanHistoryEntry {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new SNIAutoScanHistoryEntry($$parsedSource as Partial<SNIAutoScanHistoryEntry>);
+    }
+}
+
+/**
  * SNIConfig mirrors the sni-spoof engine tuning knobs
  * (CORE_REPORT.md section 3). Every field is optional:
  * empty/zero means "omit, let the engine default apply".
@@ -1755,6 +1795,12 @@ export class Settings {
      * dark | light
      */
     "theme": string;
+
+    /**
+     * ColoredText applies the high-contrast colored text palette
+     * (Settings -> Appearance). Frontend toggles the <html> class.
+     */
+    "coloredText": boolean;
 
     /**
      * HTTP inbound port (SOCKS listens on MixedPort+1)
@@ -2130,6 +2176,39 @@ export class Settings {
     "spoofEnabled"?: boolean | null;
 
     /**
+     * SNIAutoScanOnConnect enables the connect-time SNI auto scanner and
+     * the failed-ping fallback scan. On a CoreSpoof connect it first pings
+     * the checked entries the user configured — checked IPs against the
+     * selected/fallback SNI, checked SNIs against the selected/fallback IP,
+     * or both when both lists have checked entries. Only when that check
+     * fails does it scan the checked IP and decoy-SNI matrix and pin the
+     * fastest passing pair as the primary endpoint/SNI. A failed manual
+     * "Ping & use" row runs the same checked-matrix scan. Opt-in and
+     * default off: B7 was an auto-scan the user could not disable. It
+     * never adds or removes list entries, and when no pair passes the
+     * existing selection stays in force.
+     */
+    "sniAutoScanOnConnect"?: boolean;
+
+    /**
+     * SNI auto-scan scheduler toggles, the Aether scan scheduler's SNI
+     * counterpart: run the checked IP x SNI scan after startup, when the
+     * local network changes, and once a day. Each run uses the one shared
+     * scanner slot, stamps the checked rows, pins the fastest passing
+     * pair and records SNIAutoScanHistory. Opt-in and default off.
+     */
+    "sniAutoScanOnStartup"?: boolean;
+    "sniAutoScanOnNetworkChange"?: boolean;
+    "sniAutoScanDaily"?: boolean;
+
+    /**
+     * SNIAutoScanHistory is the newest-first log of SNI auto-scan runs
+     * (scheduled, connect, failed-ping and manual), capped in the backend
+     * and carried over on save.
+     */
+    "sniAutoScanHistory"?: SNIAutoScanHistoryEntry[];
+
+    /**
      * AetherPsiphon runs Psiphon on top of an Aether connect through the
      * Aether core's own chain mode: Psiphon's servers are dialled
      * through the tunnel, and the app keeps dialling the Psiphon
@@ -2222,6 +2301,16 @@ export class Settings {
     "sniSelectedSni"?: string;
 
     /**
+     * SNISelectionRev is the backend's monotonic revision for the pinned
+     * pair above. Backend writers (auto scanner, ping & use, reset) bump
+     * it whenever they change a pin. The frontend bumps it when the user
+     * changes a pin in the SNI tab; SaveSettings carries the live pins
+     * over when a posted snapshot has an older revision, so a stale
+     * settings save cannot clobber a pin the scanner just chose.
+     */
+    "sniSelectionRev"?: number;
+
+    /**
      * SNIIPs/SNISNIs are the user-curated Cloudflare IP and decoy-SNI
      * lists shown in the SNI Spoofing tab. Scanner results persist
      * here (LastOK/LastMs/LastAt/LastTLS); the scanner never adds or
@@ -2294,6 +2383,9 @@ export class Settings {
         if (!("theme" in $$source)) {
             this["theme"] = "";
         }
+        if (!("coloredText" in $$source)) {
+            this["coloredText"] = false;
+        }
         if (!("mixedPort" in $$source)) {
             this["mixedPort"] = 0;
         }
@@ -2365,54 +2457,58 @@ export class Settings {
      * Creates a new Settings instance from a string or object.
      */
     static createFrom($$source: any = {}): Settings {
-        const $$createField21_0 = $$createType0;
-        const $$createField52_0 = $$createType25;
-        const $$createField57_0 = $$createType26;
-        const $$createField59_0 = $$createType0;
+        const $$createField22_0 = $$createType0;
+        const $$createField53_0 = $$createType25;
+        const $$createField58_0 = $$createType26;
         const $$createField60_0 = $$createType0;
-        const $$createField77_0 = $$createType27;
-        const $$createField80_0 = $$createType29;
-        const $$createField81_0 = $$createType31;
-        const $$createField82_0 = $$createType33;
-        const $$createField87_0 = $$createType35;
-        const $$createField88_0 = $$createType36;
-        const $$createField89_0 = $$createType0;
+        const $$createField61_0 = $$createType0;
+        const $$createField71_0 = $$createType28;
+        const $$createField83_0 = $$createType29;
+        const $$createField87_0 = $$createType31;
+        const $$createField88_0 = $$createType33;
+        const $$createField89_0 = $$createType35;
+        const $$createField94_0 = $$createType37;
+        const $$createField95_0 = $$createType38;
+        const $$createField96_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tunRouteExclude" in $$parsedSource) {
-            $$parsedSource["tunRouteExclude"] = $$createField21_0($$parsedSource["tunRouteExclude"]);
+            $$parsedSource["tunRouteExclude"] = $$createField22_0($$parsedSource["tunRouteExclude"]);
         }
         if ("subscriptions" in $$parsedSource) {
-            $$parsedSource["subscriptions"] = $$createField52_0($$parsedSource["subscriptions"]);
+            $$parsedSource["subscriptions"] = $$createField53_0($$parsedSource["subscriptions"]);
         }
         if ("coreOverrides" in $$parsedSource) {
-            $$parsedSource["coreOverrides"] = $$createField57_0($$parsedSource["coreOverrides"]);
+            $$parsedSource["coreOverrides"] = $$createField58_0($$parsedSource["coreOverrides"]);
         }
         if ("collapsedProxyGroups" in $$parsedSource) {
-            $$parsedSource["collapsedProxyGroups"] = $$createField59_0($$parsedSource["collapsedProxyGroups"]);
+            $$parsedSource["collapsedProxyGroups"] = $$createField60_0($$parsedSource["collapsedProxyGroups"]);
         }
         if ("proxyGroups" in $$parsedSource) {
-            $$parsedSource["proxyGroups"] = $$createField60_0($$parsedSource["proxyGroups"]);
+            $$parsedSource["proxyGroups"] = $$createField61_0($$parsedSource["proxyGroups"]);
+        }
+        if ("sniAutoScanHistory" in $$parsedSource) {
+            $$parsedSource["sniAutoScanHistory"] = $$createField71_0($$parsedSource["sniAutoScanHistory"]);
         }
         if ("sniConfig" in $$parsedSource) {
-            $$parsedSource["sniConfig"] = $$createField77_0($$parsedSource["sniConfig"]);
+            $$parsedSource["sniConfig"] = $$createField83_0($$parsedSource["sniConfig"]);
         }
         if ("sniIps" in $$parsedSource) {
-            $$parsedSource["sniIps"] = $$createField80_0($$parsedSource["sniIps"]);
+            $$parsedSource["sniIps"] = $$createField87_0($$parsedSource["sniIps"]);
         }
         if ("sniSnis" in $$parsedSource) {
-            $$parsedSource["sniSnis"] = $$createField81_0($$parsedSource["sniSnis"]);
+            $$parsedSource["sniSnis"] = $$createField88_0($$parsedSource["sniSnis"]);
         }
         if ("aetherScanResults" in $$parsedSource) {
-            $$parsedSource["aetherScanResults"] = $$createField82_0($$parsedSource["aetherScanResults"]);
+            $$parsedSource["aetherScanResults"] = $$createField89_0($$parsedSource["aetherScanResults"]);
         }
         if ("aetherScanHistory" in $$parsedSource) {
-            $$parsedSource["aetherScanHistory"] = $$createField87_0($$parsedSource["aetherScanHistory"]);
+            $$parsedSource["aetherScanHistory"] = $$createField94_0($$parsedSource["aetherScanHistory"]);
         }
         if ("aetherKeys" in $$parsedSource) {
-            $$parsedSource["aetherKeys"] = $$createField88_0($$parsedSource["aetherKeys"]);
+            $$parsedSource["aetherKeys"] = $$createField95_0($$parsedSource["aetherKeys"]);
         }
         if ("torBridgeSources" in $$parsedSource) {
-            $$parsedSource["torBridgeSources"] = $$createField89_0($$parsedSource["torBridgeSources"]);
+            $$parsedSource["torBridgeSources"] = $$createField96_0($$parsedSource["torBridgeSources"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }
@@ -2524,7 +2620,7 @@ export class SpoofPreview {
      */
     static createFrom($$source: any = {}): SpoofPreview {
         const $$createField4_0 = $$createType0;
-        const $$createField7_0 = $$createType37;
+        const $$createField7_0 = $$createType39;
         const $$createField14_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("argv" in $$parsedSource) {
@@ -2654,7 +2750,7 @@ export class SpoofStats {
      * Creates a new SpoofStats instance from a string or object.
      */
     static createFrom($$source: any = {}): SpoofStats {
-        const $$createField8_0 = $$createType39;
+        const $$createField8_0 = $$createType41;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("methods" in $$parsedSource) {
             $$parsedSource["methods"] = $$createField8_0($$parsedSource["methods"]);
@@ -2766,8 +2862,8 @@ export class Stats {
      * Creates a new Stats instance from a string or object.
      */
     static createFrom($$source: any = {}): Stats {
-        const $$createField2_0 = $$createType40;
-        const $$createField3_0 = $$createType40;
+        const $$createField2_0 = $$createType42;
+        const $$createField3_0 = $$createType42;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("uplinkByTag" in $$parsedSource) {
             $$parsedSource["uplinkByTag"] = $$createField2_0($$parsedSource["uplinkByTag"]);
@@ -2896,7 +2992,7 @@ export class TorBridgeRefreshResult {
      */
     static createFrom($$source: any = {}): TorBridgeRefreshResult {
         const $$createField5_0 = $$createType0;
-        const $$createField8_0 = $$createType42;
+        const $$createField8_0 = $$createType44;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("lines" in $$parsedSource) {
             $$parsedSource["lines"] = $$createField5_0($$parsedSource["lines"]);
@@ -3278,19 +3374,21 @@ const $$createType23 = $Create.Array($$createType22);
 const $$createType24 = Subscription.createFrom;
 const $$createType25 = $Create.Array($$createType24);
 const $$createType26 = $Create.Map($Create.Any, $Create.Any);
-const $$createType27 = SNIConfig.createFrom;
-const $$createType28 = SNIIP.createFrom;
-const $$createType29 = $Create.Array($$createType28);
-const $$createType30 = SNISNI.createFrom;
+const $$createType27 = SNIAutoScanHistoryEntry.createFrom;
+const $$createType28 = $Create.Array($$createType27);
+const $$createType29 = SNIConfig.createFrom;
+const $$createType30 = SNIIP.createFrom;
 const $$createType31 = $Create.Array($$createType30);
-const $$createType32 = AetherScanResult.createFrom;
+const $$createType32 = SNISNI.createFrom;
 const $$createType33 = $Create.Array($$createType32);
-const $$createType34 = AetherScanHistoryEntry.createFrom;
+const $$createType34 = AetherScanResult.createFrom;
 const $$createType35 = $Create.Array($$createType34);
-const $$createType36 = aetherKeysSettings.createFrom;
-const $$createType37 = $Create.Map($Create.Any, $Create.Any);
-const $$createType38 = SpoofRanked.createFrom;
-const $$createType39 = $Create.Array($$createType38);
-const $$createType40 = $Create.Map($Create.Any, $Create.Any);
-const $$createType41 = TorBridgeSourceResult.createFrom;
-const $$createType42 = $Create.Array($$createType41);
+const $$createType36 = AetherScanHistoryEntry.createFrom;
+const $$createType37 = $Create.Array($$createType36);
+const $$createType38 = aetherKeysSettings.createFrom;
+const $$createType39 = $Create.Map($Create.Any, $Create.Any);
+const $$createType40 = SpoofRanked.createFrom;
+const $$createType41 = $Create.Array($$createType40);
+const $$createType42 = $Create.Map($Create.Any, $Create.Any);
+const $$createType43 = TorBridgeSourceResult.createFrom;
+const $$createType44 = $Create.Array($$createType43);

@@ -71,7 +71,7 @@ export function AetherCommandPreview(p: $models.Profile): $CancellablePromise<st
 
 /**
  * AetherExportIdentity packages the WARP/Aether identity folder into a
- * passphrase-encrypted blob, base64-encoded for the frontend download.
+ * passphrase-encrypted blob, base64-encoded for transfer or saving.
  */
 export function AetherExportIdentity(passphrase: string): $CancellablePromise<string> {
     return $Call.ByID(3729107152, passphrase);
@@ -964,10 +964,37 @@ export function RuntimeInfo(): $CancellablePromise<{ [_ in string]?: string }> {
 }
 
 /**
+ * SNIAutoScanHistory returns the newest-first auto-scan run history.
+ */
+export function SNIAutoScanHistory(): $CancellablePromise<$models.SNIAutoScanHistoryEntry[]> {
+    return $Call.ByID(1244668551).then(($result: any) => {
+        return $$createType52($result);
+    });
+}
+
+/**
+ * SaveAetherIdentityAs encrypts the WARP/Aether identity folder and writes the
+ * base64 package to a destination the user chooses in the native save dialog.
+ * It returns the saved path, or "" if cancelled.
+ */
+export function SaveAetherIdentityAs(passphrase: string, suggestedName: string): $CancellablePromise<string> {
+    return $Call.ByID(388466771, passphrase, suggestedName);
+}
+
+/**
  * SaveAetherKeysSettings persists the WARP keys card's settings.
  */
 export function SaveAetherKeysSettings(s: $models.aetherKeysSettings): $CancellablePromise<void> {
     return $Call.ByID(220836196, s);
+}
+
+/**
+ * SaveAllDataAs builds the full backup JSON and writes it to a destination the
+ * user chooses in the native save dialog. It returns the saved path, or "" if
+ * cancelled. Settings and stored data are not modified.
+ */
+export function SaveAllDataAs(suggestedName: string): $CancellablePromise<string> {
+    return $Call.ByID(1738874743, suggestedName);
 }
 
 /**
@@ -987,6 +1014,15 @@ export function SaveSettings(s: $models.Settings): $CancellablePromise<void> {
 }
 
 /**
+ * SaveTextFile opens the native save dialog and writes the given text to the
+ * path the user picks. It returns the chosen path, or "" if the user cancels.
+ * Used for exporting selected profiles as JSON.
+ */
+export function SaveTextFile(suggestedName: string, content: string): $CancellablePromise<string> {
+    return $Call.ByID(523683609, suggestedName, content);
+}
+
+/**
  * ScanSNIPairs probes every (ip, sni) combination with real TLS
  * handshakes (bounded concurrency 8), then persists each outcome
  * into the matching settings.SNIIPs / settings.SNISNIs entries.
@@ -995,7 +1031,7 @@ export function SaveSettings(s: $models.Settings): $CancellablePromise<void> {
  */
 export function ScanSNIPairs(ips: string[], snis: string[]): $CancellablePromise<$models.SNIPairResult[]> {
     return $Call.ByID(2095776161, ips, snis).then(($result: any) => {
-        return $$createType52($result);
+        return $$createType54($result);
     });
 }
 
@@ -1004,7 +1040,7 @@ export function ScanSNIPairs(ips: string[], snis: string[]): $CancellablePromise
  */
 export function ScanSNIStatus(): $CancellablePromise<$models.SNIScanStatus> {
     return $Call.ByID(2720764494).then(($result: any) => {
-        return $$createType53($result);
+        return $$createType55($result);
     });
 }
 
@@ -1125,7 +1161,7 @@ export function Shutdown(): $CancellablePromise<void> {
 
 export function SpoofClearStats(): $CancellablePromise<$models.SpoofStats | null> {
     return $Call.ByID(2466882298).then(($result: any) => {
-        return $$createType55($result);
+        return $$createType57($result);
     });
 }
 
@@ -1134,7 +1170,7 @@ export function SpoofClearStats(): $CancellablePromise<$models.SpoofStats | null
  */
 export function SpoofGetConfig(): $CancellablePromise<$models.SNIConfig> {
     return $Call.ByID(2618895244).then(($result: any) => {
-        return $$createType56($result);
+        return $$createType58($result);
     });
 }
 
@@ -1157,7 +1193,7 @@ export function SpoofGetLogs(sinceID: number): $CancellablePromise<$models.LogEn
  */
 export function SpoofGetStats(): $CancellablePromise<$models.SpoofStats | null> {
     return $Call.ByID(640968337).then(($result: any) => {
-        return $$createType55($result);
+        return $$createType57($result);
     });
 }
 
@@ -1170,7 +1206,7 @@ export function SpoofGetStats(): $CancellablePromise<$models.SpoofStats | null> 
  */
 export function SpoofGetStatus(): $CancellablePromise<$models.SpoofStatus> {
     return $Call.ByID(243433356).then(($result: any) => {
-        return $$createType57($result);
+        return $$createType59($result);
     });
 }
 
@@ -1182,7 +1218,7 @@ export function SpoofGetStatus(): $CancellablePromise<$models.SpoofStatus> {
  */
 export function SpoofPingAndUseIP(rawIP: string): $CancellablePromise<$models.SNIPairResult> {
     return $Call.ByID(3809495759, rawIP).then(($result: any) => {
-        return $$createType51($result);
+        return $$createType53($result);
     });
 }
 
@@ -1195,7 +1231,7 @@ export function SpoofPingAndUseIP(rawIP: string): $CancellablePromise<$models.SN
  */
 export function SpoofPingAndUseSNI(rawHost: string): $CancellablePromise<$models.SNIPairResult> {
     return $Call.ByID(1280706470, rawHost).then(($result: any) => {
-        return $$createType51($result);
+        return $$createType53($result);
     });
 }
 
@@ -1205,7 +1241,7 @@ export function SpoofPingAndUseSNI(rawHost: string): $CancellablePromise<$models
  */
 export function SpoofPreview(profileID: string): $CancellablePromise<$models.SpoofPreview> {
     return $Call.ByID(3172612186, profileID).then(($result: any) => {
-        return $$createType58($result);
+        return $$createType60($result);
     });
 }
 
@@ -1267,8 +1303,15 @@ export function StartAetherScheduler(): $CancellablePromise<void> {
  */
 export function StartIPTest(): $CancellablePromise<$models.IPTestResult | null> {
     return $Call.ByID(3352228422).then(($result: any) => {
-        return $$createType60($result);
+        return $$createType62($result);
     });
+}
+
+/**
+ * StartSNIScheduler starts the background scheduler loop once.
+ */
+export function StartSNIScheduler(): $CancellablePromise<void> {
+    return $Call.ByID(1343205314);
 }
 
 /**
@@ -1277,7 +1320,7 @@ export function StartIPTest(): $CancellablePromise<$models.IPTestResult | null> 
  */
 export function StartSpeedTest(): $CancellablePromise<$models.SpeedTestResult | null> {
     return $Call.ByID(4087771042).then(($result: any) => {
-        return $$createType62($result);
+        return $$createType64($result);
     });
 }
 
@@ -1290,7 +1333,7 @@ export function StartSpeedTest(): $CancellablePromise<$models.SpeedTestResult | 
  */
 export function StartURLTest(url: string, timeoutMs: number): $CancellablePromise<$models.URLTestResult | null> {
     return $Call.ByID(1003176084, url, timeoutMs).then(($result: any) => {
-        return $$createType64($result);
+        return $$createType66($result);
     });
 }
 
@@ -1300,7 +1343,7 @@ export function StartURLTest(url: string, timeoutMs: number): $CancellablePromis
  */
 export function Status(): $CancellablePromise<{ [_ in string]?: any }> {
     return $Call.ByID(2836613335).then(($result: any) => {
-        return $$createType65($result);
+        return $$createType67($result);
     });
 }
 
@@ -1309,6 +1352,13 @@ export function Status(): $CancellablePromise<{ [_ in string]?: any }> {
  */
 export function StopAetherScheduler(): $CancellablePromise<void> {
     return $Call.ByID(3837732841);
+}
+
+/**
+ * StopSNIScheduler stops the loop and waits for it to exit.
+ */
+export function StopSNIScheduler(): $CancellablePromise<void> {
+    return $Call.ByID(1498060964);
 }
 
 /**
@@ -1336,7 +1386,7 @@ export function StopTest(): $CancellablePromise<void> {
  */
 export function TestProfile(id: string, timeoutMs: number): $CancellablePromise<$models.TestResult | null> {
     return $Call.ByID(4060449302, id, timeoutMs).then(($result: any) => {
-        return $$createType67($result);
+        return $$createType69($result);
     });
 }
 
@@ -1348,7 +1398,7 @@ export function TestProfile(id: string, timeoutMs: number): $CancellablePromise<
  */
 export function TorBridgeRefresh(force: boolean): $CancellablePromise<$models.TorBridgeRefreshResult> {
     return $Call.ByID(4182932942, force).then(($result: any) => {
-        return $$createType68($result);
+        return $$createType70($result);
     });
 }
 
@@ -1358,7 +1408,7 @@ export function TorBridgeRefresh(force: boolean): $CancellablePromise<$models.To
  */
 export function TorBridgeStatus(): $CancellablePromise<$models.TorBridgeRefreshResult> {
     return $Call.ByID(1780052157).then(($result: any) => {
-        return $$createType68($result);
+        return $$createType70($result);
     });
 }
 
@@ -1387,7 +1437,7 @@ export function TrimMemoryNow(): $CancellablePromise<$models.MemoryStats> {
  */
 export function UpdateComponent(id: string): $CancellablePromise<$models.UpdatableComponent | null> {
     return $Call.ByID(3747493819, id).then(($result: any) => {
-        return $$createType69($result);
+        return $$createType71($result);
     });
 }
 
@@ -1423,7 +1473,7 @@ export function UpstreamSingBoxVersion(): $CancellablePromise<string> {
  */
 export function ValidateProfile(p: $models.Profile): $CancellablePromise<$models.ProfileValidation> {
     return $Call.ByID(1774677500, p).then(($result: any) => {
-        return $$createType70($result);
+        return $$createType72($result);
     });
 }
 
@@ -1497,23 +1547,25 @@ const $$createType47 = $Create.Nullable($$createType46);
 const $$createType48 = $models.RefreshProgress.createFrom;
 const $$createType49 = $models.ConfigRepairReport.createFrom;
 const $$createType50 = $Create.Map($Create.Any, $Create.Any);
-const $$createType51 = $models.SNIPairResult.createFrom;
+const $$createType51 = $models.SNIAutoScanHistoryEntry.createFrom;
 const $$createType52 = $Create.Array($$createType51);
-const $$createType53 = $models.SNIScanStatus.createFrom;
-const $$createType54 = $models.SpoofStats.createFrom;
-const $$createType55 = $Create.Nullable($$createType54);
-const $$createType56 = $models.SNIConfig.createFrom;
-const $$createType57 = $models.SpoofStatus.createFrom;
-const $$createType58 = $models.SpoofPreview.createFrom;
-const $$createType59 = $models.IPTestResult.createFrom;
-const $$createType60 = $Create.Nullable($$createType59);
-const $$createType61 = $models.SpeedTestResult.createFrom;
+const $$createType53 = $models.SNIPairResult.createFrom;
+const $$createType54 = $Create.Array($$createType53);
+const $$createType55 = $models.SNIScanStatus.createFrom;
+const $$createType56 = $models.SpoofStats.createFrom;
+const $$createType57 = $Create.Nullable($$createType56);
+const $$createType58 = $models.SNIConfig.createFrom;
+const $$createType59 = $models.SpoofStatus.createFrom;
+const $$createType60 = $models.SpoofPreview.createFrom;
+const $$createType61 = $models.IPTestResult.createFrom;
 const $$createType62 = $Create.Nullable($$createType61);
-const $$createType63 = $models.URLTestResult.createFrom;
+const $$createType63 = $models.SpeedTestResult.createFrom;
 const $$createType64 = $Create.Nullable($$createType63);
-const $$createType65 = $Create.Map($Create.Any, $Create.Any);
-const $$createType66 = $models.TestResult.createFrom;
-const $$createType67 = $Create.Nullable($$createType66);
-const $$createType68 = $models.TorBridgeRefreshResult.createFrom;
-const $$createType69 = $Create.Nullable($$createType18);
-const $$createType70 = $models.ProfileValidation.createFrom;
+const $$createType65 = $models.URLTestResult.createFrom;
+const $$createType66 = $Create.Nullable($$createType65);
+const $$createType67 = $Create.Map($Create.Any, $Create.Any);
+const $$createType68 = $models.TestResult.createFrom;
+const $$createType69 = $Create.Nullable($$createType68);
+const $$createType70 = $models.TorBridgeRefreshResult.createFrom;
+const $$createType71 = $Create.Nullable($$createType18);
+const $$createType72 = $models.ProfileValidation.createFrom;

@@ -13,7 +13,7 @@
 <template>
   <div class="nb-card nb-page">
     <h3>SNI Spoofing</h3>
-    <p class="muted">Routes trojan/vless through the built-in sni-spoof core (WinDivert fake-ClientHello injection). Requires admin + WinDivert (Windows only).</p>
+    <p class="muted">Requires admin + WinDivert (Windows only).</p>
     <div v-if="msg" class="muted">{{ msg }}</div>
     <div v-if="err" class="latency-bad">{{ err }}</div>
   </div>
@@ -34,7 +34,7 @@
         <span class="stg-title">
           <span class="nb-pill" :class="status.running ? 'is-on' : ''">{{ status.running ? 'Running' : 'Stopped' }}</span>
         </span>
-        <span v-if="status.running" class="stg-sub">Listening on 127.0.0.1:{{ status.listenPort }} ?· uptime {{ uptimeText }}</span>
+        <span v-if="status.running" class="stg-sub nb-num">Listening on 127.0.0.1:{{ status.listenPort }} ?· uptime {{ uptimeText }}</span>
         <span v-if="status.lastError" class="stg-sub latency-bad">{{ status.lastError }}</span>
         <span v-if="!status.running" class="stg-sub">Connect a spoof profile from Home or Proxies to run it.</span>
       </span>
@@ -71,10 +71,84 @@
     </div>
   </div>
 
+  <!-- Auto-scan controls + scheduler (Aether-style): the connect-time
+       check pings the checked IP/SNI entries that are configured and
+       scans the checked matrix on failure; the scheduler runs the
+       checked IP x decoy-SNI scan on the shared scanner slot at
+       startup, on a local network change and once a day.
+       Results are stamped into the two lists and the fastest passing pair
+       is pinned; lists are never modified. -->
+  <div class="nb-card nb-page">
+    <h3>Auto-scan scheduler</h3>
+    <p class="muted">
+      Runs the checked IPs x checked decoy SNIs scan on the shared probe slot, stamps the rows,
+      and pins the fastest passing pair. The history below is persisted newest-first.
+    </p>
+    <div class="sni-sched">
+      <label class="sni-sched-row">
+        <input v-model="autoScanOn" type="checkbox" :disabled="busy" @change="saveAutoScan" />
+        <span>On connect, ping checked IPs / SNIs (whichever are configured) and scan for a working pair when they fail (also after a failed Ping &amp; use)</span>
+      </label>
+      <label class="sni-sched-row">
+        <input
+          type="checkbox"
+          :checked="!!settings.settings.sniAutoScanOnStartup"
+          :disabled="schedSaving"
+          @change="setScheduler('sniAutoScanOnStartup', ($event.target as HTMLInputElement).checked)"
+        />
+        <span>Scan once after startup</span>
+      </label>
+      <label class="sni-sched-row">
+        <input
+          type="checkbox"
+          :checked="!!settings.settings.sniAutoScanOnNetworkChange"
+          :disabled="schedSaving"
+          @change="setScheduler('sniAutoScanOnNetworkChange', ($event.target as HTMLInputElement).checked)"
+        />
+        <span>Scan when the network changes</span>
+      </label>
+      <label class="sni-sched-row">
+        <input
+          type="checkbox"
+          :checked="!!settings.settings.sniAutoScanDaily"
+          :disabled="schedSaving"
+          @change="setScheduler('sniAutoScanDaily', ($event.target as HTMLInputElement).checked)"
+        />
+        <span>Scan once a day</span>
+      </label>
+    </div>
+    <div v-if="autoScanMsg" class="muted" style="margin-top: 8px">{{ autoScanMsg }}</div>
+    <div v-if="schedMsg" class="muted" style="margin-top: 8px">{{ schedMsg }}</div>
+    <div v-if="scanInfo.running && !scanning" class="toolbar" style="padding: 8px 0 0">
+      <span class="muted nb-num">
+        {{ scanInfo.total > 0 ? `Auto-scan running: ${scanInfo.done}/${scanInfo.total}` : 'Auto-scan running...' }}
+        <template v-if="scanInfo.last"> ({{ scanInfo.last }})</template>
+      </span>
+      <button class="nb-act nb-act--warn nb-act--sm" title="Abort the running auto scan" @click="cancelScan">Cancel scan</button>
+    </div>
+    <template v-if="sniHistory.length > 0">
+      <div class="toolbar" style="padding: 12px 0 0">
+        <strong>Scan history</strong>
+        <span class="muted nb-num">{{ sniHistory.length }} runs</span>
+      </div>
+      <div
+        v-for="(h, i) in sniHistory.slice(0, 8)"
+        :key="`${h.at}-${i}`"
+        class="sni-sched-hist"
+      >
+        <span class="muted nb-num">{{ fmtTime(h.at) }}</span>
+        <span class="sni-chip" :class="h.ok ? 'info' : 'error'">{{ h.trigger }}</span>
+        <span v-if="h.ip || h.sni" class="mono">{{ h.ip || '?' }} / {{ h.sni || '?' }}</span>
+        <span v-if="h.latencyMs" class="muted nb-num">{{ h.latencyMs }} ms</span>
+        <span v-if="h.probed" class="muted nb-num">{{ h.passed ?? 0 }}/{{ h.probed }} passed</span>
+        <span v-if="h.error" class="latency-bad">{{ h.error }}</span>
+      </div>
+    </template>
+  </div>
+
   <!-- Routing dry-run: renders the exact engine config + argv without spawning. -->
   <div class="nb-card nb-page">
     <h3>Routing dry-run</h3>
-    <p class="muted">Resolves the target, picks the decoy and renders the exact engine argv and config without writing a file or starting anything.</p>
     <div class="toolbar">
       <PickSelect
         v-if="previewOptions.length > 0"
@@ -119,18 +193,6 @@
       <input v-model="chainOn" type="checkbox" :disabled="busy" @change="saveChain" />
       <span>Run Psiphon after SNI spoofing</span>
     </label>
-    <p class="muted">
-      On: connecting a spoof profile builds <span class="mono">TUN → Psiphon → SNI-spoofed tunnel → your VPN server</span>.
-      Psiphon exits from its own network while every connection it makes rides the spoofed tunnel.
-      The chain always runs in TUN mode, so NekoGo leaves the OS proxy off for these connects;
-      a plain spoof connection keeps using the OS proxy (Settings → Connection → System proxy on connect).
-      “Xray for SNI spoofing·? in Settings applies to plain spoof connects only — the chain always runs on
-      sing-box, whose TUN inbound is what feeds it. This is not the Aether tab's Psiphon chain, which rides
-      the Aether tunnel instead.
-      Tor is the other exit chain this leg can run — the Chain tab (advanced mode) picks between them, and
-      turning Psiphon on here replaces it.
-      This applies to <strong>Connect</strong> (Home / Proxies) — the SNI tab no longer starts the engine on its own.
-    </p>
     <div v-if="status.chain" class="muted">
       Chain active — {{ status.chainDriver === 'tor' ? 'Tor' : 'Psiphon' }} listening on
       <span class="mono">127.0.0.1:{{ status.chainPort }}</span>.
@@ -153,7 +215,7 @@
          its value settles (number boxes wait for the typing to stop). -->
   <div class="nb-card nb-page">
     <h3>Engine options</h3>
-    <p class="muted">Empty = engine default. Changes save themselves.</p>
+    <p class="muted">Empty = engine default. Changes save automatically.</p>
     <div class="form-grid">
       <label>Method</label>
       <PickSelect v-model="draft.method" icon="wrench" title="Bypass method" aria-label="Bypass method" quiet neutral="" :options="methodOptions" />
@@ -185,7 +247,7 @@
     check-title="Check to hand this IP to the engine (star = primary)"
     :scan-title="ipScanTitle"
     :can-scan="!!selectedSni"
-    :scanning="scanning"
+    :scanning="scanActive"
     :scanning-key="scanningKey"
     :pinging="pinging"
     :pinging-key="pingingKey"
@@ -207,14 +269,14 @@
     @add-bulk="addIps"
   >
     <template #toolbar>
-      <button class="nb-act nb-act--accent" :disabled="busy || scanning || pinging || !selectedSni || checkedIpCount === 0" :title="scanCheckedIpsTitle" @click="scanCheckedIps">
+      <button class="nb-act nb-act--accent" :disabled="busy || scanActive || pinging || !selectedSni || checkedIpCount === 0" :title="scanCheckedIpsTitle" @click="scanCheckedIps">
         <Icon name="search" :size="14" />Scan checked ({{ checkedIpCount }})
       </button>
-      <button v-if="scanning" class="nb-act nb-act--warn" title="Abort the running probe" @click="cancelScan">
+      <button v-if="scanActive" class="nb-act nb-act--warn" title="Abort the running scan" @click="cancelScan">
         <Icon name="x" :size="14" />Cancel scan
       </button>
-      <span v-if="scanning" class="muted">probe {{ scanDone }}/{{ scanTotal }}</span>
-      <button class="nb-act nb-act--ghost" :disabled="busy || scanning || pinging" title="Restore the curated IPs + decoy SNIs (keeps scan results for kept entries)" @click="resetLists">
+      <span v-if="scanActive" class="muted nb-num">probe {{ scanShownDone }}/{{ scanShownTotal }}</span>
+      <button class="nb-act nb-act--ghost" :disabled="busy || scanActive || pinging" title="Restore the curated IPs + decoy SNIs (keeps scan results for kept entries)" @click="resetLists">
         <Icon name="refresh" :size="14" />Reset to defaults
       </button>
     </template>
@@ -229,7 +291,7 @@
     check-title="Check to hand this SNI to the engine (star = primary)"
     :scan-title="sniScanTitle"
     :can-scan="!!selectedIp"
-    :scanning="scanning"
+    :scanning="scanActive"
     :scanning-key="scanningKey"
     :pinging="pinging"
     :pinging-key="pingingKey"
@@ -251,14 +313,14 @@
     @add-bulk="addSnis"
   >
     <template #toolbar>
-      <button class="nb-act nb-act--accent" :disabled="busy || scanning || pinging || !selectedIp || checkedSniCount === 0" :title="scanCheckedSnisTitle" @click="scanCheckedSnis">
+      <button class="nb-act nb-act--accent" :disabled="busy || scanActive || pinging || !selectedIp || checkedSniCount === 0" :title="scanCheckedSnisTitle" @click="scanCheckedSnis">
         <Icon name="search" :size="14" />Scan checked ({{ checkedSniCount }})
       </button>
-      <button v-if="scanning" class="nb-act nb-act--warn" title="Abort the running probe" @click="cancelScan">
+      <button v-if="scanActive" class="nb-act nb-act--warn" title="Abort the running scan" @click="cancelScan">
         <Icon name="x" :size="14" />Cancel scan
       </button>
-      <span v-if="scanning" class="muted">probe {{ scanDone }}/{{ scanTotal }}</span>
-      <button class="nb-act nb-act--ghost" :disabled="busy || scanning || pinging" title="Restore the curated IPs + decoy SNIs (keeps scan results for kept entries)" @click="resetLists">
+      <span v-if="scanActive" class="muted nb-num">probe {{ scanShownDone }}/{{ scanShownTotal }}</span>
+      <button class="nb-act nb-act--ghost" :disabled="busy || scanActive || pinging" title="Restore the curated IPs + decoy SNIs (keeps scan results for kept entries)" @click="resetLists">
         <Icon name="refresh" :size="14" />Reset to defaults
       </button>
     </template>
@@ -268,7 +330,6 @@
   <div class="nb-card nb-page">
     <h3>Stats</h3>
     <div class="toolbar sni-stats-toolbar">
-      <span class="muted">Clear resets the running engine’s counters and method rankings.</span>
       <span class="spacer" />
       <button class="nb-act nb-act--ghost" :disabled="busy || statsClearing || !status.running" @click="clearStats">
         <Icon name="trash" :size="14" />{{ statsClearing ? 'Clearing…' : 'Clear' }}
@@ -337,7 +398,7 @@ import { useSettingsStore } from '../stores/settings'
 import SniListCard from './SniListCard.vue'
 import Icon from './Icon.vue'
 import PickSelect from './PickSelect.vue'
-import type { LogEntry, Profile, SNIConfig, SNIIP, SNISNI, SniListRow, SpoofPreviewResult, SpoofRanked, SpoofStats, SpoofStatus } from '../types'
+import type { LogEntry, Profile, SNIAutoScanHistoryEntry, SNIConfig, SNIIP, SNISNI, SNIScanStatus, SniListRow, SpoofPreviewResult, SpoofRanked, SpoofStats, SpoofStatus } from '../types'
 
 const profiles = useProfilesStore()
 const settings = useSettingsStore()
@@ -348,6 +409,7 @@ const busy = ref(false)
 const statsClearing = ref(false)
 const status = ref<SpoofStatus>({ running: false, listenPort: 0, startedAt: '', uptime: 0, lastError: '', chain: false, chainPort: 0 })
 const stats = ref<SpoofStats | null>(null)
+const sniHistory = ref<SNIAutoScanHistoryEntry[]>([])
 const logs = ref<LogEntry[]>([])
 let logCursor = 0 // newest spoof/psiphon log ID seen (0 = from the start)
 const logFilter = ref('')
@@ -677,8 +739,15 @@ async function refresh() {
   refreshInFlight = true
   const generation = logGeneration
   try {
+    const wasRunning = status.value.running
     try {
       status.value = await backend.spoofGetStatus()
+      // The auto scanner can pin a new IP/SNI before the engine starts;
+      // reload the settings copy on the stopped -> running edge so the
+      // primary stars and scan stamps match what the backend persisted.
+      if (status.value.running && !wasRunning) {
+        try { await settings.load() } catch { /* best-effort */ }
+      }
     } catch (e) { err.value = String(e) }
     try {
       stats.value = await backend.spoofGetStats()
@@ -692,6 +761,20 @@ async function refresh() {
         logs.value = [...logs.value, ...chunk].slice(-1000)
       }
     } catch { /* logs are best-effort */ }
+    try { sniHistory.value = await backend.sniAutoScanHistory() } catch { /* history is best-effort */ }
+    // Background scans (scheduled, connect-time, failed ping) share the
+    // scanner slot with the manual buttons; mirror their live status so
+    // progress, cancellation and disabled states stay in sync.
+    const wasScanRunning = scanInfo.value.running
+    try {
+      const st = await backend.scanSNIStatus()
+      scanInfo.value = st
+      // A background scan can pin a new pair and stamp rows without the
+      // manual scanPair path reloading the store; refresh on completion.
+      if (wasScanRunning && !st.running) {
+        try { await settings.load() } catch { /* best-effort */ }
+      }
+    } catch { /* status is best-effort */ }
   } finally {
     refreshInFlight = false
   }
@@ -726,6 +809,49 @@ const chainOn = computed({
   get: () => !!settings.settings.spoofPsiphon,
   set: (v: boolean) => { settings.settings.spoofPsiphon = v },
 })
+
+// Opt-in connect-time SNI scan: persisted Settings flag read by Go on
+// every CoreSpoof Connect. Failure restores the checkbox so the UI never
+// shows a state disk did not keep.
+const autoScanMsg = ref('')
+const autoScanOn = computed({
+  get: () => !!settings.settings.sniAutoScanOnConnect,
+  set: (v: boolean) => { settings.settings.sniAutoScanOnConnect = v },
+})
+async function saveAutoScan() {
+  const next = autoScanOn.value
+  busy.value = true
+  err.value = ''
+  autoScanMsg.value = ''
+  try {
+    await settings.save()
+    autoScanMsg.value = next
+      ? 'Auto-scan on: Connect pings checked IPs and SNIs (whichever are configured), then scans the checked IP x SNI matrix when they fail. A failed Ping & use does the same.'
+      : 'Auto-scan disabled.'
+  } catch (e) {
+    autoScanOn.value = !next
+    err.value = String(e)
+  } finally { busy.value = false }
+}
+
+type SNISchedulerField = 'sniAutoScanOnStartup' | 'sniAutoScanOnNetworkChange' | 'sniAutoScanDaily'
+const schedSaving = ref(false)
+const schedMsg = ref('')
+async function setScheduler(field: SNISchedulerField, value: boolean) {
+  if (schedSaving.value) return
+  const prev = !!settings.settings[field]
+  settings.settings[field] = value
+  schedSaving.value = true
+  err.value = ''
+  schedMsg.value = ''
+  try {
+    await settings.save()
+    schedMsg.value = value ? 'Scheduled auto-scan enabled.' : 'Scheduled auto-scan disabled.'
+  } catch (e) {
+    settings.settings[field] = prev
+    err.value = String(e)
+  } finally { schedSaving.value = false }
+}
 
 async function saveChain() {
   busy.value = true
@@ -916,6 +1042,14 @@ async function persistLists() {
   } catch (e) { err.value = String(e) } finally { busy.value = false }
 }
 
+// Pin changes here are intentional user edits: bump the backend pin
+// revision so SaveSettings accepts them. Without the bump a snapshot that
+// predates a connect-time auto scan (or a failed-ping fallback scan)
+// would keep the older revision and the backend would discard these pins.
+function bumpSniSelectionRev() {
+  settings.settings.sniSelectionRev = Number(settings.settings.sniSelectionRev ?? 0) + 1
+}
+
 // Bulk paste: dedupe against the store (and within the batch), then a
 // single persist — pasting hundreds of IPs costs one settings save.
 // Manual entries arrive checked (the common case: the user pasted
@@ -932,6 +1066,7 @@ async function addIps(values: string[]) {
   if (fresh.length === 0) { msg.value = 'Nothing added (all duplicates).'; return }
   settings.settings.sniIps = [...(settings.settings.sniIps ?? []), ...fresh]
   settings.settings.sniSelectedIp = selectedIp.value
+  bumpSniSelectionRev()
   await persistLists()
   msg.value = `Added ${fresh.length} IP(s).`
 }
@@ -939,6 +1074,7 @@ async function addIps(values: string[]) {
 async function removeIp(i: number) {
   settings.settings.sniIps = (settings.settings.sniIps ?? []).filter((_, j) => j !== i)
   settings.settings.sniSelectedIp = selectedIp.value
+  bumpSniSelectionRev()
   await persistLists()
 }
 
@@ -950,6 +1086,7 @@ async function toggleIp(ip: string) {
   if (!e) return
   e.selected = e.selected === false
   settings.settings.sniSelectedIp = selectedIp.value
+  bumpSniSelectionRev()
   await persistLists()
 }
 
@@ -963,6 +1100,7 @@ async function removeFailedIps() {
   if (removed === 0) return
   settings.settings.sniIps = kept
   settings.settings.sniSelectedIp = selectedIp.value
+  bumpSniSelectionRev()
   await persistLists()
   msg.value = `Removed ${removed} failing IP(s)${pinned ? ' (primary entry kept)' : ''}.`
 }
@@ -979,6 +1117,7 @@ async function addSnis(values: string[]) {
   if (fresh.length === 0) { msg.value = 'Nothing added (all duplicates).'; return }
   settings.settings.sniSnis = [...(settings.settings.sniSnis ?? []), ...fresh]
   settings.settings.sniSelectedSni = selectedSni.value
+  bumpSniSelectionRev()
   await persistLists()
   msg.value = `Added ${fresh.length} SNI(s).`
 }
@@ -986,6 +1125,7 @@ async function addSnis(values: string[]) {
 async function removeSni(i: number) {
   settings.settings.sniSnis = (settings.settings.sniSnis ?? []).filter((_, j) => j !== i)
   settings.settings.sniSelectedSni = selectedSni.value
+  bumpSniSelectionRev()
   await persistLists()
 }
 
@@ -995,6 +1135,7 @@ async function toggleSni(host: string) {
   if (!e) return
   e.selected = e.selected === false
   settings.settings.sniSelectedSni = selectedSni.value
+  bumpSniSelectionRev()
   await persistLists()
 }
 
@@ -1005,12 +1146,14 @@ async function setIpsChecked(keys: string[], checked: boolean) {
   const set = new Set(keys)
   for (const e of ipList.value) if (set.has(e.ip)) e.selected = checked
   settings.settings.sniSelectedIp = selectedIp.value
+  bumpSniSelectionRev()
   await persistLists()
 }
 async function setSnisChecked(keys: string[], checked: boolean) {
   const set = new Set(keys)
   for (const e of sniList.value) if (set.has(e.host)) e.selected = checked
   settings.settings.sniSelectedSni = selectedSni.value
+  bumpSniSelectionRev()
   await persistLists()
 }
 
@@ -1022,6 +1165,7 @@ async function makeIpPrimary(ip: string) {
   if (!e) return
   e.selected = true
   settings.settings.sniSelectedIp = String(e.ip ?? '').trim()
+  bumpSniSelectionRev()
   await persistLists()
 }
 async function makeSniPrimary(host: string) {
@@ -1029,6 +1173,7 @@ async function makeSniPrimary(host: string) {
   if (!e) return
   e.selected = true
   settings.settings.sniSelectedSni = normSni(e.host)
+  bumpSniSelectionRev()
   await persistLists()
 }
 
@@ -1040,6 +1185,7 @@ async function removeFailedSnis() {
   if (removed === 0) return
   settings.settings.sniSnis = kept
   settings.settings.sniSelectedSni = selectedSni.value
+  bumpSniSelectionRev()
   await persistLists()
   msg.value = `Removed ${removed} failing SNI(s)${pinned ? ' (primary entry kept)' : ''}.`
 }
@@ -1052,8 +1198,15 @@ const scanningKey = ref('')
 const pinging = ref(false)
 const pingingKey = ref('')
 
-// Live progress of the in-flight probe ("probe 3/12"), polled from the
-// backend status so it is always clear exactly which pairs run.
+// The shared scanner slot can also be held by a scheduled/connect-time
+// auto scan (see sni_scheduler.go / sni_autoscan.go). Poll the backend's
+// live status from refresh() so background progress, cancellation and the
+// disabled state of the manual controls match the one slot.
+const scanInfo = ref<SNIScanStatus>({ running: false, done: 0, total: 0 })
+const scanActive = computed(() => scanning.value || scanInfo.value.running)
+const scanShownDone = computed(() => (scanning.value ? scanDone.value : scanInfo.value.done))
+const scanShownTotal = computed(() => (scanning.value ? scanTotal.value : scanInfo.value.total))
+
 const scanKind = ref<'ip' | 'sni' | ''>('')
 const scanDone = ref(0)
 const scanTotal = ref(0)
@@ -1091,18 +1244,16 @@ function stopScanPoll() {
 }
 
 const ipHint = computed(() => {
-  const base = 'Checked IPs are handed to the engine (best-scanned first); click rows to check/uncheck, star one to make it the primary endpoint. "Ping & use" probes a row against the pinned SNI and selects it as primary when it passes. Unchecked entries stay in the list but the engine never uses them.'
   if (!ipList.value.some(isChecked)) {
-    return `${base} None checked — the engine falls back to the profile's own endpoint only.`
+    return 'No IPs checked — the engine uses the profile endpoint.'
   }
-  return base
+  return 'Checked IPs feed the engine; star one as primary.'
 })
 const sniHint = computed(() => {
-  const base = 'Checked SNIs rotate as per-connection decoys; click rows to check/uncheck, star one to make it the primary. "Ping & use" resolves a row over DoH, probes the address it returns, and adds/selects that IP as primary. Unchecked entries stay in the list but the engine never uses them.'
   if (!sniList.value.some(isChecked)) {
-    return `${base} None checked — the engine uses the profile's own SNI only.`
+    return 'No SNIs checked — the engine uses the profile SNI.'
   }
-  return base
+  return 'Checked SNIs rotate as decoys; star one as primary.'
 })
 
 const ipScanTitle = computed(() =>
@@ -1165,7 +1316,7 @@ async function scanCheckedSnis() {
 // probes with a real TLS handshake and writes the selection; the store is
 // reloaded so the card shows the new primary and stamps.
 async function pingUseIp(ip: string) {
-  if (busy.value || scanning.value || pinging.value) return
+  if (busy.value || scanActive.value || pinging.value) return
   pinging.value = true
   pingingKey.value = ip
   err.value = ''
@@ -1187,7 +1338,7 @@ async function pingUseIp(ip: string) {
 }
 
 async function pingUseSni(host: string) {
-  if (busy.value || scanning.value || pinging.value) return
+  if (busy.value || scanActive.value || pinging.value) return
   pinging.value = true
   pingingKey.value = host
   err.value = ''
@@ -1305,8 +1456,11 @@ onUnmounted(() => {
 </script>
 
 <style scoped>
+.sni-sched { display: flex; flex-direction: column; gap: 2px; }
+.sni-sched-row { display: flex; align-items: center; gap: 8px; font-size: var(--fs-md); font-weight: 400; padding: 3px 0; cursor: pointer; }
+.sni-sched-hist { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 4px 0; border-top: 1px solid var(--border); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .sni-preview-block { margin-top: 10px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-.sni-preview-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; background: var(--bg); border-bottom: 1px solid var(--border); font-size: 12px; font-weight: 600; }
-.sni-preview pre { margin: 0; padding: 10px; max-height: 240px; overflow: auto; font-size: 12px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.sni-preview-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; background: var(--bg); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); font-weight: 600; }
+.sni-preview pre { margin: 0; padding: 10px; max-height: 240px; overflow: auto; font-size: var(--fs-sm); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
 

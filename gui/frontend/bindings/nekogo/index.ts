@@ -42,6 +42,7 @@ export {
     ProfileValidation,
     ProxyPorts,
     RefreshProgress,
+    SNIAutoScanHistoryEntry,
     SNIConfig,
     SNIIP,
     SNIPairResult,

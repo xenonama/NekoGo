@@ -5,11 +5,6 @@
 <template>
   <div class="nb-card nb-page">
     <h3>Aether</h3>
-    <p class="muted">
-      Runs the Aether engine next to sing-box (like PattNG): the profile dials its internal SOCKS
-      listener. Scan asks aether.exe for a WARP endpoint; the result stays editable and is saved
-      with the profile. A missing WARP key is registered on the first scan or connection.
-    </p>
     <div class="form-grid">
       <label>Profile</label>
       <PickSelect
@@ -33,7 +28,7 @@
           <button v-if="scanning" class="nb-act nb-act--warn" @click="cancelScan">
             <Icon name="x" :size="14" />Cancel
           </button>
-          <span v-if="scanning" class="muted">{{ scanStatusText }}</span>
+          <span v-if="scanning" class="muted nb-num">{{ scanStatusText }}</span>
         </div>
       </template>
       <p v-else class="muted">
@@ -64,25 +59,12 @@
           <span>Run Psiphon after the Aether tunnel</span>
         </label>
       </div>
-      <p class="muted">
-        Aether → Psiphon, not the SNI spoofing → Psiphon chain from that tab: this one uses the Aether
-        core's own chain mode, so <span class="mono">Aether tunnel → Psiphon → internet</span> — Psiphon's
-        servers are dialled through the tunnel and NekoGo keeps dialling Psiphon's local listener.
-        Connect waits until the chain carries real traffic before the transport starts.
-        A profile that sets its own Psiphon mode above keeps it. Applies on the next Connect.
-        Tor is the other exit chain this leg can run — the Chain tab (advanced mode) picks between them,
-        and turning Psiphon on here replaces it.
-      </p>
     </div>
 
     <div class="nb-card" style="margin-top: 14px">
       <div class="toolbar" style="padding: 0">
         <strong>Scan scheduler</strong>
       </div>
-      <p class="muted">
-        Runs the same endpoint scan on its own schedule. Scheduled scans never interrupt a live
-        Aether tunnel; results are ranked by health and latency.
-      </p>
       <div class="aether-sched">
         <label class="aether-check">
           <input type="checkbox" :checked="!!settings.settings.aetherScanOnStartup" @change="setScheduler('aetherScanOnStartup', ($event.target as HTMLInputElement).checked)" />
@@ -108,7 +90,7 @@
     <div class="nb-card" style="margin-top: 14px">
       <div class="toolbar" style="padding: 0">
         <strong>Scan results</strong>
-        <span v-if="scanning" class="muted">{{ scanStatusText }}</span>
+        <span v-if="scanning" class="muted nb-num">{{ scanStatusText }}</span>
         <span v-else-if="aether.scanStatus.lastError" class="latency-bad">{{ aether.scanStatus.lastError }}</span>
         <button
           class="nb-act nb-act--ghost"
@@ -120,9 +102,6 @@
       </div>
       <div v-if="aether.scanResults.length === 0" class="muted">No endpoints scanned yet.</div>
       <div v-else>
-        <p v-if="aether.rankedResults.length" class="muted">
-          Ranked by health and latency; #1 is the best endpoint.
-        </p>
         <div
           v-for="(r, i) in rankedView"
           :key="`${r.rank ?? i}-${r.endpoint || r.outer || r.host || ''}`"
@@ -131,7 +110,7 @@
         >
           <span class="sni-chip" :class="r.error ? 'error' : 'info'">#{{ r.rank || i + 1 }}</span>
           <span class="mono">{{ resultLabel(r) }}</span>
-          <span class="muted">{{ resultMeta(r) }}</span>
+          <span class="muted nb-num">{{ resultMeta(r) }}</span>
           <span v-if="r.error" class="latency-bad">{{ r.error }}</span>
           <button class="nb-act nb-act--sm" :disabled="saving || scanning || originalIndex(r) < 0" @click="saveResult(originalIndex(r))">
             <Icon name="plus" :size="13" />Add as config
@@ -141,7 +120,7 @@
       <template v-if="aether.scanHistory.length">
         <div class="toolbar" style="padding: 10px 0 0">
           <strong>Scan history</strong>
-          <span class="muted">{{ aether.scanHistory.length }} runs</span>
+          <span class="muted nb-num">{{ aether.scanHistory.length }} runs</span>
         </div>
         <div
           v-for="(h, i) in aether.scanHistory.slice(0, 8)"
@@ -149,10 +128,10 @@
           class="toolbar"
           style="padding: 4px 0; border-top: 1px solid var(--border)"
         >
-          <span class="muted">{{ fmtTime(h.at) }}</span>
+          <span class="muted nb-num">{{ fmtTime(h.at) }}</span>
           <span class="sni-chip" :class="h.ok ? 'info' : 'error'">{{ h.trigger }}</span>
           <span class="mono">{{ h.endpoint || '—' }}</span>
-          <span v-if="h.latencyMs" class="muted">{{ h.latencyMs }} ms</span>
+          <span v-if="h.latencyMs" class="muted nb-num">{{ h.latencyMs }} ms</span>
           <span v-if="h.error" class="latency-bad">{{ h.error }}</span>
         </div>
       </template>
@@ -161,7 +140,7 @@
     <div class="nb-card" style="margin-top: 14px">
       <div class="toolbar" style="padding: 0">
         <strong>Aether log</strong>
-        <span class="muted">{{ aether.scanLogs.length }} lines</span>
+        <span class="muted nb-num">{{ aether.scanLogs.length }} lines</span>
         <button class="nb-act nb-act--ghost" :disabled="aether.scanLogs.length === 0" @click="aether.clearLogs()">
           <Icon name="trash" :size="14" />Clear log
         </button>
@@ -431,6 +410,6 @@ async function save(connect: boolean) {
 .aether-sched { display: flex; flex-direction: column; gap: 2px; }
 .aether-check {
   display: flex; align-items: center; gap: 8px;
-  font-size: 13px; font-weight: 400; padding: 3px 0; cursor: pointer;
+  font-size: var(--fs-md); font-weight: 400; padding: 3px 0; cursor: pointer;
 }
 </style>

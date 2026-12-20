@@ -3,7 +3,7 @@
 <template>
   <div class="nb-card nb-inspector">
     <div class="nb-chart-head">
-      <span class="muted">Connections ({{ rows.length }})</span>
+      <span class="muted nb-num">Connections ({{ rows.length }})</span>
       <button class="nb-icon-btn" title="Refresh" :disabled="loading" @click="load">
         <Icon name="refresh" :size="15" />
       </button>

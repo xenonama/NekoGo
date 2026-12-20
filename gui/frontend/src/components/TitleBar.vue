@@ -51,17 +51,40 @@ import { onMounted, onUnmounted, ref } from 'vue'
 import { Events, Window } from '@wailsio/runtime'
 import appIcon from '../assets/app.png'
 
-// Drives the maximise/restore glyph. Read from the window rather than
-// flipped locally: the user can also maximise with Win+Up, a snap layout
-// or a caption double-click, none of which go through toggleMaximise().
+// Drives the maximise/restore glyph and locks edge resizing in states where
+// the window cannot actually be resized. Read from the window rather than
+// flipped locally: the user can also maximise/fullscreen with Win+Up,
+// Win+Shift+Enter, a snap layout or a caption double-click, none of which go
+// through toggleMaximise(). Wails's frontend runtime otherwise still paints
+// resize cursors at the edges while maximised/fullscreen even though no
+// resize can happen.
 const maximised = ref(false)
 
-async function syncMaximised() {
-  try {
-    maximised.value = await Window.IsMaximised()
-  } catch {
-    /* `vite dev` in a plain browser: no window to ask. */
-  }
+// Serialised so rapid state events cannot race older IsMaximised/IsFullscreen
+// answers over a newer state.
+let stateSync: Promise<void> = Promise.resolve()
+let resizeEnabled: boolean | null = null
+
+function syncWindowState(): Promise<void> {
+  stateSync = stateSync
+    .catch(() => {})
+    .then(async () => {
+      try {
+        const [isMaximised, isFullscreen] = await Promise.all([
+          Window.IsMaximised(),
+          Window.IsFullscreen(),
+        ])
+        maximised.value = isMaximised
+        const shouldResize = !isMaximised && !isFullscreen
+        if (resizeEnabled !== shouldResize) {
+          await Window.SetResizable(shouldResize)
+          resizeEnabled = shouldResize
+        }
+      } catch {
+        /* `vite dev` in a plain browser: no window to ask. */
+      }
+    })
+  return stateSync
 }
 
 function minimise() {
@@ -79,21 +102,27 @@ function close() {
 let unsubscribes: Array<() => void> = []
 
 onMounted(() => {
-  void syncMaximised()
+  void syncWindowState()
   // Both namespaces: the Windows backend emits the windows:* events, and
   // the common:* ones are the cross-platform aliases. Subscribing to both
-  // keeps the glyph correct without guessing which build emits which.
+  // keeps the glyph and resize lock correct without guessing which build
+  // emits which.
   const names = [
     Events.Types.Windows.WindowMaximise,
     Events.Types.Windows.WindowUnMaximise,
     Events.Types.Windows.WindowRestore,
+    Events.Types.Windows.WindowFullscreen,
+    Events.Types.Windows.WindowUnFullscreen,
     Events.Types.Common.WindowMaximise,
     Events.Types.Common.WindowUnMaximise,
     Events.Types.Common.WindowRestore,
+    Events.Types.Common.WindowFullscreen,
+    Events.Types.Common.WindowUnFullscreen,
+    Events.Types.Common.WindowRuntimeReady,
   ]
   for (const name of names) {
     try {
-      unsubscribes.push(Events.On(name, () => void syncMaximised()))
+      unsubscribes.push(Events.On(name, () => void syncWindowState()))
     } catch {
       /* no runtime: nothing will ever fire */
     }

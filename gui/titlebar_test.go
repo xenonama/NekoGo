@@ -61,3 +61,26 @@ func TestCaptionButtonsFitTheTitleBar(t *testing.T) {
 		}
 	}
 }
+
+// TestTitleBarDisablesResizeInMaximisedAndFullscreenStates: Wails's runtime
+// paints resize cursors on the window edges whenever SetResizable is true.
+// A maximised/fullscreen window cannot actually resize, so the title bar must
+// turn that flag off on every state transition and back on after restore.
+func TestTitleBarDisablesResizeInMaximisedAndFullscreenStates(t *testing.T) {
+	src := readFrontendSrc(t, filepath.Join("components", "TitleBar.vue"))
+	for _, want := range []string{
+		"Window.IsMaximised()",
+		"Window.IsFullscreen()",
+		"const shouldResize = !isMaximised && !isFullscreen",
+		"Window.SetResizable(shouldResize)",
+		"Events.Types.Windows.WindowMaximise",
+		"Events.Types.Windows.WindowUnMaximise",
+		"Events.Types.Windows.WindowFullscreen",
+		"Events.Types.Windows.WindowUnFullscreen",
+		"Events.Types.Common.WindowRuntimeReady",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("TitleBar.vue is missing %q; edge resizing must be locked while maximised/fullscreen", want)
+		}
+	}
+}

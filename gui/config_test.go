@@ -713,6 +713,74 @@ func TestSaveSettingsSNIMergeKeepsTheTabEntrySet(t *testing.T) {
 	}
 }
 
+// The pinned SNI pair is shared between the SNI tab and the scanner. The
+// scanner bumps SNISelectionRev whenever it pins a new pair, so a settings
+// save posted from a snapshot loaded before the scan keeps the live pins;
+// an explicit tab pin edit bumps the revision and is accepted.
+func TestSaveSettingsKeepsNewerSNIPins(t *testing.T) {
+	store, err := NewConfigStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed := store.GetSettings()
+	seed.SNIIPs = []SNIIP{{IP: "192.0.2.10"}, {IP: "192.0.2.11"}}
+	seed.SNISNIs = []SNISNI{{Host: "example.com"}, {Host: "alt.example.com"}}
+	seed.SNISelectedIP = "192.0.2.10"
+	seed.SNISelectedSNI = "example.com"
+	if err := store.SaveSettings(seed); err != nil {
+		t.Fatal(err)
+	}
+	stale := store.GetSettings() // what the frontend loaded before the scan
+
+	if err := store.UpdateSNI(func(s *Settings) {
+		s.SNISelectedIP = "192.0.2.11"
+		s.SNISelectedSNI = "alt.example.com"
+	}); err != nil {
+		t.Fatal(err)
+	}
+	live := store.GetSettings()
+	if live.SNISelectionRev <= stale.SNISelectionRev {
+		t.Fatalf("UpdateSNI pin change revision = %d, want > %d", live.SNISelectionRev, stale.SNISelectionRev)
+	}
+
+	stale.Theme = "light"
+	if err := store.SaveSettings(stale); err != nil {
+		t.Fatal(err)
+	}
+	got := store.GetSettings()
+	if got.Theme != "light" {
+		t.Fatalf("Theme = %q, want the saved light", got.Theme)
+	}
+	if got.SNISelectedIP != "192.0.2.11" || got.SNISelectedSNI != "alt.example.com" {
+		t.Fatalf("stale save clobbered pins to %q / %q, want the scanner's 192.0.2.11 / alt.example.com",
+			got.SNISelectedIP, got.SNISelectedSNI)
+	}
+
+	// An explicit user pin change in the tab bumps the revision and wins.
+	edit := store.GetSettings()
+	edit.SNISelectedIP = "192.0.2.10"
+	edit.SNISelectedSNI = "example.com"
+	edit.SNISelectionRev++
+	if err := store.SaveSettings(edit); err != nil {
+		t.Fatal(err)
+	}
+	got = store.GetSettings()
+	if got.SNISelectedIP != "192.0.2.10" || got.SNISelectedSNI != "example.com" {
+		t.Fatalf("newer pin edit was not accepted: %q / %q", got.SNISelectedIP, got.SNISelectedSNI)
+	}
+	if err := store.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := NewConfigStore(store.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := reloaded.GetSettings(); r.SNISelectedIP != "192.0.2.10" || r.SNISelectedSNI != "example.com" || r.SNISelectionRev != edit.SNISelectionRev {
+		t.Fatalf("persisted pins/rev = %q / %q rev %d, want 192.0.2.10 / example.com rev %d",
+			r.SNISelectedIP, r.SNISelectedSNI, r.SNISelectionRev, edit.SNISelectionRev)
+	}
+}
+
 // TestProxyGroupsRoundTrip — user-created Proxies remark groups have no
 // profile to be derived from, so they must survive SaveSettings and a
 // restart even while empty.

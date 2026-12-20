@@ -1,7 +1,7 @@
 // Command nekogo-sign builds and signs the NekoGo update manifest for a
 // release directory. Run from the gui module:
 //
-//	go run ./cmd/nekogo-sign -key <hex-seed> -version 1.0.0-beta.16 -dir dist -out dist
+//	go run ./cmd/nekogo-sign -key <hex-seed> -version 1.0.0-beta.17 -dir dist -out dist
 //
 // It writes nekogo-update-manifest.json and nekogo-update-manifest.json.sig
 // next to the release assets. The signing seed must never be committed.
@@ -34,7 +34,7 @@ type manifest struct {
 
 func main() {
 	key := flag.String("key", os.Getenv("NEKOGO_UPDATE_SIGNING_KEY"), "Ed25519 seed as hex (defaults to NEKOGO_UPDATE_SIGNING_KEY)")
-	version := flag.String("version", "", "release version, e.g. 1.0.0-beta.16")
+	version := flag.String("version", "", "release version, e.g. 1.0.0-beta.17")
 	dir := flag.String("dir", ".", "directory containing the release assets")
 	out := flag.String("out", "", "output directory for manifest + signature (default same as -dir)")
 	flag.Parse()

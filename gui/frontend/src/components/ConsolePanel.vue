@@ -58,7 +58,7 @@
           <button class="nb-act nb-act--primary" :disabled="connLoading" @click="loadConnections">
             <Icon name="refresh" :size="14" />{{ connLoading ? 'Refreshing…' : 'Refresh' }}
           </button>
-          <span class="muted">{{ conns.length }} shown</span>
+          <span class="muted nb-num">{{ conns.length }} shown</span>
         </div>
         <p v-if="connError" class="nb-json-error">{{ connError }}</p>
         <p v-if="connTruncated" class="muted">showing first 200 (list truncated)</p>

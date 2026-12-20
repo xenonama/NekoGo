@@ -1598,15 +1598,19 @@ function cancelTestAll() {
   testAllCancelled.value = true
 }
 
-function exportSelected() {
+async function exportSelected() {
   const rows = profiles.profiles.filter((p) => selectedIds.value.has(p.id))
   if (rows.length === 0) return
-  const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json' })
-  const a = document.createElement('a')
-  a.href = URL.createObjectURL(blob)
-  a.download = 'nekobox-profiles.json'
-  a.click()
-  URL.revokeObjectURL(a.href)
+  try {
+    const path = await backend.saveTextFile('nekobox-profiles.json', JSON.stringify(rows, null, 2))
+    if (!path) {
+      msg.value = 'Export cancelled.'
+      return
+    }
+    msg.value = `Exported ${rows.length} profile(s) to ${path}.`
+  } catch (e) {
+    msg.value = String(e)
+  }
 }
 
 async function updateSubs() {

@@ -889,6 +889,7 @@ func (c *ConfigStore) GetSettings() Settings {
 	s.Subscriptions = cloneSlice(s.Subscriptions)
 	s.AetherScanResults = cloneSlice(s.AetherScanResults)
 	s.AetherScanHistory = cloneSlice(s.AetherScanHistory)
+	s.SNIAutoScanHistory = cloneSlice(s.SNIAutoScanHistory)
 	s.SNIIPs = cloneSlice(s.SNIIPs)
 	s.SNISNIs = cloneSlice(s.SNISNIs)
 	s.ProxyGroups = cloneSlice(s.ProxyGroups)
@@ -921,17 +922,27 @@ func cloneSlice[T any](in []T) []T {
 // path uses restoreAll, which still replaces everything.
 //
 // The SNI lists are shared rather than backend-owned, so they are merged:
-// the tab's entry set wins, the scanner's stamps are carried over.
+// the tab's entry set wins, the scanner's stamps are carried over. The
+// pinned IP/SNI pair is shared too: backend writers bump SNISelectionRev
+// whenever they pin a new pair, so a posted snapshot whose revision is
+// older than the live one keeps the live pins instead of reverting them
+// to whatever pair the frontend loaded before the scan.
 func (c *ConfigStore) SaveSettings(s Settings) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s.Subscriptions = c.settings.Subscriptions
 	s.AetherScanResults = c.settings.AetherScanResults
 	s.AetherScanHistory = c.settings.AetherScanHistory
+	s.SNIAutoScanHistory = c.settings.SNIAutoScanHistory
 	s.CoreOverrides = c.settings.CoreOverrides
 	s.SNIConfig = c.settings.SNIConfig
 	s.SNIIPs = mergeSNIIPStamps(s.SNIIPs, c.settings.SNIIPs)
 	s.SNISNIs = mergeSNIStamps(s.SNISNIs, c.settings.SNISNIs)
+	if s.SNISelectionRev < c.settings.SNISelectionRev {
+		s.SNISelectedIP = c.settings.SNISelectedIP
+		s.SNISelectedSNI = c.settings.SNISelectedSNI
+		s.SNISelectionRev = c.settings.SNISelectionRev
+	}
 	if s.ConsoleLogLimit != nil {
 		limit := *s.ConsoleLogLimit
 		s.ConsoleLogLimit = &limit
@@ -1116,9 +1127,9 @@ func (c *ConfigStore) SetStartOnBoot(enabled bool) error {
 // UpdateSNI applies fn to the SNI-spoof settings slice (SNIConfig,
 // SNISelectedIP/SNI, SNIIPs/SNISNIs) atomically: a locked RMW like
 // AddSubscription, so a concurrent SaveSettings cannot clobber the
-// scanner or the SNI tab (same BUG-043 contract). SaveSettings
-// persists every other field verbatim, so plain full-struct saves
-// already round-trip the SNI fields.
+// scanner or the SNI tab (same BUG-043 contract). When fn changes the
+// pinned pair it bumps SNISelectionRev so a settings snapshot loaded
+// before this write cannot revert the new pins (see SaveSettings).
 func (c *ConfigStore) UpdateSNI(fn func(*Settings)) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -1126,6 +1137,9 @@ func (c *ConfigStore) UpdateSNI(fn func(*Settings)) error {
 	previous.SNIIPs = cloneSlice(c.settings.SNIIPs)
 	previous.SNISNIs = cloneSlice(c.settings.SNISNIs)
 	fn(&c.settings)
+	if c.settings.SNISelectedIP != previous.SNISelectedIP || c.settings.SNISelectedSNI != previous.SNISelectedSNI {
+		c.settings.SNISelectionRev = previous.SNISelectionRev + 1
+	}
 	durableChanged := !settingsDurableEqual(previous, c.settings)
 	runtimeChanged := !settingsRuntimeEqual(previous, c.settings)
 	if durableChanged {
@@ -1168,6 +1182,25 @@ func (c *ConfigStore) UpdateAetherScanHistory(fn func([]AetherScanHistoryEntry) 
 	}
 	if err := c.saveLocked(); err != nil {
 		c.settings.AetherScanHistory = previous
+		return err
+	}
+	return nil
+}
+
+// UpdateSNIAutoScanHistory applies fn to the durable SNI auto-scan
+// history under the store lock and persists config.json immediately, the
+// same contract as UpdateAetherScanHistory.
+func (c *ConfigStore) UpdateSNIAutoScanHistory(fn func([]SNIAutoScanHistoryEntry) []SNIAutoScanHistoryEntry) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	previous := c.settings.SNIAutoScanHistory
+	next := fn(cloneSlice(previous))
+	c.settings.SNIAutoScanHistory = next
+	if reflect.DeepEqual(previous, next) {
+		return nil
+	}
+	if err := c.saveLocked(); err != nil {
+		c.settings.SNIAutoScanHistory = previous
 		return err
 	}
 	return nil

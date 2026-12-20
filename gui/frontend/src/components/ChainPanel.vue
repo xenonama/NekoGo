@@ -6,11 +6,6 @@
 <template>
   <div class="nb-card nb-page">
     <h3>Chain</h3>
-    <p class="muted">
-      Layer an exit hop in front of NekoGo's tunnel. Psiphon and Tor both leave through their own
-      network while every connection they make rides your tunnel. Changes apply on the next
-      <strong>Connect</strong>.
-    </p>
     <div v-if="connection.status.running" class="nb-warn-banner">
       Connected — chain and transport changes apply after you reconnect.
     </div>
@@ -28,8 +23,7 @@
       <span class="stg-meta">
         <span class="stg-title">After SNI spoofing</span>
         <span class="stg-sub">
-          <span class="mono">TUN → chain → SNI-spoofed tunnel → your VPN server</span>. Psiphon
-          here is the same switch the SNI Spoofing tab edits.
+          <span class="mono">TUN → chain → SNI-spoofed tunnel → server</span>
         </span>
       </span>
       <span class="stg-ctl">
@@ -48,9 +42,7 @@
       <span class="stg-meta">
         <span class="stg-title">After the Aether tunnel</span>
         <span class="stg-sub">
-          <span class="mono">Aether tunnel → chain → internet</span>. Uses the Aether core's own
-          chain mode, so the hop's servers are dialled through the tunnel. Psiphon here is the same
-          switch the Aether tab edits.
+          <span class="mono">Aether tunnel → chain → internet</span>
         </span>
       </span>
       <span class="stg-ctl">
@@ -64,13 +56,6 @@
         />
       </span>
     </div>
-    <p class="muted">
-      The two legs are independent: the SNI one runs the spoof engine as its transport, the Aether
-      one rides the WARP tunnel. A chain always runs in TUN mode, so NekoGo leaves the OS proxy off
-      for those connects, and Connect waits until the chain carries real traffic before the
-      transport starts. Tor gets a longer wait than Psiphon: a cold start fetches a directory
-      consensus before its first byte moves.
-    </p>
   </div>
 
   <!-- Chain-level Psiphon options: what both legs above hand aether.exe.
@@ -78,18 +63,11 @@
        for the chain. -->
   <div class="nb-card nb-page">
     <h3>Psiphon options</h3>
-    <p class="muted">
-      Applies to both Psiphon legs above, on every connect. A profile that sets its own Psiphon
-      options in the Aether editor keeps them — these are the chain's, not the tunnel's.
-    </p>
     <div class="stg-row">
       <span class="stg-chip"><Icon name="globe" :size="18" /></span>
       <span class="stg-meta">
         <span class="stg-title">Egress country</span>
-        <span class="stg-sub">
-          Ask Psiphon to leave through this country. Psiphon only offers a handful at a time; if the
-          one you pick is unavailable it falls back to its own choice.
-        </span>
+        <span class="stg-sub">Exit country; falls back if unavailable</span>
       </span>
       <span class="stg-ctl">
         <PickSelect
@@ -116,11 +94,7 @@
       <span class="stg-chip"><Icon name="cloud" :size="18" /></span>
       <span class="stg-meta">
         <span class="stg-title">Fronting mode</span>
-        <span class="stg-sub">
-          <span class="mono">auto</span> lets Psiphon choose, <span class="mono">cdn</span> fronts
-          through CDN edges, <span class="mono">direct</span> dials servers without fronting (and
-          ignores the three fields below).
-        </span>
+        <span class="stg-sub">auto, CDN fronting, or direct</span>
       </span>
       <span class="stg-ctl">
         <PickSelect
@@ -192,12 +166,6 @@
         </span>
       </div>
     </template>
-    <p class="muted">
-      Psiphon fetches its own server list every connect, so there is no bundled-versus-fresh switch
-      to offer: aether takes a path to a list file and NekoGo ships none. The aether log names the
-      countries on offer (<span class="mono">AvailableEgressRegions</span>) when a choice comes back
-      empty.
-    </p>
   </div>
 
   <!-- Chain-level Tor options: the same three flags the Aether profile
@@ -206,18 +174,13 @@
        offers, so the exit is not a picker's value like Psiphon's. -->
   <div class="nb-card nb-page">
     <h3>Tor options</h3>
-    <p class="muted">
-      Applies to both legs above when one runs Tor, on every connect. A profile that sets its own
-      Tor options in the Aether editor keeps them — these are the chain's, not the tunnel's.
-    </p>
     <div class="stg-row">
       <span class="stg-chip"><Icon name="list" :size="18" /></span>
       <span class="stg-meta">
         <span class="stg-title">Bridges</span>
         <span class="stg-sub">
-          <span class="mono">auto</span> uses them only when the network looks like it blocks Tor,
-          <span class="mono">first</span> always starts over one, <span class="mono">never</span>
-          dials a plain relay, <span class="mono">own</span> takes the lines below.
+          <span class="mono">auto</span>, <span class="mono">first</span>,
+          <span class="mono">never</span>, or <span class="mono">own</span> lines below.
         </span>
       </span>
       <span class="stg-ctl">
@@ -245,11 +208,6 @@
         @input="setChainLive('chainTorBridgeLines', ($event.target as HTMLTextAreaElement).value)"
         @change="flushChainStr('chainTorBridgeLines', ($event.target as HTMLTextAreaElement).value)"
       />
-      <p class="muted">
-        One bridge per line, exactly as the Tor Project hands them out (<span class="mono">obfs4
-        …</span>, <span class="mono">snowflake …</span>). Blank lines and <span class="mono">#</span>
-        comments are ignored, and fetching stops: <span class="mono">own</span> means these lines.
-      </p>
     </div>
     <!-- Any other shape keeps the lines and does not use them; the count
          is what tells a paste that it is waiting, not gone. -->
@@ -263,10 +221,8 @@
       <span class="stg-meta">
         <span class="stg-title">Directory relays</span>
         <span class="stg-sub">
-          <span class="mono">auto</span> mixes guard/middle/exit with fetched relays,
-          <span class="mono">only</span> uses the fetched pool, <span class="mono">off</span> keeps
-          them out. <span class="mono">only</span> is what a bridge makes necessary — a direct relay
-          list is readable to the network you are hiding from.
+          <span class="mono">auto</span>, <span class="mono">only</span> fetched relays, or
+          <span class="mono">off</span>.
         </span>
       </span>
       <span class="stg-ctl">
@@ -286,7 +242,7 @@
     <div class="stg-area-wrap" style="margin-top: 10px">
       <div class="toolbar" style="padding: 0">
         <strong>Bridge list refresh</strong>
-        <span v-if="bridgeStatus?.fetchedAt" class="muted">
+        <span v-if="bridgeStatus?.fetchedAt" class="muted nb-num">
           {{ bridgeStatus.fromCache ? 'cached' : 'fresh' }} · age {{ bridgeAge }} ·
           {{ bridgeStatus.obfs4 }} obfs4, {{ bridgeStatus.snowflake }} snowflake
         </span>
@@ -297,11 +253,6 @@
           Force update
         </button>
       </div>
-      <p class="muted">
-        Fetches obfs4 and snowflake lines over HTTPS from BridgeDB's Moat endpoint and any extra
-        HTTPS sources below, validates each line with the Tor daemon's bridge parser, and caches
-        the pool for six hours. Sources and the cache age are shown here.
-      </p>
       <label class="stg-title" for="chain-tor-bridge-sources">Extra HTTPS bridge sources (one per line)</label>
       <textarea
         id="chain-tor-bridge-sources"
@@ -320,7 +271,7 @@
             <input type="checkbox" :checked="allBridgesSelected" @change="toggleAllBridges(($event.target as HTMLInputElement).checked)" />
             <span>Select all</span>
           </label>
-          <span class="muted">{{ selectedBridgeLines.length }} of {{ bridgeStatus.lines.length }} selected</span>
+          <span class="muted nb-num">{{ selectedBridgeLines.length }} of {{ bridgeStatus.lines.length }} selected</span>
           <button class="nb-act nb-act--primary" :disabled="selectedBridgeLines.length === 0" @click="applyBridges">
             <Icon name="check" :size="14" />Apply selected as own bridges
           </button>
@@ -336,15 +287,10 @@
         <div v-for="src in bridgeStatus.sources" :key="src.url" class="bridge-source-row">
           <span class="mono">{{ src.url }}</span>
           <span v-if="src.error" class="latency-bad">{{ src.error }}</span>
-          <span v-else class="muted">{{ src.lines }} line(s){{ src.fetchedAt ? ' · ' + src.fetchedAt : '' }}</span>
+          <span v-else class="muted nb-num">{{ src.lines }} line(s){{ src.fetchedAt ? ' · ' + src.fetchedAt : '' }}</span>
         </div>
       </div>
     </div>
-
-    <p class="muted">
-      Tor chooses its own exit; there is no country to pick. When a connect comes back empty, the
-      aether log says whether the directory fetch or the circuit build was the stage that stalled.
-    </p>
   </div>
 
   <!-- Feature 16: per-leg exit map of the live connection. -->
@@ -354,12 +300,8 @@
       <button class="nb-act nb-act--ghost" :disabled="exitMapBusy || !backendAvailable" @click="probeExitMap">
         <Icon name="search" :size="14" />{{ exitMapBusy ? 'Probing…' : 'Probe chain legs' }}
       </button>
-      <span v-if="exitMap?.checkedAt" class="muted">{{ exitMap.checkedAt }}</span>
+      <span v-if="exitMap?.checkedAt" class="muted nb-num">{{ exitMap.checkedAt }}</span>
     </div>
-    <p class="muted">
-      Probes every local proxy listener of the live connection through its own SOCKS port for exit
-      IP, ASN/organisation, country, latency and packet loss.
-    </p>
     <p v-if="exitErr" class="latency-bad">{{ exitErr }}</p>
     <p v-if="exitMap && !exitMap.running" class="muted">No running connection to map.</p>
     <div v-if="exitMap && exitMap.legs.length" class="exit-map-list">
@@ -367,14 +309,14 @@
         <div class="toolbar" style="padding: 0">
           <span class="sni-chip info">{{ leg.kind }}</span>
           <strong>{{ leg.label }}</strong>
-          <span class="muted">port {{ leg.port }}</span>
+          <span class="muted nb-num">port {{ leg.port }}</span>
           <span v-if="leg.error" class="latency-bad">{{ leg.error }}</span>
         </div>
         <div class="toolbar" style="padding: 2px 0 0">
           <span class="mono">{{ leg.exitIp || '—' }}</span>
           <span class="muted">{{ leg.asn }} {{ leg.org }}</span>
           <span class="muted">{{ leg.country }} {{ leg.countryName }}</span>
-          <span v-if="leg.successes" class="muted">{{ leg.latencyMs }} ms · loss {{ leg.lossPct.toFixed(0) }}% ({{ leg.successes }}/{{ leg.attempts }})</span>
+          <span v-if="leg.successes" class="muted nb-num">{{ leg.latencyMs }} ms · loss {{ leg.lossPct.toFixed(0) }}% ({{ leg.successes }}/{{ leg.attempts }})</span>
         </div>
       </div>
     </div>
@@ -389,9 +331,7 @@
       <span class="stg-chip"><Icon name="refresh" :size="18" /></span>
       <span class="stg-meta">
         <span class="stg-title">Reconnect button</span>
-        <span class="stg-sub">
-          Whether the button is shown and what it does with the exit chain that was already up.
-        </span>
+        <span class="stg-sub">What Reconnect does with the running chain</span>
       </span>
       <span class="stg-ctl">
         <PickSelect
@@ -404,17 +344,6 @@
         />
       </span>
     </div>
-    <p class="muted">
-      Reconnect always restarts the tunnel on the profile it was running.
-      <span class="mono">restart</span> starts every leg again, the exit chain included — a cold
-      Psiphon handshake or Tor circuit build, minutes on a bad network.
-      <span class="mono">sticky</span> keeps the SNI-spoof chain's Psiphon or Tor child alive and
-      hands it to the next connect on the same ports it already used, so only the spoof engine and
-      its transport are remade; it also keeps the button below Connect whether or not a tunnel is
-      up. The Aether tab's chain is never kept — it runs inside the aether engine, so stopping the
-      engine stops it.
-      <span class="mono">off</span> hides the button entirely.
-    </p>
   </div>
 
   <!-- Transport: how system traffic reaches the tunnel outside a chain. -->
@@ -425,8 +354,7 @@
       <span class="stg-meta">
         <span class="stg-title">TUN mode</span>
         <span class="stg-sub">
-          On: every app's traffic is captured by a virtual adapter (needs administrator rights).
-          Off: only apps that honour the OS system proxy are proxied.
+          On: all system traffic through a virtual adapter (needs admin). Off: OS system proxy only.
         </span>
       </span>
       <span class="stg-ctl">
@@ -443,13 +371,6 @@
         </button>
       </span>
     </div>
-    <p class="muted">
-      Currently {{ s.tunEnabled ? 'TUN — all system traffic goes through the tunnel' : 'system proxy — mixed port ' + (s.mixedPort || 2080) }}
-      on the next Connect. Xray profiles and “Xray for SNI spoofing” never use TUN, a full raw core
-      override replaces this rendering, and an exit chain always forces TUN whatever this switch
-      says. In TUN mode the traffic panel reads the tunnel adapter's own byte counters, so it tracks
-      system traffic directly.
-    </p>
   </div>
 </template>
 
@@ -809,14 +730,16 @@ async function flip(field: 'tunEnabled') {
 .bridge-pick-list { max-height: 220px; overflow: auto; border-top: 1px solid var(--border); }
 .bridge-pick-row {
   display: flex; align-items: flex-start; gap: 8px; padding: 4px 0;
-  border-bottom: 1px solid var(--border); font-size: 12px; cursor: pointer;
+  border-bottom: 1px solid var(--border); font-size: var(--fs-sm); cursor: pointer;
+  font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
 .bridge-sources { margin-top: 8px; }
 .bridge-source-row {
   display: flex; flex-wrap: wrap; gap: 8px; padding: 3px 0;
-  border-top: 1px solid var(--border); font-size: 12px; overflow-wrap: anywhere;
+  border-top: 1px solid var(--border); font-size: var(--fs-sm); overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 .exit-map-list { display: flex; flex-direction: column; gap: 6px; }
-.exit-map-row { padding: 6px 0; border-top: 1px solid var(--border); }
+.exit-map-row { padding: 6px 0; border-top: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 </style>

@@ -321,6 +321,8 @@ export interface ConnectionList {
 
 export interface Settings {
   theme: string
+  /** Calm colored text palette (Settings -> Appearance). */
+  coloredText?: boolean
   mixedPort: number
   /** Local listen address (empty = loopback; 0.0.0.0 shares on LAN). */
   inboundAddress?: string
@@ -470,6 +472,18 @@ export interface Settings {
    *  127.0.0.1 tunnel). Go sends true/false (null only for a raw *bool
    *  null); unset means enabled. */
   spoofEnabled?: boolean | null
+  /** Ping the checked IPs / SNIs (whichever are configured) on connect
+   *  and, when that check fails (spoof connect or manual Ping & use),
+   *  scan the checked IP x decoy-SNI matrix and pin the fastest passing
+   *  pair, plus the scheduler flags. Opt-in, default off. */
+  sniAutoScanOnConnect?: boolean
+  /** Scheduler flags for the checked-list SNI auto scan (mirrors gui
+   *  Settings; startup / network change / daily). */
+  sniAutoScanOnStartup?: boolean
+  sniAutoScanOnNetworkChange?: boolean
+  sniAutoScanDaily?: boolean
+  /** Newest-first SNI auto-scan run history (mirrors gui Settings). */
+  sniAutoScanHistory?: SNIAutoScanHistoryEntry[]
   /** Chain Psiphon on top of every Aether connect through the aether
    *  core's own chain mode (mirrors gui Settings; omitted by Go when
    *  false). Separate from spoofPsiphon: this rides the Aether tunnel. */
@@ -512,6 +526,11 @@ export interface Settings {
   sniSelectedIp?: string
   /** Loopback-profile decoy SNI override. */
   sniSelectedSni?: string
+  /** Backend pin revision (mirrors gui Settings): bumped by backend pin
+   *  writers and by SNI-tab pin edits; SaveSettings keeps the live pins
+   *  when a posted snapshot carries an older revision, so a stale copy
+   *  cannot clobber a pair the auto scanner just selected. */
+  sniSelectionRev?: number
   /** Curated endpoint pool (mirrors gui SNIIP): the checked IPs are
    *  handed to the engine, best-scanned first. */
   sniIps?: SNIIP[]
@@ -632,6 +651,7 @@ export interface BackupBlob {
  *  the api.ts null fallback and the settings store initial state). */
 export const defaultSettings: Settings = {
   theme: 'dark',
+  coloredText: false,
   mixedPort: 2080,
   tproxyPort: 0,
   tunEnabled: false,
@@ -679,6 +699,10 @@ export const defaultSettings: Settings = {
   spoofPsiphon: false,
   spoofXray: false,
   spoofEnabled: true,
+  sniAutoScanOnConnect: false,
+  sniAutoScanOnStartup: false,
+  sniAutoScanOnNetworkChange: false,
+  sniAutoScanDaily: false,
   aetherPsiphon: false,
   spoofTor: false,
   aetherTor: false,
@@ -990,4 +1014,18 @@ export interface SNIScanStatus {
   done: number
   total: number
   last?: string
+}
+
+/** One SNI auto-scan run in the newest-first history. */
+export interface SNIAutoScanHistoryEntry {
+  at: string
+  /** startup | network | daily | connect | ping */
+  trigger: string
+  ip?: string
+  sni?: string
+  latencyMs?: number
+  probed?: number
+  passed?: number
+  ok: boolean
+  error?: string
 }

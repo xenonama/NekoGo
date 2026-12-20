@@ -5,6 +5,38 @@ section whose heading matches the version in `VERSION`, so a release needs a
 matching entry before its tag is pushed. Entries are grouped by release, newest
 first.
 
+## [1.0.0-beta.17] - 2026-12-20
+
+### Added
+
+- **Native save dialogs.** Backup export, Aether identity export and
+  selected-profile export now open the Windows save dialog and write the file
+  directly. Cancelling the dialog changes nothing, and browser blob downloads
+  are gone.
+- **Opt-in SNI auto-scan.** On a spoof-engine connect, NekoGo first probes the
+  checked IP/SNI entries the user configured; only when that check fails does
+  it scan the checked IP x decoy-SNI matrix and pin the fastest passing pair.
+  A failed **Ping & use** runs the same fallback. The toggle and its scheduler
+  (startup, network change, daily) are off by default and persisted, and every
+  run is recorded in history. Scans never add, remove or rewrite list entries,
+  and keep the existing selection when nothing passes.
+
+### Changed
+
+- **Unified appearance.** Connection state now uses one semantic palette
+  everywhere (idle slate, connecting amber, connected teal, error muted rose)
+  for badges, borders, dots, icons and banners, in light, dark and colored-text
+  modes.
+- **Unified typography.** One UI font, one monospace font and a five-step size
+  scale replace ad-hoc sizes; numeric metrics use tabular figures so live
+  values no longer shift width.
+
+### Fixed
+
+- Fullscreen and maximized windows no longer show resize cursors on their
+  edges. The title bar disables Wails edge resizing until the window returns to
+  normal.
+
 ## [1.0.0-beta.16] - 2026-12-20
 
 ### Added

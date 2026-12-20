@@ -651,3 +651,26 @@ func TestBackupRefreshFailurePreservesPreviousBackup(t *testing.T) {
 		t.Fatal("failed atomic backup replacement modified the previous backup")
 	}
 }
+
+func TestConfigPersistsColoredTextSetting(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewConfigStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if store.GetSettings().ColoredText {
+		t.Fatal("colored text must default to off")
+	}
+	s := store.GetSettings()
+	s.ColoredText = true
+	if err := store.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := NewConfigStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reloaded.GetSettings().ColoredText {
+		t.Fatal("colored text setting was not persisted")
+	}
+}

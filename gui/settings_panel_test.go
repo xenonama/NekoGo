@@ -98,31 +98,30 @@ func TestSettingsConnectionHeadDoesNotContradictItsRow(t *testing.T) {
 	}
 }
 
-// TestSettingsTunAdviceNeedsTunMode: the MTU hint and the TUN stack select
+// TestSettingsTunAdviceNeedsTunMode: the MTU row and the TUN stack select
 // rendered on the Connection tab with TUN off. Both describe a virtual
 // adapter that is not being created, so the panel spent its space on a
 // mode the user had already turned off.
 func TestSettingsTunAdviceNeedsTunMode(t *testing.T) {
 	src := settingsSrc(t)
 
-	i := strings.Index(src, "try lowering the MTU")
+	i := strings.Index(src, `aria-label="MTU"`)
 	if i < 0 {
-		t.Fatal("the TUN MTU hint is gone from the Settings tab")
+		t.Fatal("the MTU row is gone from the Settings tab")
 	}
-	// The gate is the v-if nearest above the hint. It now lives on the
-	// <template> wrapping the whole TUN group, so reading only the hint's
-	// own <div> would report an ungated row that is not one.
+	// The gate is the v-if nearest above the MTU row. It now lives on the
+	// <template> wrapping the whole TUN group.
 	open := strings.LastIndex(src[:i], "v-if=")
 	if open < 0 {
-		t.Fatal("cannot find the element holding the MTU hint")
+		t.Fatal("cannot find the element holding the MTU row")
 	}
 	end := strings.Index(src[open:], ">")
 	if end < 0 {
-		t.Fatal("unterminated v-if above the MTU hint")
+		t.Fatal("unterminated v-if above the MTU row")
 	}
 	tag := src[open : open+end]
 	if !strings.Contains(tag, "tunEnabled") {
-		t.Errorf("the MTU hint renders with TUN off: %s", tag)
+		t.Errorf("the MTU row renders with TUN off: %s", tag)
 	}
 
 	for _, key := range []string{"tunstack"} {
@@ -409,27 +408,19 @@ func TestSettingsTunGroupReachesThePanel(t *testing.T) {
 	}
 }
 
-// TestSettingsTunHintNamesTheSetting: the old hint told the user the
-// core renders 1400 (it rendered 1350) and sent them to Advanced →
-// Config → Inbound to change it. Both halves were wrong, and only one
-// of them is fixable by rewording — the MTU is a row now.
+// TestSettingsTunHintNamesTheSetting: the verbose stall paragraph was
+// removed; the MTU row itself states the bounds and default next to its
+// control and the old misleading pointer to Advanced config stays gone.
 func TestSettingsTunHintNamesTheSetting(t *testing.T) {
 	src := settingsSrc(t)
 	if strings.Contains(src, "NekoGo renders 1400") {
 		t.Error("the TUN hint still states an MTU the renderer does not use")
 	}
-	hint := regexp.MustCompile(`(?s)If heavy pages.*?</div>`).FindString(src)
-	if hint == "" {
-		t.Fatal("the TUN hint is gone: a stall in TUN mode has no advice next to it")
+	if strings.Contains(src, "try lowering the MTU") {
+		t.Error("the removed TUN stall paragraph is back in the Settings tab")
 	}
-	if !strings.Contains(hint, "MTU") {
-		t.Errorf("the TUN hint does not point at the MTU setting: %q", hint)
-	}
-	// The hint used to send the user to the raw config editor because the
-	// MTU was unchangeable anywhere else. It is a row now; an instruction
-	// to hand-edit the core config would be a worse path to the same field.
-	if strings.Contains(hint, "Inbound") {
-		t.Errorf("the TUN hint still routes around the row it owns: %q", hint)
+	if !strings.Contains(src, "1280-65535, default 1350") {
+		t.Error("the MTU row no longer states its bounds and default")
 	}
 }
 
@@ -522,5 +513,43 @@ func TestSettingsFrontendCarriesTheTunGroup(t *testing.T) {
 	// state it instead of leaving it undefined.
 	if !strings.Contains(src, "tunAutoRoute: true") {
 		t.Error("the frontend defaults do not state auto-route")
+	}
+}
+
+// TestSettingsColoredTextOptionIsWired: Appearance carries the opt-in
+// readable colored-text toggle, its persisted setting is mirrored on the
+// frontend, and the <html> class is applied on load and every settings
+// replacement (toggle, backup restore, reset).
+func TestSettingsColoredTextOptionIsWired(t *testing.T) {
+	panel := settingsSrc(t)
+	appearance := regexp.MustCompile(`key: 'appearance'[\s\S]*?key: 'geoip'`).FindString(panel)
+	if appearance == "" {
+		t.Fatal("Settings has no Appearance block")
+	}
+	if !strings.Contains(appearance, "field: 'coloredText'") {
+		t.Error("Appearance has no colored-text toggle row")
+	}
+	if !regexp.MustCompile(`type BoolKey = [^\n]*'coloredText'`).MatchString(panel) {
+		t.Error("coloredText is not accepted as a BoolKey toggle field")
+	}
+	types := readFrontendSrc(t, filepath.Join("types", "index.ts"))
+	if !strings.Contains(types, "coloredText?: boolean") || !strings.Contains(types, "coloredText: false") {
+		t.Error("frontend Settings/defaultSettings do not mirror coloredText")
+	}
+	theme := readFrontendSrc(t, "theme.ts")
+	if !strings.Contains(theme, "colored-text") || !strings.Contains(theme, "syncColoredTextClass") {
+		t.Error("theme.ts has no colored-text class sync helper")
+	}
+	app := readFrontendSrc(t, "App.vue")
+	if strings.Count(app, "syncColoredTextClass") < 3 {
+		t.Error("App.vue does not apply the colored-text class on startup and watcher")
+	}
+	css := readFrontendSrc(t, filepath.Join("styles", "theme.css"))
+	if !strings.Contains(css, ":root.colored-text") || !strings.Contains(css, ":root.dark.colored-text") {
+		t.Error("theme.css has no colored-text palette for both themes")
+	}
+	backend := readLocalSrc(t, "types.go")
+	if !strings.Contains(backend, `ColoredText bool`) || !strings.Contains(backend, `json:"coloredText"`) {
+		t.Error("backend Settings has no persisted ColoredText field")
 	}
 }

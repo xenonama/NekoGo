@@ -17,11 +17,12 @@
   --muted: #6b7280;
   --accent: #6366f1;
   --accent-soft: #eef2ff;
-  --accent2: #10b981;
-  --warn: #f59e0b;
-  --warn-soft: #fef3c7;
-  --danger: #ef4444;
-  --danger-soft: #fee2e2;
+  /* Legacy status aliases: state tokens own the palette. */
+  --accent2: var(--state-connected);
+  --warn: var(--state-connecting);
+  --warn-soft: var(--state-connecting-soft);
+  --danger: var(--state-error);
+  --danger-soft: var(--state-error-soft);
   --border: #e4e4e4;
   --border-strong: #8a8a8a;
   --scroll-thumb: #c6c6c6;
@@ -48,6 +49,26 @@
   --shadow: 0 1px 3px rgba(16, 24, 40, 0.08), 0 4px 12px rgba(16, 24, 40, 0.06);
   --shadow-lg: 0 2px 6px rgba(16, 24, 40, 0.1), 0 10px 28px rgba(99, 102, 241, 0.18);
   --radius: 14px;
+  /* Typography: one UI stack, one mono stack, five sizes. Components use
+     these tokens instead of ad-hoc px values so hierarchy stays stable. */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, monospace;
+  --fs-xs: 11px;
+  --fs-sm: 12.5px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  /* Connection-state semantics: idle slate, connecting amber, connected
+     teal, error muted rose. Soft variants are for pill/banner surfaces. */
+  --state-idle: #64748b;
+  --state-idle-soft: #eef2f6;
+  --state-connecting: #b45309;
+  --state-connecting-soft: #fef3c7;
+  --state-connected: #0f766e;
+  --state-connected-soft: #ccfbf1;
+  --state-connected-ink: #ffffff;
+  --state-error: #be123c;
+  --state-error-soft: #ffe4e6;
   /* Settings tab tokens (hero gradient, chips, rows, toggles, tabs). */
   --hero-from: #dbeafe;
   --hero-to: #eff6ff;
@@ -78,11 +99,12 @@
   --muted: #9ca3af;
   --accent: #818cf8;
   --accent-soft: #262c46;
-  --accent2: #34d399;
-  --warn: #fbbf24;
-  --warn-soft: #43320a;
-  --danger: #f87171;
-  --danger-soft: #3f242c;
+  /* Legacy status aliases: state tokens own the palette. */
+  --accent2: var(--state-connected);
+  --warn: var(--state-connecting);
+  --warn-soft: var(--state-connecting-soft);
+  --danger: var(--state-error);
+  --danger-soft: var(--state-error-soft);
   --border: #2a2f38;
   --border-strong: #5d5d5d;
   --scroll-thumb: #4d4d4d;
@@ -108,6 +130,16 @@
   --logbox-fg: #d1d5db;
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.35);
   --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.45), 0 10px 28px rgba(129, 140, 248, 0.25);
+  /* Connection-state semantics (dark). */
+  --state-idle: #94a3b8;
+  --state-idle-soft: #27303d;
+  --state-connecting: #e9c46a;
+  --state-connecting-soft: #3f3115;
+  --state-connected: #6ecfbd;
+  --state-connected-soft: #163b35;
+  --state-connected-ink: #062a26;
+  --state-error: #e8a0a0;
+  --state-error-soft: #3f242c;
   /* Settings tab tokens (dark variants). */
   --hero-from: #1e3a8a;
   --hero-to: #172554;
@@ -130,9 +162,10 @@ html, body, #app {
   height: 100%;
   background: var(--bg);
   color: var(--fg);
-  font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", system-ui, sans-serif;
-  font-size: 14px;
+  font-family: var(--font-ui);
+  font-size: var(--fs-md);
   font-weight: 400;
+  font-variant-numeric: tabular-nums;
   /* UI chrome is not selectable (see theme.css for explicit rules). */
   user-select: none;
   -webkit-user-select: none;
@@ -209,7 +242,7 @@ button {
   padding: 10px 18px;
   border-radius: 10px;
   font-weight: 500;
-  font-size: 14px;
+  font-size: var(--fs-md);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -221,7 +254,7 @@ button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
 button.primary { background: var(--accent); border-color: transparent; color: #fff; font-weight: 600; }
 button.primary:hover { background: var(--tab-active-hover); filter: none; }
 button.primary:active { filter: brightness(0.92); }
-button.danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+button.danger { background: var(--state-error); border-color: var(--state-error); color: var(--bg); }
 button.danger:hover { filter: brightness(0.95); }
 
 /* Compact buttons (menus, table actions): 32px target. */
@@ -229,7 +262,7 @@ button.danger:hover { filter: brightness(0.95); }
 .nb-px-actions .nb-icon-btn {
   min-height: 32px;
   padding: 8px 14px;
-  font-size: 13.5px;
+  font-size: var(--fs-md);
 }
 
 table.grid { width: 100%; border-collapse: collapse; }
@@ -239,22 +272,23 @@ table.grid th, table.grid td {
   text-align: left;
   white-space: nowrap;
 }
-table.grid th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
+table.grid th { color: var(--muted); font-weight: 600; font-size: var(--fs-sm); text-transform: uppercase; letter-spacing: 0.04em; }
 table.grid tr:hover td { background: var(--row-hover); }
 table.grid tr.active td { background: var(--accent-soft); }
 
 .toolbar { display: flex; gap: 8px; align-items: center; padding: 10px 12px; }
 .toolbar .spacer { flex: 1; }
-.badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: var(--input); border: 1px solid var(--border); }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: var(--fs-sm); background: var(--input); border: 1px solid var(--border); }
 .badge.xray { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
-.badge.singbox { color: var(--warn); border-color: var(--warn); background: var(--accent-soft); }
-.badge.on { color: var(--accent2); border-color: var(--accent2); }
-.latency-bad { color: var(--danger); }
+.badge.singbox { color: var(--state-connecting); border-color: var(--state-connecting); background: var(--state-connecting-soft); }
+.badge.on { color: var(--state-connected); border-color: var(--state-connected); }
+.latency-good { color: var(--state-connected); }
+.latency-bad { color: var(--state-error); }
 .muted { color: var(--muted); }
 
 /* Legacy layout helpers kept for older views (LogViewer, TrafficStats, ...). */
 .panel { background: var(--card); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px; overflow: auto; }
-.logbox { font-family: Consolas, monospace; font-size: 12px; background: var(--logbox-bg); color: var(--logbox-fg); padding: 10px; border-radius: 8px; height: 100%; overflow: auto; white-space: pre-wrap; }
+.logbox { font-family: var(--font-mono); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; background: var(--logbox-bg); color: var(--logbox-fg); padding: 10px; border-radius: 8px; height: 100%; overflow: auto; white-space: pre-wrap; }
 .form-grid { display: grid; grid-template-columns: 150px 1fr; gap: 8px 10px; align-items: center; max-width: 720px; }
 /* A note between two label/control pairs spans the whole row. Left as a
    single cell it takes the label column and every pair after it shifts

@@ -375,7 +375,7 @@ func isKnownAetherIdentityFile(name string) bool {
 }
 
 // AetherExportIdentity packages the WARP/Aether identity folder into a
-// passphrase-encrypted blob, base64-encoded for the frontend download.
+// passphrase-encrypted blob, base64-encoded for transfer or saving.
 func (a *App) AetherExportIdentity(passphrase string) (string, error) {
 	workDir := aetherWorkDir()
 	blob, err := sealAetherIdentityDir(workDir, passphrase)

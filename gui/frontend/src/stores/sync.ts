@@ -2,7 +2,7 @@ import { useProfilesStore } from './profiles'
 import { useSettingsStore } from './settings'
 import { useConnectionStore } from './connection'
 import { useSubscriptionsStore } from './subscriptions'
-import { syncThemeClass } from '../theme'
+import { syncColoredTextClass, syncThemeClass } from '../theme'
 
 /**
  * Unified sync hub — the fix for Simple/Advanced desync.
@@ -29,6 +29,7 @@ export async function reloadAll(): Promise<void> {
   } catch { /* keep in-memory on backend failure */ }
   try {
     syncThemeClass(settings.settings.theme)
+    syncColoredTextClass(settings.settings.coloredText === true)
   } catch { /* non-fatal */ }
 
   await Promise.allSettled([

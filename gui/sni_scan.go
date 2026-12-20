@@ -1,14 +1,17 @@
 package main
 
-// sni_scan.go — on-demand (IP, SNI) health scanner for the SNI tab.
+// sni_scan.go — on-demand (IP, SNI) health scanner for the SNI tab,
+// plus the shared probe/state plumbing used by the optional connect-time
+// scanner in sni_autoscan.go.
 //
-// There is deliberately NO auto-discovery and NO background scan:
-// the scanner runs only when the user presses "Scan all" (bug B7 was
-// an undisablable auto-scan). Results persist into the curated
-// settings.SNIIPs / settings.SNISNIs entries (LastOK/LastMs/LastAt/
-// LastTLS). The scanner NEVER adds or removes entries (bug B6 was a
-// scan that dropped its results on the floor; the mirror bug —
-// inventing entries — is refused here too).
+// There is deliberately no automatic discovery or background scan:
+// the manual scanner runs only when the user presses "Scan all", and
+// the connect-time scan runs only when Settings.SNIAutoScanOnConnect is
+// explicitly enabled (bug B7 was an undisablable auto-scan). Results
+// persist into the curated settings.SNIIPs / settings.SNISNIs entries
+// (LastOK/LastMs/LastAt/LastTLS). The scanners NEVER add or remove
+// entries (bug B6 was a scan that dropped its results on the floor; the
+// mirror bug — inventing entries — is refused here too).
 
 import (
 	"context"
@@ -86,8 +89,19 @@ func scanPairPort() int {
 // version, certificate names, ALPN and failure class reported come
 // from the negotiated connection state / handshake error.
 func probeOnePair(ctx context.Context, ip, sni string) SNIPairResult {
+	return probeOnePairTimeout(ctx, ip, sni, 8*time.Second)
+}
+
+// probeOnePairTimeout is probeOnePair with an explicit dial+handshake
+// budget. The connect-time auto scanner passes a shorter budget so a
+// handful of filtered/hanging edges cannot tie up the worker pool for
+// the whole scan window.
+func probeOnePairTimeout(ctx context.Context, ip, sni string, timeout time.Duration) SNIPairResult {
 	res := SNIPairResult{IP: ip, SNI: sni}
 	port := scanPairPort()
+	if timeout <= 0 {
+		timeout = 8 * time.Second
+	}
 	start := time.Now()
 	elapsed := func() int {
 		ms := int(time.Since(start).Milliseconds())
@@ -96,7 +110,7 @@ func probeOnePair(ctx context.Context, ip, sni string) SNIPairResult {
 		}
 		return ms
 	}
-	pairCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	pairCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	dialer := &net.Dialer{}
 	raw, err := dialer.DialContext(pairCtx, "tcp", fmt.Sprintf("%s:%d", ip, port))
@@ -107,7 +121,7 @@ func probeOnePair(ctx context.Context, ip, sni string) SNIPairResult {
 		return res
 	}
 	defer raw.Close()
-	_ = raw.SetDeadline(time.Now().Add(8 * time.Second))
+	_ = raw.SetDeadline(time.Now().Add(timeout))
 	tlsCfg := &tls.Config{
 		ServerName: sni,
 		MinVersion: tls.VersionTLS12,
@@ -116,10 +130,11 @@ func probeOnePair(ctx context.Context, ip, sni string) SNIPairResult {
 	if pool := sniScanTestRootCAs(); pool != nil {
 		tlsCfg.RootCAs = pool
 	}
-	// The hello goes out split, exactly like the engine sends it: scanning
-	// with a whole ClientHello measures the DPI's verdict, not the
-	// endpoint's, and reports working edges as dead.
-	conn := tls.Client(&splitHelloConn{Conn: raw}, tlsCfg)
+	// A normal, complete TLS handshake. The engine's decoy-ClientHello
+	// injection happens on its WinDivert data path; a lone split hello
+	// without that decoy is reset by DPI on common filtered networks, so
+	// probing with it reported every working edge as dead.
+	conn := tls.Client(raw, tlsCfg)
 	if err := conn.HandshakeContext(pairCtx); err != nil {
 		res.LatencyMs = elapsed()
 		res.Error = err.Error()
@@ -363,17 +378,12 @@ func (a *App) CancelSNIScan() error {
 	return nil
 }
 
-// --- the scan rides the same shape the engine puts on the wire ----------
+// --- ClientHello splitting helpers ------------------------------------------
 //
-// A plain Go TLS handshake writes the ClientHello as ONE TCP segment. On a
-// network whose DPI matches the hostname inside a single segment, that hello
-// is killed for every blocked name — so the scanner was reporting live
-// Cloudflare edges and valid SNIs as dead, and its verdicts could not be used
-// to choose an endpoint. Measured on this gateway: y6-3cj.pages.dev through a
-// working edge is 0/2 with a whole hello and 2/2 once the hello is split.
-//
-// These constants mirror core/src/fake_tcp.rs (MIN_SPLIT_LABEL,
-// MAX_HELLO_CUTS) so the scan measures what hello_split actually sends.
+// These mirror core/src/fake_tcp.rs (MIN_SPLIT_LABEL, MAX_HELLO_CUTS) so the
+// split shape follows the engine's hello_split strategy. They are kept as
+// standalone helpers for the engine-shape tests; probing itself now uses a
+// plain TLS handshake (see probeOnePair).
 const (
 	minSplitLabel = 5
 	maxHelloCuts  = 3

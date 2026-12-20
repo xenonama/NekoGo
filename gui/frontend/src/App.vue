@@ -31,7 +31,7 @@ import { useSettingsStore } from './stores/settings'
 import { useConnectionStore } from './stores/connection'
 import { useSubscriptionsStore } from './stores/subscriptions'
 import { backend, versionPending } from './api'
-import { syncThemeClass } from './theme'
+import { syncColoredTextClass, syncThemeClass } from './theme'
 import { applyLocale } from './i18n'
 import appIcon from './assets/app.png'
 import SimpleShell from './components/SimpleShell.vue'
@@ -136,6 +136,13 @@ watch(
   applyChosenLocale,
 )
 
+// Colored-text readability option lives in settings, so the toggle, backup
+// restore and reset all reach the <html> class through this one watcher.
+watch(
+  () => settings.settings.coloredText,
+  (on) => syncColoredTextClass(on === true),
+)
+
 // Native events -> DOM CustomEvents for components, plus poller suspension
 // (feature 46). Wails Events.On callbacks receive { name, data }.
 let offBackendEvents: Array<() => void> = []
@@ -175,6 +182,7 @@ onMounted(async () => {
   await settings.load()
   applyChosenLocale()
   syncThemeClass(settings.settings.theme)
+  syncColoredTextClass(settings.settings.coloredText === true)
   await profiles.load()
   try {
     await subs.load()

@@ -24,7 +24,7 @@
         <div class="nb-kv" v-for="p in preview.profiles" :key="p.id || p.name + p.address">
           <span class="badge">{{ p.protocol }}</span>
           <span class="nb-modal-name">{{ p.name }}</span>
-          <span class="muted">{{ p.address }}:{{ p.port }}</span>
+          <span class="muted nb-num">{{ p.address }}:{{ p.port }}</span>
         </div>
         <div v-if="preview.profiles.length === 0" class="muted">No valid links found.</div>
         <div v-if="preview.invalid > 0" class="nb-conn-err">{{ preview.invalid }} invalid line(s) will be skipped.</div>

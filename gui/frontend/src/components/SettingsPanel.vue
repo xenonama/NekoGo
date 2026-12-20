@@ -102,16 +102,11 @@
            with the control that fixes it, and the MTU it names is the
            row below rather than a constant in a Go file. -->
       <template v-if="tab === 'connection' && s.tunEnabled">
-        <div class="stg-sub" style="padding: 4px 0 10px">
-          If heavy pages stall in TUN mode while search still works, the packets are too big
-          for the link: try lowering the MTU below and reconnecting. If nothing reaches the
-          tunnel at all, check Auto route.
-        </div>
         <div class="stg-row">
           <span class="stg-chip"><Icon name="tune" :size="18" /></span>
           <span class="stg-meta">
             <span class="stg-title">MTU</span>
-            <span class="stg-sub">Packet size the adapter is given · 1280-65535, 1350 when unset (applies on reconnect)</span>
+            <span class="stg-sub">1280-65535, default 1350 (applies on reconnect)</span>
           </span>
           <span class="stg-ctl">
             <input
@@ -130,7 +125,7 @@
           <span class="stg-chip"><Icon name="layers" :size="18" /></span>
           <span class="stg-meta">
             <span class="stg-title">Auto route</span>
-            <span class="stg-sub">Point the default route at the adapter. Off leaves the tunnel up with nothing in it — for setups that install their own routes (applies on reconnect)</span>
+            <span class="stg-sub">Route all traffic through the adapter; off = manual routes (applies on reconnect)</span>
           </span>
           <span class="stg-ctl">
             <button
@@ -150,7 +145,7 @@
           <span class="stg-chip"><Icon name="shield" :size="18" /></span>
           <span class="stg-meta">
             <span class="stg-title">Strict route</span>
-            <span class="stg-sub">Drop traffic that did not come from the adapter — nothing leaks around the tunnel, and local discovery can go with it (applies on reconnect)</span>
+            <span class="stg-sub">Block traffic outside the adapter (applies on reconnect)</span>
           </span>
           <span class="stg-ctl">
             <button
@@ -188,7 +183,7 @@
           <span class="stg-chip"><Icon name="globe" :size="18" /></span>
           <span class="stg-meta">
             <span class="stg-title">IPv6 on the adapter</span>
-            <span class="stg-sub">NekoGo asks only when Windows still gives new interfaces IPv6 — or when a global IPv6 address elsewhere could reach the internet around the tunnel (applies on reconnect)</span>
+            <span class="stg-sub">Enable IPv6 on the adapter (applies on reconnect)</span>
           </span>
           <span class="stg-ctl">
             <button
@@ -208,7 +203,7 @@
           <span class="stg-chip"><Icon name="globe" :size="18" /></span>
           <span class="stg-meta">
             <span class="stg-title">Adapter network (IPv6)</span>
-            <span class="stg-sub">Needs room for a peer address (/126 or shorter) — a single-address prefix is one the core refuses (applies on reconnect)</span>
+            <span class="stg-sub">Prefix with room for a peer (/126 or shorter; applies on reconnect)</span>
           </span>
           <span class="stg-ctl">
             <PickSelect
@@ -243,7 +238,7 @@
           <span class="stg-chip"><Icon name="bolt" :size="18" /></span>
           <span class="stg-meta">
             <span class="stg-title">Ping (ICMP)</span>
-            <span class="stg-sub">What answers a ping while the tunnel is up. “Rule” leaves it to the routing rules, which is how it has always run (applies on reconnect)</span>
+            <span class="stg-sub">What answers pings while connected (applies on reconnect)</span>
           </span>
           <span class="stg-ctl">
             <PickSelect
@@ -314,7 +309,7 @@
           <span class="stg-chip"><Icon name="download" :size="18" /></span>
           <span class="stg-meta">
             <span class="stg-title">Trim memory when minimized</span>
-            <span class="stg-sub">Minutes in the tray before pollers pause and log/chart buffers are released · 0 = off (current setting: {{ s.memoryTrimMinutes ?? 5 }} min)</span>
+            <span class="stg-sub">Minutes minimized before trimming · 0 = off (current: {{ s.memoryTrimMinutes ?? 5 }} min)</span>
           </span>
           <span class="stg-ctl">
             <input
@@ -338,8 +333,7 @@
           <span class="stg-meta">
             <span class="stg-title">Kill switch (fail-closed)</span>
             <span class="stg-sub">
-              Block all outbound traffic at the Windows firewall while armed; only the tunnel engines stay allowed.
-              Rules persist across an engine or GUI crash until you turn this off.
+              Block outbound traffic except tunnel engines while armed; persists across crashes.
               <template v-if="ksStatus">
                 · {{ ksStatus.armed ? 'Armed' : 'Disarmed' }} · {{ ksStatus.ruleCount }} rule(s)
                 <template v-if="ksStatus.profilesBlocked"> · outbound blocked</template>
@@ -378,7 +372,7 @@
           <span class="stg-meta">
             <span class="stg-title">Privilege split (elevated helper)</span>
             <span class="stg-sub">
-              Keep the GUI unelevated; TUN/WinDivert and firewall operations run in a UAC-elevated helper over an authenticated pipe.
+              Run TUN/WinDivert and firewall operations in an elevated helper.
               <template v-if="privStatus">
                 · {{ privStatus.platform }} · {{ privStatus.elevated ? 'GUI elevated' : 'GUI unelevated' }}
                 · helper {{ privStatus.helperConnected ? 'connected' + (privStatus.helperPid ? ' (pid ' + privStatus.helperPid + ')' : '') : 'not running' }}
@@ -539,7 +533,6 @@
           </span>
         </div>
         <div v-if="transpErr" class="nb-json-error" style="padding: 4px 0 8px">{{ transpErr }}</div>
-        <div v-else class="muted" style="padding: 0 0 8px">Stored profiles are untouched — turning a switch off restores every profile's own values.</div>
       </template>
     </div>
     <div v-else-if="tab === 'updates'" class="stg-card">
@@ -569,7 +562,7 @@ import { parsePortInput } from '../ports'
 import { useConfirmStore } from '../stores/confirm'
 import type { GeoIPStatus, HelperAuditEntry, KillSwitchStatus, KillSwitchTestResult, PrivilegeStatus, Settings } from '../types'
 
-type BoolKey = 'startOnBoot' | 'closeToTray' | 'tunEnabled' | 'autoConnect' | 'sidebarLabels' | 'geoIPAutoDetect' | 'fragmentEnabled' | 'fingerprintEnabled' | 'systemProxy' | 'spoofXray' | 'spoofEnabled' | 'showConnectionTimer' | 'showLiveTraffic' | 'persianLeftToRight'
+type BoolKey = 'startOnBoot' | 'closeToTray' | 'tunEnabled' | 'autoConnect' | 'sidebarLabels' | 'geoIPAutoDetect' | 'fragmentEnabled' | 'fingerprintEnabled' | 'systemProxy' | 'spoofXray' | 'spoofEnabled' | 'sniAutoScanOnConnect' | 'showConnectionTimer' | 'showLiveTraffic' | 'persianLeftToRight' | 'coloredText'
 // 'systemProxy' keeps its member and its row: Connect auto-ensures the
 // OS proxy only when it is set, so the flag gates the auto path. It is
 // the remembered preference, not the live switch — the System card and
@@ -1068,6 +1061,7 @@ const tabs: TabDef[] = [
       { key: 'auto', icon: 'power', title: 'Auto-connect', sub: 'Connect last profile on launch', kind: 'toggle', field: 'autoConnect' },
       { key: 'sysproxy', icon: 'globe', title: 'System proxy on connect', sub: 'Point the OS proxy at NekoGo in proxy mode — ignored in TUN mode (including the SNI spoof + Psiphon chain), where TUN carries all traffic', kind: 'toggle', field: 'systemProxy' },
       { key: 'spoof', icon: 'shield', title: 'SNI spoofing', sub: 'Run the spoof engine for SNI Spoofing profiles. Off = dial their own address with the normal transport (e.g. your own 127.0.0.1 tunnel).', kind: 'toggle', field: 'spoofEnabled' },
+      { key: 'sniautoscan', icon: 'search', title: 'Auto-scan SNI on connect / failed ping', sub: 'Ping the checked IPs / SNIs (whichever are configured) before a spoof connect; if a ping fails (or a Ping & use fails), scan the checked IP x decoy-SNI matrix and pin the fastest passing pair. Lists are never modified when nothing passes.', kind: 'toggle', field: 'sniAutoScanOnConnect' },
       { key: 'spoofxray', icon: 'layers', title: 'Xray for SNI spoofing', sub: 'Run SNI spoofing connects on the Xray transport instead of the NekoGo Core (applies on reconnect). The SNI spoof + Psiphon chain stays on sing-box: its TUN inbound exists there only.', kind: 'toggle', field: 'spoofXray' },
       { key: 'testurl', icon: 'bolt', title: 'Test URL', sub: 'Latency probe target (empty = default)', kind: 'text', field: 'testUrl' },
     ],
@@ -1084,9 +1078,10 @@ const tabs: TabDef[] = [
   },
   {
     key: 'appearance', label: 'Appearance', icon: 'palette',
-    head: 'Appearance', headSub: 'Theme and sidebar',
+    head: 'Appearance', headSub: 'Theme, text colors and sidebar',
     rows: [
       { key: 'theme', icon: 'sun', title: 'Theme', sub: 'Light or dark interface', kind: 'select', field: 'theme', options: [{ value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }] },
+      { key: 'coloredText', icon: 'palette', title: 'Colored text', sub: 'Calm colored headings, labels and names for readability', kind: 'toggle', field: 'coloredText' },
       { key: 'timer', icon: 'clock', title: 'Show connection timer', sub: 'Elapsed time at the top-right of the main connection card', kind: 'toggle', field: 'showConnectionTimer' },
       { key: 'live', icon: 'download', title: 'Show live traffic', sub: 'Download and upload sparklines inside the connection card', kind: 'toggle', field: 'showLiveTraffic' },
       { key: 'labels', icon: 'list', title: 'Show sidebar labels', sub: 'Icons only when off', kind: 'toggle', field: 'sidebarLabels' },

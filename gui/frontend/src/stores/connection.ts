@@ -235,6 +235,10 @@ export const useConnectionStore = defineStore('connection', () => {
       }
       return false
     } finally {
+      // A connect-time SNI auto scan (or a failed-ping fallback scan)
+      // persists fresh pins/stamps in the backend; reload so the SNI tab
+      // shows the selection Connect actually started with.
+      try { await settings.load() } catch { /* keep the current copy */ }
       connectRequested.value = false
       cancelRequested.value = false
       busy.value = false

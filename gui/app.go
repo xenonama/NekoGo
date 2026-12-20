@@ -121,6 +121,10 @@ type App struct {
 	connBusy  bool
 	connID    string
 	connEpoch uint64
+	// connScanCancel cancels the current connect's optional SNI
+	// auto-scan probe pool when Connect is invalidated (Disconnect /
+	// Reconnect / shutdown). Nil when no connect-time scan is in flight.
+	connScanCancel context.CancelFunc
 	// coreApply blocks new public connects while an updater replaces a
 	// core image. The updater's reconnect uses the internal connect path.
 	coreApply bool
@@ -193,6 +197,12 @@ type App struct {
 	aetherSchedDone       chan struct{}
 	aetherSchedLastDaily  string
 	aetherScanHistoryOnce sync.Once
+	// sniSchedMu guards the SNI auto-scan scheduler loop, the SNI
+	// counterpart of the Aether scheduler state above.
+	sniSchedMu        sync.Mutex
+	sniSchedStop      chan struct{}
+	sniSchedDone      chan struct{}
+	sniSchedLastDaily string
 	// Feature 46: minimized/tray memory trim state (memory.go).
 	memMu        sync.Mutex
 	memStats     MemoryStats
@@ -440,7 +450,12 @@ func (a *App) connectCurrent(epoch uint64) bool {
 func (a *App) invalidateConnect() {
 	a.connMu.Lock()
 	a.connEpoch++
+	cancel := a.connScanCancel
+	a.connScanCancel = nil
 	a.connMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 // tryBeginImport claims the import slot. A second import is refused
@@ -1031,6 +1046,28 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 			a.noteError(msg)
 			return errors.New(msg)
 		}
+	}
+	// Opt-in SNI auto-scan: when enabled on a spoof-engine connect,
+	// ping the checked entries in whichever dimensions are configured
+	// (IPs, SNIs, or both). Only if a ping fails does the scanner probe
+	// the full checked IP × decoy-SNI matrix for another passing pair and
+	// pin the fastest one before the engine starts. It runs before the
+	// kill switch is armed (armed rules would block the probes) and
+	// before the orphan-scan wait. Failure or cancellation leaves the
+	// previous selection untouched.
+	if settings.SNIAutoScanOnConnect && spoofConnectEnabled(&p, settings) {
+		scanStart := time.Now()
+		if err := a.autoScanSNIOnConnect(&p, settings, epoch); err != nil {
+			return err
+		}
+		trace.add("sni_auto_scan", scanStart, true)
+		if !a.connectCurrent(epoch) {
+			return errConnectAborted
+		}
+		// The scanner persists new stamps and pins through UpdateSNI;
+		// CoreManager/SpoofManager render from the settings passed to
+		// Start, so refresh the snapshot before going on.
+		settings = a.store.GetSettings()
 	}
 	// Feature 43: fail-closed kill switch (re)armed before the tunnel starts.
 	if settings.KillSwitch {
@@ -3241,6 +3278,7 @@ func (a *App) Shutdown() {
 	a.mu.Unlock()
 	a.invalidateConnect()
 	a.StopAetherScheduler()
+	a.StopSNIScheduler()
 	a.waitCountryRefresh()
 	if err := a.store.Flush(); err != nil {
 		a.emitLog("gui", "warn", fmt.Sprintf("config state flush on shutdown failed: %v", err))

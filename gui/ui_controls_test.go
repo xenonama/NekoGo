@@ -118,28 +118,41 @@ func TestAppLogosCannotBeDragged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if found < 7 {
-		t.Fatalf("found %d app logo renders, want at least the seven known locations", found)
+	if found < 6 {
+		t.Fatalf("found %d app icon renders, want at least the six known locations", found)
 	}
 }
 
 func TestAetherNavLogoStaysVisibleInBothThemes(t *testing.T) {
 	sidebar := readFrontendSrc(t, filepath.Join("components", "Sidebar.vue"))
-	aetherImg := regexp.MustCompile(`(?s)<img\b[^>]*aetherLogo[^>]*>`).FindString(sidebar)
-	if !strings.Contains(aetherImg, `class="nb-aether-logo"`) {
+	aetherIcon := regexp.MustCompile(`(?s)<span\b[^>]*nb-aether-logo[^>]*>`).FindString(sidebar)
+	if aetherIcon == "" {
 		t.Error("the Aether navigation logo has no theme-aware styling class")
+	}
+	if !strings.Contains(aetherIcon, `:style="aetherMask"`) {
+		t.Error("the Aether navigation logo is not painted through the aetherMask style")
+	}
+	for _, want := range []string{"WebkitMaskImage", "maskImage", "aetherLogo"} {
+		if !strings.Contains(sidebar, want) {
+			t.Errorf("the Aether navigation mask is missing %q", want)
+		}
 	}
 
 	css := withoutComments(readFrontendSrc(t, filepath.Join("styles", "theme.css")))
-	light := cssRuleBody(t, css, ".nb-aether-logo")
-	for _, want := range []string{"filter: brightness(0)", "object-fit: contain", "flex-shrink: 0"} {
-		if !strings.Contains(light, want) {
-			t.Errorf("the light-mode Aether logo rule does not declare %q", want)
+	rule := cssRuleBody(t, css, ".nb-aether-logo")
+	for _, want := range []string{
+		"background-color: currentColor",
+		"-webkit-mask-position: center",
+		"-webkit-mask-repeat: no-repeat",
+		"-webkit-mask-size: contain",
+		"flex: 0 0 20px",
+	} {
+		if !strings.Contains(rule, want) {
+			t.Errorf("the Aether logo rule does not declare %q", want)
 		}
 	}
-	dark := cssRuleBody(t, css, ":root.dark .nb-aether-logo")
-	if !strings.Contains(dark, "filter: none") {
-		t.Error("the dark-mode Aether logo does not restore the original white artwork")
+	if strings.Contains(rule, "filter:") {
+		t.Error("the Aether logo must follow currentColor, not a fixed filter")
 	}
 }
 

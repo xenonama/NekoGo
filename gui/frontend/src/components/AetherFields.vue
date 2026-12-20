@@ -13,11 +13,6 @@
       <label>Transport</label>
       <PickSelect v-model="model.aether.transport" icon="bolt" title="Transport" aria-label="Transport" quiet :options="transportOptions" />
       <label>MASQUE SNI</label><input v-model="model.aether.masqueSni" placeholder="www.cloudflare.com" />
-      <p v-if="model.aether.masqueSni?.trim()" class="muted aether-span">
-        Sent to Aether as --masque-sni: one server name or a comma-separated list (name1,name2), and
-        the core tries them in order. The list is passed as name1,name2,...; the core defaults to
-        www.cloudflare.com.
-      </p>
       <div v-if="model.aether.masqueSni?.trim()" class="aether-span aether-health">
         <button class="nb-act nb-act--ghost" :disabled="healthChecking || !backendAvailable" @click="checkSNIHealth">
           <Icon name="check" :size="14" />{{ healthChecking ? 'Checking SNI health...' : 'Check SNI health' }}
@@ -26,8 +21,8 @@
         <div v-for="h in sniHealth" :key="h.name" class="aether-health-row">
           <span class="mono">{{ h.name }}</span>
           <span :class="h.ok ? 'latency-good' : 'latency-bad'">{{ h.ok ? 'OK' : (h.errorKind || 'failed') }}</span>
-          <span v-if="h.ip" class="muted">{{ h.ip }}</span>
-          <span v-if="h.ok && h.latencyMs" class="muted">{{ h.latencyMs }} ms</span>
+          <span v-if="h.ip" class="muted nb-num">{{ h.ip }}</span>
+          <span v-if="h.ok && h.latencyMs" class="muted nb-num">{{ h.latencyMs }} ms</span>
           <span v-if="!h.ok && h.error" class="muted">{{ h.error }}</span>
         </div>
       </div>
@@ -41,9 +36,6 @@
     </template>
     <template v-if="showEch">
       <label>ECH</label><input type="checkbox" v-model="model.aether.ech" />
-      <p class="muted aether-span">
-        Hides the server name of the MASQUE handshake; without a usable key Aether does not connect.
-      </p>
       <template v-if="model.aether.ech">
         <label>ECH DNS resolver</label>
         <input v-model="model.aether.echDns" list="aether-ech-dns" placeholder="empty = use DNS resolvers" />
@@ -79,10 +71,6 @@
         <label>CDN edge lists</label>
         <details class="aether-fold" :open="cdnOpen" @toggle="cdnOpen = ($event.target as HTMLDetailsElement).open">
           <summary>{{ cdnSummary }}</summary>
-          <p class="muted">
-            Which of the edge lists built into Psiphon the fronting scan tries. None checked means all of
-            them; beside IPs of your own they are tried after those.
-          </p>
           <label v-for="s in cdnSetOptions" :key="s.value" class="aether-check">
             <input
               type="checkbox"
@@ -95,10 +83,6 @@
       </template>
       <label>Exit country</label><input v-model="model.aether.psiphonRegion" placeholder="US" />
       <label>Bundled server list</label><input type="checkbox" v-model="psiphonBundled" />
-      <p class="muted aether-span">
-        On: NekoGo hands Psiphon the server list it ships, so the first connection needs no list download.
-        Off: Psiphon fetches that list itself first, which a filtered network can block.
-      </p>
     </template>
 
     <label>Tor</label>
@@ -160,10 +144,6 @@
           <Icon name="refresh" :size="14" />Use the settings
         </button>
       </template>
-      <p v-else class="muted">
-        The line these settings build, on the placeholder port a command with no listener of its own gets.
-        Edit it to run your own.
-      </p>
     </div>
 
     <datalist id="aether-ech-dns">
@@ -423,25 +403,25 @@ onUnmounted(() => {
 .aether-span { grid-column: 1 / -1; margin: 0; }
 .aether-fold { min-width: 0; }
 .aether-fold > summary {
-  cursor: pointer; font-size: 13px; font-weight: 600; color: var(--accent);
+  cursor: pointer; font-size: var(--fs-md); font-weight: 600; color: var(--accent);
   padding: 6px 0;
 }
 .aether-fold > p { margin: 4px 0 8px; }
 .aether-nested { max-width: none; padding-bottom: 6px; }
 .aether-check {
   display: flex; align-items: center; gap: 8px;
-  font-size: 13px; font-weight: 400; padding: 3px 0; cursor: pointer;
+  font-size: var(--fs-md); font-weight: 400; padding: 3px 0; cursor: pointer;
 }
 .aether-cmd { min-width: 0; }
 .aether-cmd > p { margin: 6px 0; }
 .aether-health { display: flex; flex-direction: column; gap: 4px; }
 .aether-health-row {
   display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
-  padding: 3px 0; border-top: 1px solid var(--border); font-size: 12px;
+  padding: 3px 0; border-top: 1px solid var(--border); font-size: var(--fs-sm);
 }
 textarea {
   width: 100%; box-sizing: border-box; resize: vertical;
-  font-family: Consolas, 'Cascadia Code', monospace; font-size: 12px;
+  font-family: var(--font-mono); font-size: var(--fs-sm);
   border-radius: 10px; padding: 8px 10px;
 }
 </style>

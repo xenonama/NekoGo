@@ -141,6 +141,7 @@ func run() error {
 	})
 	appSvc.AttachWailsApp(app)
 	appSvc.StartAetherScheduler()
+	appSvc.StartSNIScheduler()
 	// Feature 49: authenticated local control pipe (nekogo-cli / --cli).
 	ctrlServer := appSvc.startControlServer()
 	defer ctrlServer.Close()

@@ -244,7 +244,7 @@ function add() {
 
 <style scoped>
 .sni-inspect { padding: 10px 14px 12px 34px; border-top: 1px dashed var(--border); background: var(--bg); }
-.sni-inspect-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 18px; font-size: 12px; }
+.sni-inspect-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 6px 18px; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .sni-inspect-grid span { display: flex; gap: 8px; min-width: 0; }
 .sni-inspect-grid em { font-style: normal; flex: 0 0 auto; }
 .sni-inspect-grid strong { font-weight: 600; overflow-wrap: anywhere; }

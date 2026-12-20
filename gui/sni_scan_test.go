@@ -202,10 +202,9 @@ func TestCancelSNIScanKeepsTheScanRunning(t *testing.T) {
 	}
 }
 
-// The scan's handshake must really go out split, and the split must be
-// lossless — otherwise the scanner would be measuring something the engine
-// never sends. This captures a real Go ClientHello on its way to a local TLS
-// server and asserts on the pieces it was cut into.
+// The engine's splitting shape must remain lossless and stable. This
+// captures a real Go ClientHello on its way to a local TLS server and
+// asserts on the pieces it was cut into.
 func TestSplitHelloConnCutsARealClientHello(t *testing.T) {
 	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer ts.Close()

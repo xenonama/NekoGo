@@ -13,12 +13,6 @@
         <Icon name="refresh" :size="14" />Refresh
       </button>
     </div>
-    <p class="muted">
-      Registers new WARP identities with the Aether core. The keys in use stay in place until every new
-      one of the kind is ready, so a failed or cancelled run keeps them. New keys are used from the next
-      connection.
-    </p>
-
     <div class="keys-ident">
       <div v-for="k in aether.keysList" :key="k.file" class="keys-ident-row">
         <span class="mono">{{ keyLine(k) }}</span>
@@ -28,11 +22,6 @@
 
     <div class="keys-package">
       <strong>Encrypted identity package</strong>
-      <p class="muted">
-        Export the WARP/Aether identity folder as one passphrase-encrypted file, or import a package
-        on another machine. Import validates every key before replacing anything and is refused
-        while the tunnel, a scan, or a key renewal is running.
-      </p>
       <div class="form-grid">
         <label>Passphrase</label>
         <input
@@ -43,13 +32,24 @@
         />
       </div>
       <div class="toolbar" style="padding: 8px 0 0">
+        <input
+          ref="pkgInput"
+          type="file"
+          accept=".nekogo-aether,.txt,text/plain"
+          style="display: none"
+          :disabled="pkgBusy || !backendAvailable"
+          @change="onImportFile"
+        />
         <button class="nb-act" :disabled="!canExport || pkgBusy" @click="exportIdentity">
           <Icon name="download" :size="14" />Export encrypted package
         </button>
-        <label class="nb-act nb-act--ghost" :class="{ disabled: pkgBusy || !backendAvailable }" style="cursor: pointer">
+        <button
+          class="nb-act nb-act--ghost"
+          :disabled="pkgBusy || !backendAvailable"
+          @click="pkgInput?.click()"
+        >
           <Icon name="upload" :size="14" />Choose package…
-          <input type="file" style="display: none" :disabled="pkgBusy || !backendAvailable" @change="onImportFile" />
-        </label>
+        </button>
         <button
           class="nb-act nb-act--primary"
           :disabled="!pendingPackage || !canExport || pkgBusy || !importAllowed"
@@ -69,19 +69,11 @@
       <label>API address</label>
       <input v-model="draft.enrollAddress" placeholder="blank = the address of the API server name" />
       <label>Fragment ClientHello</label><input type="checkbox" v-model="draft.fragment" />
-      <p class="muted aether-span">
-        Sends the ClientHello of the calls to the WARP API in pieces, for networks that filter the name
-        of the API.
-      </p>
       <template v-if="draft.fragment">
         <label>Fragment size</label><input v-model="draft.fragmentSize" placeholder="8-16" />
         <label>Fragment delay (ms)</label><input v-model="draft.fragmentDelay" placeholder="2-10" />
       </template>
       <label>ECH</label><input type="checkbox" v-model="draft.ech" />
-      <p class="muted aether-span">
-        Hides the server name of the calls to the WARP API; without a usable ECH key, no WARP key is
-        requested.
-      </p>
       <template v-if="draft.ech">
         <label>ECH DNS resolver</label>
         <input v-model="draft.echDns" list="aether-keys-ech-dns" placeholder="empty = use DNS resolvers" />
@@ -92,10 +84,6 @@
       <PickSelect v-model="draft.fingerprint" icon="tune" title="Fingerprint" aria-label="Fingerprint" quiet :options="fingerprintOptions" />
       <label>Reach the API through</label>
       <PickSelect v-model="draft.carrier" icon="shield" title="Reach the API through" aria-label="Reach the API through" quiet :options="carrierOptions" />
-      <p v-if="draft.carrier" class="muted aether-span">
-        The carrier has to come up before the calls to the WARP API can ride it, so the run is given
-        longer to finish.
-      </p>
 
       <label>Aether command</label>
       <div class="aether-cmd">
@@ -106,7 +94,6 @@
             <Icon name="refresh" :size="14" />Use the settings
           </button>
         </template>
-        <p v-else class="muted">The line these settings build. Edit it to run your own.</p>
       </div>
     </div>
 
@@ -206,6 +193,7 @@ const passphrase = ref('')
 const pkgBusy = ref(false)
 const pkgErr = ref('')
 const pkgMsg = ref('')
+const pkgInput = ref<HTMLInputElement | null>(null)
 const pendingPackage = ref('')
 const pendingName = ref('')
 
@@ -218,17 +206,17 @@ async function exportIdentity() {
   pkgErr.value = ''
   pkgMsg.value = ''
   try {
-    const blob = await backend.aetherExportIdentity(passphrase.value)
-    const bytes = new Blob([blob], { type: 'text/plain' })
-    const url = URL.createObjectURL(bytes)
-    const a = document.createElement('a')
     const stamp = new Date().toISOString().slice(0, 10)
-    a.href = url
-    a.download = `nekogo-aether-identity-${stamp}.nekogo-aether`
-    a.click()
-    URL.revokeObjectURL(url)
+    const path = await backend.saveAetherIdentity(
+      passphrase.value,
+      `nekogo-aether-identity-${stamp}.nekogo-aether`,
+    )
+    if (!path) {
+      pkgMsg.value = 'Export cancelled.'
+      return
+    }
     passphrase.value = ''
-    pkgMsg.value = 'Encrypted identity package exported. Keep the passphrase safe; it cannot be recovered.'
+    pkgMsg.value = `Encrypted identity package saved to ${path}. Keep the passphrase safe; it cannot be recovered.`
   } catch (e) {
     pkgErr.value = String(e)
   } finally {
@@ -239,7 +227,6 @@ async function exportIdentity() {
 async function onImportFile(ev: Event) {
   const input = ev.target as HTMLInputElement
   const file = input.files?.[0]
-  input.value = ''
   if (!file) return
   pkgErr.value = ''
   pkgMsg.value = ''
@@ -248,6 +235,8 @@ async function onImportFile(ev: Event) {
     pendingName.value = file.name
   } catch (e) {
     pkgErr.value = String(e)
+  } finally {
+    input.value = ''
   }
 }
 
@@ -420,7 +409,7 @@ onUnmounted(() => {
 .keys-ident { padding: 4px 0 10px; }
 .keys-ident-row {
   padding: 4px 0; border-top: 1px solid var(--border);
-  font-size: 12px; overflow-wrap: anywhere;
+  font-size: var(--fs-sm); overflow-wrap: anywhere;
 }
 .keys-ident-row:first-child { border-top: 0; }
 .keys-package {
@@ -434,7 +423,7 @@ onUnmounted(() => {
 .aether-cmd > p { margin: 6px 0; }
 textarea {
   width: 100%; box-sizing: border-box; resize: vertical;
-  font-family: Consolas, 'Cascadia Code', monospace; font-size: 12px;
+  font-family: var(--font-mono); font-size: var(--fs-sm);
   border-radius: 10px; padding: 8px 10px;
 }
 </style>

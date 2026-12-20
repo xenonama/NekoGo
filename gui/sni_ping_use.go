@@ -12,19 +12,25 @@ package main
 //
 // The engine itself never resolves SNIs at connect time: these calls are
 // the only path that turns a decoy name into an endpoint IP, and only on
-// an explicit user click. A failed probe records the failure stamp but
-// never changes the current primary selection.
+// an explicit user click. A failed probe records the failure stamp and
+// never selects the row; when Settings.SNIAutoScanOnConnect is enabled it
+// then hands off to the auto scanner (autoScanAfterFailedPing), which
+// probes the checked IP x decoy-SNI pool and pins the fastest working
+// pair if one exists.
 
 import (
 	"context"
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"time"
 )
 
 // beginSNIScan reserves the single probe slot shared with ScanSNIPairs.
 // A second probe while one is in flight fails fast instead of piling up.
+// finish is idempotent: a handler releases the slot before handing off to
+// the fallback auto scanner (which claims the same slot).
 func beginSNIScan(total int) (context.Context, func(), error) {
 	sniScanState.mu.Lock()
 	if sniScanState.running {
@@ -38,12 +44,15 @@ func beginSNIScan(total int) (context.Context, func(), error) {
 	sniScanState.total = total
 	sniScanState.last = ""
 	sniScanState.mu.Unlock()
+	var once sync.Once
 	finish := func() {
-		cancel()
-		sniScanState.mu.Lock()
-		sniScanState.running = false
-		sniScanState.cancel = nil
-		sniScanState.mu.Unlock()
+		once.Do(func() {
+			cancel()
+			sniScanState.mu.Lock()
+			sniScanState.running = false
+			sniScanState.cancel = nil
+			sniScanState.mu.Unlock()
+		})
 	}
 	return ctx, finish, nil
 }
@@ -138,6 +147,12 @@ func (a *App) SpoofPingAndUseIP(rawIP string) (SNIPairResult, error) {
 	}); err != nil {
 		a.emitLog("gui", "error", fmt.Sprintf("SNI ping & use: save result failed: %v", err))
 	}
+	// Release the single-probe slot before the opt-in fallback scan: a
+	// failed ping makes the auto scanner look for another checked SNI/IP.
+	finish()
+	if !res.OK {
+		a.autoScanAfterFailedPing(ip, sni)
+	}
 	return res, nil
 }
 
@@ -174,6 +189,8 @@ func (a *App) SpoofPingAndUseSNI(rawHost string) (SNIPairResult, error) {
 		}); uerr != nil {
 			a.emitLog("gui", "error", fmt.Sprintf("SNI ping & use: save result failed: %v", uerr))
 		}
+		finish()
+		a.autoScanAfterFailedPing("", host)
 		return res, fmt.Errorf("ping & use %s: resolve: %w", host, rerr)
 	}
 	res = probeOnePair(ctx, ip, host)
@@ -227,6 +244,10 @@ func (a *App) SpoofPingAndUseSNI(rawHost string) (SNIPairResult, error) {
 		}
 	}); err != nil {
 		a.emitLog("gui", "error", fmt.Sprintf("SNI ping & use: save result failed: %v", err))
+	}
+	finish()
+	if !res.OK {
+		a.autoScanAfterFailedPing(ip, host)
 	}
 	return res, nil
 }

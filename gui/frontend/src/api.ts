@@ -5,7 +5,7 @@
 // fails and the stores fall back to mock data.
 import * as App from '../bindings/nekogo/app.js'
 import { ref } from 'vue'
-import type { AetherIdentityImportResult, AetherKeyInfo, AetherKeysSettings, AetherKeysStatus, AetherScanHistoryEntry, AetherScanResult, AetherScanStatus, AetherSNIHealth, ChainExitMap, ConfigRepairReport, ConnectionList, ConnectTrace, ConnStatus, CountryRefreshResult, DiagnosticsExport, GeoIPStatus, HelperAuditEntry, IPTestResult, KillSwitchStatus, KillSwitchTestResult, LastNetworkResults, LinkImportResult, LogEntry, MemoryStats, PrivilegeStatus, Profile, ProfileValidation, Settings, SNIPairResult, SNIScanStatus, SNIConfig, SpoofPreviewResult, SpoofStats, SpoofStatus, SpeedTestResult, Stats, Subscription, TestResult, TorBridgeRefreshResult, UpdatableComponent, URLTestResult, WgKeyPair } from './types'
+import type { AetherIdentityImportResult, AetherKeyInfo, AetherKeysSettings, AetherKeysStatus, AetherScanHistoryEntry, AetherScanResult, AetherScanStatus, AetherSNIHealth, ChainExitMap, ConfigRepairReport, ConnectionList, ConnectTrace, ConnStatus, CountryRefreshResult, DiagnosticsExport, GeoIPStatus, HelperAuditEntry, IPTestResult, KillSwitchStatus, KillSwitchTestResult, LastNetworkResults, LinkImportResult, LogEntry, MemoryStats, PrivilegeStatus, Profile, ProfileValidation, Settings, SNIAutoScanHistoryEntry, SNIPairResult, SNIScanStatus, SNIConfig, SpoofPreviewResult, SpoofStats, SpoofStatus, SpeedTestResult, Stats, Subscription, TestResult, TorBridgeRefreshResult, UpdatableComponent, URLTestResult, WgKeyPair } from './types'
 import { defaultSettings } from './types'
 
 let useBackend = false
@@ -136,6 +136,9 @@ export const backend = {
   /** Feature 17: passphrase-encrypted WARP/Aether identity package. */
   aetherExportIdentity: async (passphrase: string): Promise<string> =>
     (await App.AetherExportIdentity(passphrase)) ?? '',
+  /** Native Save dialog for the encrypted identity package; '' on cancel. */
+  saveAetherIdentity: (passphrase: string, suggestedName: string): Promise<string> =>
+    Promise.resolve(App.SaveAetherIdentityAs(passphrase, suggestedName)),
   aetherImportIdentity: async (dataBase64: string, passphrase: string): Promise<AetherIdentityImportResult> =>
     (await App.AetherImportIdentity(dataBase64, passphrase)) as unknown as AetherIdentityImportResult,
   /** Feature 19: Tor bridge list refresh with TTL cache. */
@@ -328,6 +331,12 @@ export const backend = {
   // Advanced Mode Phase F: backup, restore, reset
   // (Settings -> Advanced -> Backup).
   exportAllData: () => Promise.resolve(App.ExportAllData()),
+  /** Native Save dialog for the full backup; returns '' on cancel. */
+  saveAllData: (suggestedName: string): Promise<string> =>
+    Promise.resolve(App.SaveAllDataAs(suggestedName)),
+  /** Native Save dialog for a text export (e.g. selected profiles). */
+  saveTextFile: (suggestedName: string, content: string): Promise<string> =>
+    Promise.resolve(App.SaveTextFile(suggestedName, content)),
   importAllData: (blob: string) => Promise.resolve(App.ImportAllData(blob)),
   viewRawConfig: () => Promise.resolve(App.ViewRawConfig()),
   resetToDefaults: (confirm: string) => Promise.resolve(App.ResetToDefaults(confirm)),
@@ -381,6 +390,8 @@ export const backend = {
   scanSNIStatus: async (): Promise<SNIScanStatus> =>
     (await App.ScanSNIStatus()) ?? { running: false, done: 0, total: 0 },
   cancelSNIScan: () => Promise.resolve(App.CancelSNIScan()),
+  sniAutoScanHistory: async (): Promise<SNIAutoScanHistoryEntry[]> =>
+    (await App.SNIAutoScanHistory()) ?? [],
   pingUseSpoofIP: (ip: string): Promise<SNIPairResult> =>
     Promise.resolve(App.SpoofPingAndUseIP(ip) as unknown as SNIPairResult),
   pingUseSpoofSNI: (host: string): Promise<SNIPairResult> =>
