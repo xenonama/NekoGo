@@ -207,6 +207,10 @@ func resetSNIDefaults(s *Settings) {
 			freshIPs[i].LastMs = old.LastMs
 			freshIPs[i].LastAt = old.LastAt
 			freshIPs[i].LastTLS = old.LastTLS
+			freshIPs[i].LastIssuer = old.LastIssuer
+			freshIPs[i].LastSubject = old.LastSubject
+			freshIPs[i].LastALPN = old.LastALPN
+			freshIPs[i].LastErrorKind = old.LastErrorKind
 		}
 	}
 	keepSNI := map[string]SNISNI{}
@@ -222,6 +226,10 @@ func resetSNIDefaults(s *Settings) {
 			freshSNIs[i].LastMs = old.LastMs
 			freshSNIs[i].LastAt = old.LastAt
 			freshSNIs[i].LastTLS = old.LastTLS
+			freshSNIs[i].LastIssuer = old.LastIssuer
+			freshSNIs[i].LastSubject = old.LastSubject
+			freshSNIs[i].LastALPN = old.LastALPN
+			freshSNIs[i].LastErrorKind = old.LastErrorKind
 		}
 	}
 	s.SNIIPs = freshIPs

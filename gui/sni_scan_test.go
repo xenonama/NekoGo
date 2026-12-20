@@ -73,6 +73,16 @@ func TestScanSNIPairsAgainstLocalTLS(t *testing.T) {
 	if r.TLSVersion == "" {
 		t.Fatal("TLSVersion empty on success")
 	}
+	// Row inspector data comes from the same handshake.
+	if r.CertIssuer == "" || r.CertSubject == "" {
+		t.Fatalf("certificate names missing on success: issuer=%q subject=%q", r.CertIssuer, r.CertSubject)
+	}
+	if r.ALPN == "" {
+		t.Fatal("ALPN empty on success, want the negotiated protocol")
+	}
+	if r.ErrorKind != "" {
+		t.Fatalf("ErrorKind = %q on success, want empty", r.ErrorKind)
+	}
 	// Results persist into the curated lists (BUG B6: never dropped).
 	got := a.store.GetSettings()
 	if len(got.SNIIPs) != 1 || len(got.SNISNIs) != 1 {
@@ -80,6 +90,9 @@ func TestScanSNIPairsAgainstLocalTLS(t *testing.T) {
 	}
 	if !got.SNIIPs[0].LastOK || got.SNIIPs[0].LastMs <= 0 || got.SNIIPs[0].LastAt == "" || got.SNIIPs[0].LastTLS == "" {
 		t.Fatalf("SNIIPs[0] not stamped: %+v", got.SNIIPs[0])
+	}
+	if got.SNIIPs[0].LastIssuer == "" || got.SNIIPs[0].LastSubject == "" || got.SNIIPs[0].LastALPN == "" {
+		t.Fatalf("SNIIPs[0] inspector stamp missing: %+v", got.SNIIPs[0])
 	}
 	if !got.SNISNIs[0].LastOK || got.SNISNIs[0].LastMs <= 0 || got.SNISNIs[0].LastAt == "" {
 		t.Fatalf("SNISNIs[0] not stamped: %+v", got.SNISNIs[0])
@@ -120,9 +133,15 @@ func TestScanSNIPairsClosedPort(t *testing.T) {
 	if res[0].OK || res[0].Error == "" {
 		t.Fatalf("closed port reported OK: %+v", res[0])
 	}
+	if res[0].ErrorKind == "" || res[0].LatencyMs <= 0 {
+		t.Fatalf("failure missing inspector fields: kind=%q latency=%d", res[0].ErrorKind, res[0].LatencyMs)
+	}
 	got := a.store.GetSettings()
 	if got.SNIIPs[0].LastOK {
 		t.Fatalf("failure persisted as LastOK=true: %+v", got.SNIIPs[0])
+	}
+	if got.SNIIPs[0].LastErrorKind == "" {
+		t.Fatalf("failure kind not persisted: %+v", got.SNIIPs[0])
 	}
 }
 

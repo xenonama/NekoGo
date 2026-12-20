@@ -27,6 +27,15 @@ func main() {
 var runSelfUpdateAtStartup = func([]string) (bool, error) { return false, nil }
 
 func run() error {
+	// Feature 44: the elevated helper process connects back over its
+	// authenticated named pipe and serves privileged requests; it never
+	// initialises Wails, config, or the single-instance guard.
+	if helperHandled, err := runElevatedHelperIfRequested(os.Args[1:]); err != nil {
+		return fmt.Errorf("elevated helper: %w", err)
+	} else if helperHandled {
+		return nil
+	}
+
 	// The update helper must run before the normal single-instance barrier,
 	// config, cleanup, or Wails: its parent is still alive and will exit only
 	// after this process has published readiness.
@@ -131,6 +140,13 @@ func run() error {
 		},
 	})
 	appSvc.AttachWailsApp(app)
+	appSvc.StartAetherScheduler()
+	// Feature 49: authenticated local control pipe (nekogo-cli / --cli).
+	ctrlServer := appSvc.startControlServer()
+	defer ctrlServer.Close()
+	// Feature 43: reconcile the persisted fail-closed kill switch with the
+	// OS firewall once the window is up (it can prompt for the helper UAC).
+	go appSvc.reconcileKillSwitchOnStartup()
 
 	window := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title:     "NekoGo",
@@ -158,6 +174,24 @@ func run() error {
 	// already swallows WM_CLOSE (w32 return 0) and only emits
 	// Common.WindowClosing, so Cancel() is sufficient — no native
 	// veto needed.
+	// Feature 46: a minimize/hide-to-tray schedules a delayed buffer trim;
+	// restoring/showing cancels it and tells the frontend to resume pollers.
+	window.RegisterHook(events.Common.WindowMinimise, func(event *application.WindowEvent) {
+		appSvc.NoteWindowMinimized(true)
+	})
+	window.RegisterHook(events.Common.WindowHide, func(event *application.WindowEvent) {
+		appSvc.NoteWindowMinimized(true)
+	})
+	window.RegisterHook(events.Common.WindowUnMinimise, func(event *application.WindowEvent) {
+		appSvc.NoteWindowMinimized(false)
+	})
+	window.RegisterHook(events.Common.WindowRestore, func(event *application.WindowEvent) {
+		appSvc.NoteWindowMinimized(false)
+	})
+	window.RegisterHook(events.Common.WindowShow, func(event *application.WindowEvent) {
+		appSvc.NoteWindowMinimized(false)
+	})
+
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
 		appSvc.emitLog("tray", "info", "[tray] window close intercepted")
 		if appSvc.ShouldHideOnClose() {

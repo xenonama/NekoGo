@@ -7,6 +7,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -120,8 +121,14 @@ func buildAetherArguments(p *Profile, port int) []string {
 		// normalizeMasqueSNI drops the default, and an old profile that
 		// still carries it is no different from saying nothing.
 		if aetherIsOverMasque(protocol) {
-			if v, ok := aetherSettingValue(cfg.MasqueSNI); ok && v != aetherMasqueSNI && aetherIsMasqueSNI(v) {
-				args = append(args, "--masque-sni", v)
+			if v, ok := aetherSettingValue(cfg.MasqueSNI); ok && v != aetherMasqueSNI {
+				if names, err := aetherMasqueSNINames(v); err == nil {
+					if len(names) == 1 && names[0] == aetherMasqueSNI {
+						// the core default; no override needed
+					} else {
+						args = append(args, "--masque-sni", strings.Join(names, ","))
+					}
+				}
 			}
 		}
 		if aetherIsOverMasque(protocol) && transport == "h2" {
@@ -338,6 +345,23 @@ func normalizeChainTor(cfg *Settings) error {
 	cfg.ChainTorRelays = aetherEnumDefault(aetherTorRelays, strings.TrimSpace(cfg.ChainTorRelays), "auto")
 	cfg.ChainTorBridgeLines = strings.TrimSpace(
 		strings.ReplaceAll(cfg.ChainTorBridgeLines, "\r\n", "\n"))
+	if len(cfg.TorBridgeSources) > 0 {
+		seen := map[string]bool{}
+		var out []string
+		for _, raw := range cfg.TorBridgeSources {
+			u := strings.TrimSpace(raw)
+			if u == "" || seen[u] {
+				continue
+			}
+			parsed, err := url.Parse(u)
+			if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Host == "" {
+				return fmt.Errorf("Tor bridge source %q is not an https:// URL", raw)
+			}
+			seen[u] = true
+			out = append(out, u)
+		}
+		cfg.TorBridgeSources = out
+	}
 	return nil
 }
 
@@ -534,12 +558,33 @@ func normalizeMasqueSNI(cfg *aetherSettings) error {
 	name := strings.TrimSpace(cfg.MasqueSNI)
 	inUse := aetherIsOverMasque(aetherProtocolDefault(cfg.Protocol)) &&
 		cfg.Psiphon != "only" && cfg.Tor != "only"
-	if inUse && name != "" && !aetherIsMasqueSNI(name) {
-		return fmt.Errorf("masque sni %q is not a domain name aether takes", name)
-	}
-	if name == "" || name == aetherMasqueSNI {
+	if name == "" {
 		cfg.MasqueSNI = ""
+		return nil
 	}
+	names, err := aetherMasqueSNINames(name)
+	if inUse && err != nil {
+		return err
+	}
+	if err != nil {
+		// Kept as written while the field is out of use, same as before.
+		return nil
+	}
+	// A single default name (the core's own www.cloudflare.com) means no
+	// override at all; a list keeps every non-default name, and the core
+	// receives --masque-sni name1,name2,...
+	if len(names) == 1 && names[0] == aetherMasqueSNI {
+		cfg.MasqueSNI = ""
+		return nil
+	}
+	var kept []string
+	for _, n := range names {
+		if n == aetherMasqueSNI && len(names) == 1 {
+			continue
+		}
+		kept = append(kept, n)
+	}
+	cfg.MasqueSNI = strings.Join(kept, ",")
 	return nil
 }
 

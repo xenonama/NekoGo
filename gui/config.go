@@ -212,6 +212,11 @@ func NewConfigStore(dir string) (*ConfigStore, error) {
 			return nil, fmt.Errorf("parse config.json: %w", err)
 		}
 		c.profiles = fc.Profiles
+		// Feature 39: decrypt DPAPI-wrapped credentials / subscription URLs.
+		// Old plaintext files still load and are re-saved sealed below.
+		secretsLegacy := unsealFileConfig(&fc)
+		c.profiles = fc.Profiles
+		c.settings = fc.Settings
 		// Older builds migrated the SNI-NekoBox sample rows
 		// (example.com:443, no credentials). They cannot connect and
 		// clutter every fresh install, so drop them on load. A real
@@ -244,6 +249,15 @@ func NewConfigStore(dir string) (*ConfigStore, error) {
 				log.Printf("[config] settings migration: save failed: %v", err)
 			} else if placeholdersRemoved > 0 {
 				log.Printf("[config] removed %d legacy example.com:443 placeholder profile(s)", placeholdersRemoved)
+			}
+		}
+		if secretsLegacy && loaded {
+			// One-time transparent migration: rewrite old plaintext secrets
+			// DPAPI-sealed right away instead of waiting for the next save.
+			if err := c.saveConfigLocked(); err != nil {
+				log.Printf("[config] secret encryption migration: save failed: %v", err)
+			} else {
+				log.Printf("[config] encrypted stored credentials at rest with Windows DPAPI")
 			}
 		}
 		if c.profiles == nil {
@@ -539,6 +553,7 @@ func (c *ConfigStore) saveConfigLocked() error {
 		profiles[i] = durableProfile(p)
 	}
 	fc := fileConfig{Profiles: profiles, Settings: durableSettings(c.settings)}
+	sealFileConfig(&fc)
 	data, err := json.Marshal(fc)
 	if err != nil {
 		return err
@@ -873,10 +888,12 @@ func (c *ConfigStore) GetSettings() Settings {
 	}
 	s.Subscriptions = cloneSlice(s.Subscriptions)
 	s.AetherScanResults = cloneSlice(s.AetherScanResults)
+	s.AetherScanHistory = cloneSlice(s.AetherScanHistory)
 	s.SNIIPs = cloneSlice(s.SNIIPs)
 	s.SNISNIs = cloneSlice(s.SNISNIs)
 	s.ProxyGroups = cloneSlice(s.ProxyGroups)
 	s.CollapsedProxyGroups = cloneSlice(s.CollapsedProxyGroups)
+	s.TorBridgeSources = cloneSlice(s.TorBridgeSources)
 	return s
 }
 
@@ -910,6 +927,7 @@ func (c *ConfigStore) SaveSettings(s Settings) error {
 	defer c.mu.Unlock()
 	s.Subscriptions = c.settings.Subscriptions
 	s.AetherScanResults = c.settings.AetherScanResults
+	s.AetherScanHistory = c.settings.AetherScanHistory
 	s.CoreOverrides = c.settings.CoreOverrides
 	s.SNIConfig = c.settings.SNIConfig
 	s.SNIIPs = mergeSNIIPStamps(s.SNIIPs, c.settings.SNIIPs)
@@ -946,6 +964,8 @@ func mergeSNIIPStamps(incoming, live []SNIIP) []SNIIP {
 		if old, ok := by[incoming[i].IP]; ok {
 			incoming[i].LastOK, incoming[i].LastMs = old.LastOK, old.LastMs
 			incoming[i].LastAt, incoming[i].LastTLS = old.LastAt, old.LastTLS
+			incoming[i].LastIssuer, incoming[i].LastSubject = old.LastIssuer, old.LastSubject
+			incoming[i].LastALPN, incoming[i].LastErrorKind = old.LastALPN, old.LastErrorKind
 		}
 	}
 	return incoming
@@ -964,6 +984,8 @@ func mergeSNIStamps(incoming, live []SNISNI) []SNISNI {
 		if old, ok := by[incoming[i].Host]; ok {
 			incoming[i].LastOK, incoming[i].LastMs = old.LastOK, old.LastMs
 			incoming[i].LastAt, incoming[i].LastTLS = old.LastAt, old.LastTLS
+			incoming[i].LastIssuer, incoming[i].LastSubject = old.LastIssuer, old.LastSubject
+			incoming[i].LastALPN, incoming[i].LastErrorKind = old.LastALPN, old.LastErrorKind
 		}
 	}
 	return incoming
@@ -1130,6 +1152,24 @@ func (c *ConfigStore) UpdateAetherScanResults(fn func([]AetherScanResult) []Aeth
 		return nil
 	}
 	c.markStateChangedLocked()
+	return nil
+}
+
+// UpdateAetherScanHistory applies fn to the durable scan-run history
+// under the store lock and persists config.json immediately.
+func (c *ConfigStore) UpdateAetherScanHistory(fn func([]AetherScanHistoryEntry) []AetherScanHistoryEntry) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	previous := c.settings.AetherScanHistory
+	next := fn(cloneSlice(previous))
+	c.settings.AetherScanHistory = next
+	if reflect.DeepEqual(previous, next) {
+		return nil
+	}
+	if err := c.saveLocked(); err != nil {
+		c.settings.AetherScanHistory = previous
+		return err
+	}
 	return nil
 }
 

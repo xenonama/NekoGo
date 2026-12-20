@@ -61,6 +61,10 @@ func stampSpoofIPResult(e *SNIIP, r SNIPairResult, now string) {
 	e.LastMs = r.LatencyMs
 	e.LastAt = now
 	e.LastTLS = r.TLSVersion
+	e.LastIssuer = r.CertIssuer
+	e.LastSubject = r.CertSubject
+	e.LastALPN = r.ALPN
+	e.LastErrorKind = r.ErrorKind
 }
 
 func stampSpoofSNIResult(e *SNISNI, r SNIPairResult, now string) {
@@ -68,6 +72,10 @@ func stampSpoofSNIResult(e *SNISNI, r SNIPairResult, now string) {
 	e.LastMs = r.LatencyMs
 	e.LastAt = now
 	e.LastTLS = r.TLSVersion
+	e.LastIssuer = r.CertIssuer
+	e.LastSubject = r.CertSubject
+	e.LastALPN = r.ALPN
+	e.LastErrorKind = r.ErrorKind
 }
 
 // SpoofPingAndUseIP probes one IP row against the pinned decoy SNI with a
@@ -156,6 +164,7 @@ func (a *App) SpoofPingAndUseSNI(rawHost string) (SNIPairResult, error) {
 	if rerr != nil {
 		now := time.Now().Format(time.RFC3339)
 		res.Error = rerr.Error()
+		res.ErrorKind = "dns"
 		if uerr := a.store.UpdateSNI(func(s *Settings) {
 			for i := range s.SNISNIs {
 				if normalizeFakeSNI(s.SNISNIs[i].Host) == host {

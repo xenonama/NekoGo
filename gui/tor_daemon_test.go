@@ -68,7 +68,7 @@ func torDaemonTestTree(t *testing.T) (exe, ptDir string) {
 	if err := os.MkdirAll(ptDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"lyrebird.exe", "conjure-client.exe"} {
+	for _, name := range []string{"lyrebird.exe", "conjure-client.exe", "snowflake-client.exe"} {
 		if err := os.WriteFile(filepath.Join(ptDir, name), []byte("not a real binary"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -275,9 +275,9 @@ func TestTorDaemonArgsRefusesLinesTheDaemonCannotDial(t *testing.T) {
 		},
 		{
 			name:       "a transport the bundle does not carry",
-			lines:      good + "\nsnowflake 192.0.2.5:443 " + torTestFP + " iat-mode=0\n",
+			lines:      good + "\nmeek 192.0.2.5:443 " + torTestFP + " iat-mode=0\n",
 			wantArgs:   true,
-			wantInNote: []string{"1 of", "snowflake"},
+			wantInNote: []string{"1 of", "meek"},
 		},
 		{
 			name:       "a line that is not a line",
@@ -327,10 +327,10 @@ func TestTorDaemonArgsRefusesLinesTheDaemonCannotDial(t *testing.T) {
 				t.Errorf("note repeats bridge material: %q", note)
 			}
 			// The refused transport never reaches the plugin list.
-			if strings.Contains(note, "webtunnel") || strings.Contains(note, "snowflake") {
+			if strings.Contains(note, "webtunnel") || strings.Contains(note, "meek") {
 				for _, p := range torArgValues(args, "--ClientTransportPlugin") {
 					if strings.Contains(p, "webtunnel,") || strings.HasPrefix(p, "webtunnel") ||
-						strings.Contains(p, "snowflake") {
+						strings.Contains(p, "meek") {
 						t.Errorf("the plugin list still names the dropped transport: %q", p)
 					}
 				}
@@ -472,7 +472,7 @@ func TestTorDaemonBridgesReachTheTransportTheyName(t *testing.T) {
 	if err := os.MkdirAll(ptDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"lyrebird.exe", "conjure-client.exe"} {
+	for _, name := range []string{"lyrebird.exe", "conjure-client.exe", "snowflake-client.exe"} {
 		if err := os.WriteFile(filepath.Join(ptDir, name), []byte("not a real binary"), 0o755); err != nil {
 			t.Fatal(err)
 		}

@@ -145,6 +145,7 @@ jobs:
           $assets = @(
             "gui\build\bin\nekogo_core.exe",
             "dist\nekogo.exe",
+            "dist\nekogo-cli.exe",
             "dist\NekoGo-Setup-v$env:VERSION.exe",
             "dist\NekoGo-Portable-v$env:VERSION.zip"
           )
@@ -165,6 +166,29 @@ jobs:
           Set-Content -LiteralPath release-assets\SHA256SUMS.txt -Value $lines -Encoding ascii
           Get-ChildItem -LiteralPath release-assets -File | Sort-Object Name | ForEach-Object {
             Write-Host "$($_.Name) ($($_.Length) bytes)"
+          }
+
+      # Feature 41: sign the release assets with the Ed25519 key whose public
+      # half is compiled into NekoGo. The seed lives only in the
+      # NEKOGO_UPDATE_SIGNING_KEY repository secret. When it is absent the
+      # build still runs, but the release is not self-updatable until a
+      # manifest is uploaded out of band (the app refuses unsigned assets).
+      - name: Sign update manifest
+        shell: pwsh
+        env:
+          NEKOGO_UPDATE_SIGNING_KEY: ${{ secrets.NEKOGO_UPDATE_SIGNING_KEY }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:NEKOGO_UPDATE_SIGNING_KEY)) {
+            Write-Warning "NEKOGO_UPDATE_SIGNING_KEY is not configured; release assets are unsigned and NekoGo will refuse them as updates."
+            exit 0
+          }
+          Push-Location gui
+          try {
+            go run ./cmd/nekogo-sign -key $env:NEKOGO_UPDATE_SIGNING_KEY -version $env:VERSION -dir ../release-assets -out ../release-assets
+            if ($LASTEXITCODE -ne 0) { throw "nekogo-sign failed" }
+          } finally {
+            Pop-Location
           }
 
       - name: Upload build artifact

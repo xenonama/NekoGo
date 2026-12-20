@@ -28,17 +28,25 @@ type profileRuntimeState struct {
 }
 
 type sniIPRuntimeState struct {
-	LastOK  bool   `json:"lastOk,omitempty"`
-	LastMs  int    `json:"lastMs,omitempty"`
-	LastAt  string `json:"lastAt,omitempty"`
-	LastTLS string `json:"lastTls,omitempty"`
+	LastOK        bool   `json:"lastOk,omitempty"`
+	LastMs        int    `json:"lastMs,omitempty"`
+	LastAt        string `json:"lastAt,omitempty"`
+	LastTLS       string `json:"lastTls,omitempty"`
+	LastIssuer    string `json:"lastIssuer,omitempty"`
+	LastSubject   string `json:"lastSubject,omitempty"`
+	LastALPN      string `json:"lastAlpn,omitempty"`
+	LastErrorKind string `json:"lastErrorKind,omitempty"`
 }
 
 type sniSNIRuntimeState struct {
-	LastOK  bool   `json:"lastOk,omitempty"`
-	LastMs  int    `json:"lastMs,omitempty"`
-	LastAt  string `json:"lastAt,omitempty"`
-	LastTLS string `json:"lastTls,omitempty"`
+	LastOK        bool   `json:"lastOk,omitempty"`
+	LastMs        int    `json:"lastMs,omitempty"`
+	LastAt        string `json:"lastAt,omitempty"`
+	LastTLS       string `json:"lastTls,omitempty"`
+	LastIssuer    string `json:"lastIssuer,omitempty"`
+	LastSubject   string `json:"lastSubject,omitempty"`
+	LastALPN      string `json:"lastAlpn,omitempty"`
+	LastErrorKind string `json:"lastErrorKind,omitempty"`
 }
 
 type configState struct {
@@ -132,7 +140,11 @@ func durableProfile(p Profile) Profile {
 }
 
 func sniIPRuntime(e SNIIP) sniIPRuntimeState {
-	return sniIPRuntimeState{LastOK: e.LastOK, LastMs: e.LastMs, LastAt: e.LastAt, LastTLS: e.LastTLS}
+	return sniIPRuntimeState{
+		LastOK: e.LastOK, LastMs: e.LastMs, LastAt: e.LastAt, LastTLS: e.LastTLS,
+		LastIssuer: e.LastIssuer, LastSubject: e.LastSubject,
+		LastALPN: e.LastALPN, LastErrorKind: e.LastErrorKind,
+	}
 }
 
 func (r sniIPRuntimeState) apply(e *SNIIP) {
@@ -140,6 +152,10 @@ func (r sniIPRuntimeState) apply(e *SNIIP) {
 	e.LastMs = r.LastMs
 	e.LastAt = r.LastAt
 	e.LastTLS = r.LastTLS
+	e.LastIssuer = r.LastIssuer
+	e.LastSubject = r.LastSubject
+	e.LastALPN = r.LastALPN
+	e.LastErrorKind = r.LastErrorKind
 }
 
 func (r sniIPRuntimeState) empty() bool {
@@ -147,7 +163,11 @@ func (r sniIPRuntimeState) empty() bool {
 }
 
 func sniSNIRuntime(e SNISNI) sniSNIRuntimeState {
-	return sniSNIRuntimeState{LastOK: e.LastOK, LastMs: e.LastMs, LastAt: e.LastAt, LastTLS: e.LastTLS}
+	return sniSNIRuntimeState{
+		LastOK: e.LastOK, LastMs: e.LastMs, LastAt: e.LastAt, LastTLS: e.LastTLS,
+		LastIssuer: e.LastIssuer, LastSubject: e.LastSubject,
+		LastALPN: e.LastALPN, LastErrorKind: e.LastErrorKind,
+	}
 }
 
 func (r sniSNIRuntimeState) apply(e *SNISNI) {
@@ -155,6 +175,10 @@ func (r sniSNIRuntimeState) apply(e *SNISNI) {
 	e.LastMs = r.LastMs
 	e.LastAt = r.LastAt
 	e.LastTLS = r.LastTLS
+	e.LastIssuer = r.LastIssuer
+	e.LastSubject = r.LastSubject
+	e.LastALPN = r.LastALPN
+	e.LastErrorKind = r.LastErrorKind
 }
 
 func (r sniSNIRuntimeState) empty() bool {
@@ -163,6 +187,11 @@ func (r sniSNIRuntimeState) empty() bool {
 
 func durableSettings(s Settings) Settings {
 	s.AetherScanResults = nil
+	// Feature 39: sealFileConfig mutates URLs on the marshal copy. Clone the
+	// slice so sealing never rewrites the live plaintext settings.
+	if s.Subscriptions != nil {
+		s.Subscriptions = cloneSlice(s.Subscriptions)
+	}
 	if s.SNIIPs != nil {
 		ips := cloneSlice(s.SNIIPs)
 		for i := range ips {
@@ -170,6 +199,10 @@ func durableSettings(s Settings) Settings {
 			ips[i].LastMs = 0
 			ips[i].LastAt = ""
 			ips[i].LastTLS = ""
+			ips[i].LastIssuer = ""
+			ips[i].LastSubject = ""
+			ips[i].LastALPN = ""
+			ips[i].LastErrorKind = ""
 		}
 		s.SNIIPs = ips
 	}
@@ -180,6 +213,10 @@ func durableSettings(s Settings) Settings {
 			snis[i].LastMs = 0
 			snis[i].LastAt = ""
 			snis[i].LastTLS = ""
+			snis[i].LastIssuer = ""
+			snis[i].LastSubject = ""
+			snis[i].LastALPN = ""
+			snis[i].LastErrorKind = ""
 		}
 		s.SNISNIs = snis
 	}

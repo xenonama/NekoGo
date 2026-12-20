@@ -76,6 +76,7 @@ var torTransportBinaries = map[string]string{
 	"obfs4":     "lyrebird.exe",
 	"webtunnel": "lyrebird.exe",
 	"conjure":   "conjure-client.exe",
+	"snowflake": "snowflake-client.exe",
 }
 
 // torDaemonStateDir is the persistent --DataDirectory, created before
@@ -230,8 +231,11 @@ func torBridgeArgs(exe string, s Settings) (args []string, note string, err erro
 		if len(types) == 0 {
 			continue
 		}
-		args = append(args, "--ClientTransportPlugin",
-			strings.Join(types, ",")+" exec "+torTransportBinaryPath(exe, binary))
+		plugin := strings.Join(types, ",") + " exec " + torTransportBinaryPath(exe, binary)
+		if seen["snowflake"] && torTransportBinaries["snowflake"] == binary {
+			plugin += torSnowflakePluginArgs(usable)
+		}
+		args = append(args, "--ClientTransportPlugin", plugin)
 	}
 	if len(reasons) > 0 {
 		note = fmt.Sprintf("%d of the %d bridge lines on disk are not dialable by %s: %s; this run dials the other %d.",
@@ -244,7 +248,40 @@ func torBridgeArgs(exe string, s Settings) (args []string, note string, err erro
 // torTransportOrder is the transport-name order the plugin arguments are
 // built in, so a rendered argv is stable: the map decides which binary
 // serves a type, this decides where the type appears in the list.
-var torTransportOrder = []string{"obfs4", "webtunnel", "conjure"}
+var torTransportOrder = []string{"obfs4", "webtunnel", "conjure", "snowflake"}
+
+// torSnowflakePluginArgs carries the first snowflake bridge line's
+// url= and fronts= options to snowflake-client, which takes them as
+// -url / -fronts. Keeping them here means the plugin the daemon execs
+// knows its broker and fronts even when tor only hands it the address.
+func torSnowflakePluginArgs(lines []string) string {
+	for _, line := range lines {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || strings.ToLower(fields[0]) != "snowflake" {
+			continue
+		}
+		var extra string
+		if u := torLineOption(fields, "url="); u != "" {
+			extra += " -url " + u
+		}
+		if f := torLineOption(fields, "fronts="); f != "" {
+			extra += " -fronts " + f
+		}
+		return extra
+	}
+	return ""
+}
+
+// torLineOption returns the value of the option named [prefix] (e.g.
+// "url=") in a bridge line's trailing options, or "".
+func torLineOption(fields []string, prefix string) string {
+	for _, f := range fields[3:] {
+		if strings.HasPrefix(strings.ToLower(f), prefix) {
+			return strings.TrimSpace(f[len(prefix):])
+		}
+	}
+	return ""
+}
 
 // torBinaryOrder lists the transport binaries in the order their
 // --ClientTransportPlugin arguments are emitted.

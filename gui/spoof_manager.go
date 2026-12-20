@@ -52,6 +52,10 @@ type SpoofManager struct {
 	mu      sync.Mutex
 	cmd     *exec.Cmd
 	process *os.Process
+	// Feature 44: when spawned by the elevated helper, hproc owns the
+	// process and cmd stays a non-nil identity token for stale-output checks.
+	hproc *helperProc
+	hpid  int
 	// stdin is the stop-request channel (see Stop): the only graceful-shutdown
 	// path Windows gives a Go parent over its child.
 	stdin      io.WriteCloser
@@ -700,36 +704,70 @@ func (m *SpoofManager) Start(profile *Profile, settings Settings) error {
 	m.log("info", fmt.Sprintf("[spoof] rendering config (port %d, endpoint %s:%d)", port, endpointIP, endpointPort))
 	cmd := exec.Command(exe, "run", "-c", cfgPath)
 	setHideWindow(cmd)
-	// The stop request goes down this pipe: Windows offers no other way for
-	// a Go parent to ask its child to exit, because os.Process.signal returns
-	// EWINDOWS for every signal except Kill (read from this toolchain's own
-	// src/os/exec_windows.go). The previous os.Interrupt call therefore never
-	// reached the engine's shutdown path, not once.
-	stdin, err := cmd.StdinPipe()
-	if err != nil {
-		_ = os.Remove(cfgPath)
-		m.lastError = err.Error()
-		m.mu.Unlock()
-		return fmt.Errorf("spoof stdin pipe: %w", err)
-	}
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		_ = stdin.Close()
-		_ = os.Remove(cfgPath)
-		m.lastError = err.Error()
-		m.mu.Unlock()
-		return fmt.Errorf("spoof stdout pipe: %w", err)
-	}
-	cmd.Stderr = &logWriter{ch: m.logCh, source: "spoof", ring: &m.recent}
-	if err := cmd.Start(); err != nil {
-		_ = stdin.Close()
-		_ = os.Remove(cfgPath)
-		m.lastError = err.Error()
-		m.mu.Unlock()
-		return fmt.Errorf("start sni-spoof: %w", err)
+	var (
+		stdin  io.WriteCloser
+		stdout io.ReadCloser
+		hproc  *helperProc
+	)
+	if settings.PrivilegeSplit && helperAvailable() {
+		// Feature 44: WinDivert is loaded by the elevated helper, so the
+		// GUI stays unelevated. stdout/stderr arrive as pipe frames.
+		hp, hs, out, herr := currentHelper().spawn(helperSpawnSpec{
+			Exe:        exe,
+			Args:       []string{"run", "-c", cfgPath},
+			Dir:        cmd.Dir,
+			Env:        cmd.Env,
+			WantStdin:  true,
+			Stderr:     &logWriter{ch: m.logCh, source: "spoof", ring: &m.recent},
+			StdoutPipe: true,
+		})
+		if herr != nil {
+			_ = os.Remove(cfgPath)
+			m.lastError = herr.Error()
+			m.mu.Unlock()
+			return fmt.Errorf("start sni-spoof via helper: %w", herr)
+		}
+		hproc, stdin, stdout = hp, hs, out
+		cmd = &exec.Cmd{}
+	} else {
+		// The stop request goes down this pipe: Windows offers no other way
+		// for a Go parent to ask its child to exit, because
+		// os.Process.signal returns EWINDOWS for every signal except Kill.
+		var err error
+		stdin, err = cmd.StdinPipe()
+		if err != nil {
+			_ = os.Remove(cfgPath)
+			m.lastError = err.Error()
+			m.mu.Unlock()
+			return fmt.Errorf("spoof stdin pipe: %w", err)
+		}
+		stdout, err = cmd.StdoutPipe()
+		if err != nil {
+			_ = stdin.Close()
+			_ = os.Remove(cfgPath)
+			m.lastError = err.Error()
+			m.mu.Unlock()
+			return fmt.Errorf("spoof stdout pipe: %w", err)
+		}
+		cmd.Stderr = &logWriter{ch: m.logCh, source: "spoof", ring: &m.recent}
+		if err := cmd.Start(); err != nil {
+			_ = stdin.Close()
+			_ = os.Remove(cfgPath)
+			m.lastError = err.Error()
+			m.mu.Unlock()
+			return fmt.Errorf("start sni-spoof: %w", err)
+		}
 	}
 	m.cmd = cmd
-	m.process = cmd.Process
+	if hproc != nil {
+		m.process = nil
+		m.hproc = hproc
+		m.hpid = hproc.pid
+	} else {
+		m.process = cmd.Process
+		m.hproc = nil
+		m.hpid = 0
+	}
 	m.stdin = stdin
 	m.configPath = cfgPath
 	m.port = port
@@ -783,7 +821,12 @@ func (m *SpoofManager) Start(profile *Profile, settings Settings) error {
 	// group's transport core keeps dialing the dead loopback port, so
 	// without the report the UI stays "connected" over a black hole.
 	go func() {
-		err := cmd.Wait()
+		var err error
+		if hproc != nil {
+			err = hproc.Wait()
+		} else {
+			err = cmd.Wait()
+		}
 		m.mu.Lock()
 		current := m.cmd == cmd && m.running && !m.stopRequested
 		port := m.port
@@ -807,6 +850,9 @@ func (m *SpoofManager) Start(profile *Profile, settings Settings) error {
 		// loopback connects / latency probes dialled it.
 		clearSpoofFrontPortIf(port)
 		ev := newEngineExit("spoof", cmd, err, started, m.recent.tail(engineLastLines))
+		if hproc != nil {
+			ev.PID = hproc.pid
+		}
 		m.log("warn", ev.Summary())
 		if handler != nil {
 			handler(ev)
@@ -864,7 +910,7 @@ func spoofReadyLine(msg string) bool {
 // and polls for the reaping (same contract as SingBoxManager.Stop).
 func (m *SpoofManager) Stop() error {
 	m.mu.Lock()
-	proc, cmd, cfgPath, stdin := m.process, m.cmd, m.configPath, m.stdin
+	proc, cmd, cfgPath, stdin, hproc := m.process, m.cmd, m.configPath, m.stdin, m.hproc
 	running := m.running
 	if running {
 		// The reaper must see this exit as requested, not as a fault.
@@ -880,13 +926,15 @@ func (m *SpoofManager) Stop() error {
 				m.configPath = ""
 				m.cmd = nil
 				m.process = nil
+				m.hproc = nil
+				m.hpid = 0
 			}
 			m.mu.Unlock()
 		}
 		return nil
 	}
 
-	if proc == nil || cmd == nil {
+	if cmd == nil || (proc == nil && hproc == nil) {
 		m.mu.Lock()
 		m.running = false
 		m.mu.Unlock()
@@ -915,7 +963,11 @@ func (m *SpoofManager) Stop() error {
 		// An engine wedged inside shutdown must not hold Connect open
 		// silently: escalate, and put the escalation in the log so a stuck
 		// WinDivert teardown is visible instead of looking like a clean stop.
-		_ = proc.Kill()
+		if hproc != nil {
+			_ = hproc.Kill()
+		} else {
+			_ = proc.Kill()
+		}
 		m.log("warn", "spoof engine did not answer the stop request; terminated")
 	}
 	_ = os.Remove(cfgPath)
@@ -924,6 +976,8 @@ func (m *SpoofManager) Stop() error {
 	m.running = false
 	m.cmd = nil
 	m.process = nil
+	m.hproc = nil
+	m.hpid = 0
 	m.stdin = nil
 	m.configPath = ""
 	m.mu.Unlock()

@@ -5,6 +5,82 @@ section whose heading matches the version in `VERSION`, so a release needs a
 matching entry before its tag is pushed. Entries are grouped by release, newest
 first.
 
+## [1.0.0-beta.16] - 2026-12-20
+
+### Added
+
+- **TLS inspector for SNI rows.** Every IP and decoy-SNI row in SNI Spoofing
+  can expand an info panel with the TLS version, handshake time, ALPN,
+  certificate issuer/subject and, for failures, a readable failure class
+  (timeout, reset, record-header, cert, alert, refused, dns).
+- **SNI routing dry-run.** **Preview route** shows the resolved endpoint and
+  decoy, config path, engine argv and sanitized config without writing a file
+  or starting the engine, with copy buttons for the argv and config.
+- **Aether multi-SNI health.** The MASQUE SNI field accepts a comma-separated
+  list and forwards it as `--masque-sni name1,name2`; **Check SNI health**
+  probes each name on its own and reports per-name results.
+- **Aether scan scheduler.** Optional scans run on startup, when the local
+  network fingerprint changes (network switch/new address) and once a day
+  (03:00). Every run uses the normal scan slot and records trigger-tagged
+  history. Ranked scan results, history and **Apply best on connect** are
+  available for Aether profiles.
+- **Chain exit map.** The Chain tab shows each leg of the live connection
+  (tunnel, exit-chain, final) with exit IP, ASN/organization, country,
+  latency, packet loss and attempt/success counts.
+- **Encrypted WARP/Aether identity transfer.** Identities can be exported to a
+  passphrase-encrypted archive (AES-256-GCM with PBKDF2-HMAC-SHA256) and
+  imported back. Import validates every staged file before replacing existing
+  identities; a wrong passphrase or tampered archive changes nothing.
+- **Tor bridge list refresh.** Refresh obfs4/snowflake bridge lines from
+  BridgeDB Moat over HTTPS and optional configured HTTPS sources. Lines are
+  validated, usable bridges are cached for 6 hours, and the UI shows each
+  source's contribution and the cache age.
+- **Signed update manifests.** Release assets are verified against
+  `nekogo-update-manifest.json` and its detached Ed25519 signature using the
+  embedded public key before the GitHub-published SHA-256 digest is trusted;
+  releases without a valid manifest are refused. `nekogo-sign` builds and
+  signs the manifest, and the release workflow runs it when the signing-key
+  secret is configured.
+- **Fail-closed kill switch.** Settings ? Security arms a Windows Firewall
+  kill switch: outbound traffic is blocked by default while NekoGo's engines
+  are allowed, the prior policy is saved before blocking, and the armed state
+  persists across crashes/restarts and is reconciled at startup and before
+  connect. Explicit Disconnect does not disarm it. **Test** verifies the OS
+  firewall state and engine allow rules.
+- **Privilege split with elevated helper.** An opt-in Security setting keeps
+  the GUI unelevated while TUN/WinDivert and firewall operations go through a
+  UAC-elevated helper over a per-launch authenticated named pipe (current-user
+  + SYSTEM DACL, 32-byte token, handshake before any operation). The Security
+  tab includes a helper/firewall audit trail, newest first.
+- **Memory trimming while minimized.** After the configured delay (default
+  5 minutes) in the tray/minimized state, NekoGo trims the backend log buffer,
+  runs GC/working-set trimming, suspends frontend pollers and drops chart
+  buffers; restoring resumes them. About shows working set, private bytes,
+  heap, log-buffer entries and the last trim's before/after.
+- **Virtualized long lists.** Profile lists build DOM rows only near the
+  viewport, so 1000+ profiles stay responsive. The log viewer keeps the full
+  filtered buffer in memory while rendering only visible rows (hover shows the
+  full line), and the backend log buffer is capped during memory trims.
+- **Overlapped connect preparation.** Profile validation/resolution and
+  best-endpoint application overlap the background orphan-core scan; staged
+  timings (prepare, kill-switch arm, orphan-scan wait, engine start, mode
+  sync, persist) are shown under the connection card.
+- **Local control CLI.** `nekogo-cli.exe` (built by `build.bat`, installed
+  beside the GUI and published with releases) talks to the running GUI over
+  an authenticated per-user named pipe using the token in
+  `%APPDATA%\NekoGo\control-token`: `connect [id]`, `disconnect`,
+  `status [--json]`, `switch <id>` and `scan [id]`.
+
+### Changed
+
+- **Secrets encrypted at rest with DPAPI.** Profile UUID/password values,
+  subscription URLs and Aether `Command` values are sealed with Windows DPAPI
+  (`dpapi1:` prefix) when saved. Existing plaintext configs are migrated
+  transparently on load and sealed on the next save.
+- **Fork updates require the signed manifest.** `nekogo.exe` and
+  `nekogo_core.exe` updates must match both the signed manifest and the
+  published GitHub digest.
+
 ## [1.0.0-beta.15] - 2026-12-18
 
 ### Changed

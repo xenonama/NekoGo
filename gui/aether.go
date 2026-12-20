@@ -455,8 +455,10 @@ func parseAetherLink(link string) (*Profile, error) {
 	}
 	// over-MASQUE-only values; a name the core would not take is dropped.
 	if aetherIsOverMasque(protocol) {
-		if sn := pick("sni"); sn != "" && aetherIsMasqueSNI(sn) {
-			cfg.MasqueSNI = sn
+		if sn := pick("sni"); sn != "" {
+			if names, err := aetherMasqueSNINames(sn); err == nil {
+				cfg.MasqueSNI = strings.Join(names, ",")
+			}
 		}
 		if pick("fragment_size") != "" || pick("fragment_delay") != "" {
 			if r, ok := aetherRangeParse(pick("fragment_size"), aetherFragmentSizeBounds); ok {
@@ -547,8 +549,10 @@ func buildAetherLink(p *Profile) (string, error) {
 	}
 	if aetherIsOverMasque(protocol) {
 		add("transport", transport)
-		if sn := strings.TrimSpace(cfg.MasqueSNI); sn != "" && sn != aetherMasqueSNI && aetherIsMasqueSNI(sn) {
-			add("sni", sn)
+		if sn := strings.TrimSpace(cfg.MasqueSNI); sn != "" && sn != aetherMasqueSNI {
+			if names, err := aetherMasqueSNINames(sn); err == nil {
+				add("sni", strings.Join(names, ","))
+			}
 		}
 		if cfg.Fragment {
 			add("fragment", "1")
@@ -668,6 +672,35 @@ func aetherIsECHDomain(value string) bool {
 func aetherIsMasqueSNI(value string) bool {
 	name := strings.TrimSuffix(value, ".")
 	return !strings.HasSuffix(name, ".") && !isNetipAddress(name) && aetherIsECHDomain(name)
+}
+
+// aetherMasqueSNINames splits a comma-separated MASQUE SNI list the way
+// the core's --masque-sni accepts it (aether 2.5+: name1,name2,...). Every
+// entry has to be a domain name; blank entries are dropped, duplicates
+// collapsed in first-seen order.
+func aetherMasqueSNINames(value string) ([]string, error) {
+	parts := strings.Split(value, ",")
+	var out []string
+	seen := map[string]bool{}
+	for _, raw := range parts {
+		name := strings.TrimSpace(raw)
+		if name == "" {
+			continue
+		}
+		if !aetherIsMasqueSNI(name) {
+			return nil, fmt.Errorf("masque sni %q is not a domain name aether takes", name)
+		}
+		key := strings.ToLower(strings.TrimSuffix(name, "."))
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, name)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("masque sni list is empty")
+	}
+	return out, nil
 }
 
 // isNetipAddress mirrors CoreOutboundBuilder.isNetipAddress: a literal

@@ -32,12 +32,17 @@ Core and data rows download while the current connection stays up. Applying a
 core update disconnects and reconnects only when the exact target image is in
 use; an update to an unused image does not interrupt the active profile.
 
-The NekoGo row downloads `nekogo.exe`, verifies the download (against GitHub's
-published SHA-256 digest when available), and stages a post-exit helper. After
-NekoGo exits, the helper rechecks the staged image's size and hash, replaces the
-running executable with a `.bak` backup, and rolls back if replacement or
-verification fails. It then relaunches NekoGo, passing `--connect <profile-id>`
-to reconnect the prior profile when one was active.
+The NekoGo row downloads `nekogo.exe` and requires the release's signed update
+manifest (`nekogo-update-manifest.json` plus the detached
+`nekogo-update-manifest.json.sig`). The signature is verified with the Ed25519
+public key compiled into NekoGo, the asset must be listed with the same
+SHA-256 in the signed manifest and (when GitHub publishes one) the GitHub
+digest. Releases without a valid manifest, or with a mismatched digest, are
+refused. After verification it stages a post-exit helper. After NekoGo exits,
+the helper rechecks the staged image's size and hash, replaces the running
+executable with a `.bak` backup, and rolls back if replacement or verification
+fails. It then relaunches NekoGo, passing `--connect <profile-id>` to reconnect
+the prior profile when one was active.
 
 Before a NekoGo release is published, its row reports `UpdateAvail=false` and
 `Notes="No NekoGo release published yet."` If the newest release lacks the
@@ -49,8 +54,13 @@ continue to use their independent sources.
 
 `.github/workflows/release.yml` is the preferred release path. It runs the
 existing `build.bat --yes` on `windows-latest`, collects the installer,
-portable ZIP, updater binaries (`nekogo.exe` and `nekogo_core.exe`), and
-`SHA256SUMS.txt`, then uploads a 14-day build artifact. `xray.exe` stays in
+portable ZIP, updater binaries (`nekogo.exe` and `nekogo_core.exe`), the
+control CLI (`nekogo-cli.exe`), and `SHA256SUMS.txt`, then signs the release
+with `go run ./cmd/nekogo-sign` to add `nekogo-update-manifest.json` and
+`nekogo-update-manifest.json.sig`, and uploads a 14-day build artifact. The
+signing key comes from the `NEKOGO_UPDATE_SIGNING_KEY` repository secret
+(32-byte Ed25519 seed as hex); when it is absent the build still runs but the
+release is unsigned and NekoGo refuses it as a self-update. `xray.exe` stays in
 each package's `bin\` folder and is not a standalone release asset. The
 release job attests provenance and creates or updates the GitHub release.
 `build.bat` downloads a missing `aether.exe` from Aether's latest release and
@@ -92,12 +102,15 @@ portable, updater binaries, checksum, and provenance assets.
 2. **Create a release** on `github.com/xenonama/NekoGo`
    (Releases → Draft a new release).
 
-3. **Upload the required release asset:**
-   - `dist\nekogo.exe`
+3. **Upload the required release assets:**
+   - `dist\nekogo.exe` (and `dist\nekogo-cli.exe` / the installer, portable
+     ZIP and `nekogo_core.exe` for packaged users)
+   - `nekogo-update-manifest.json` and `nekogo-update-manifest.json.sig`
+     generated with `go run ./cmd/nekogo-sign -key <seed-hex> -version
+     <VERSION> -dir <assets-dir> -out <assets-dir>`
 
-   Keep the filename exactly `nekogo.exe`. No `nekogo_core.exe`,
-   `NekoGo-Setup-*.exe`, or `NekoGo-Portable-*.zip` upload is needed by the
-   Updates panel.
+   Keep the filename exactly `nekogo.exe`. A release without the signed
+   manifest, or with digest mismatches, is refused by the NekoGo updater row.
 
 4. **Tag with the version from `VERSION`:**
    The tag must match the version embedded by `build.bat` (for example,

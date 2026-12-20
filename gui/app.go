@@ -187,6 +187,21 @@ type App struct {
 	// progress polled by the Aether tab.
 	aetherKeysStatusMu sync.Mutex
 	aetherKeysStatus   AetherKeysStatus
+	// aetherSchedMu guards the Aether scan scheduler loop (feature 15).
+	aetherSchedMu         sync.Mutex
+	aetherSchedStop       chan struct{}
+	aetherSchedDone       chan struct{}
+	aetherSchedLastDaily  string
+	aetherScanHistoryOnce sync.Once
+	// Feature 46: minimized/tray memory trim state (memory.go).
+	memMu        sync.Mutex
+	memStats     MemoryStats
+	memTrimmed   string
+	memTimer     *time.Timer
+	memMinimized bool
+	// Feature 48: last Connect staged timings.
+	connectTraceMu   sync.Mutex
+	lastConnectTrace *ConnectTrace
 }
 
 // noteError records a startup/tray-level error for LastError.
@@ -775,6 +790,9 @@ func (a *App) SaveSettings(s Settings) error {
 	if s.ConsoleLogLimit == nil {
 		s.ConsoleLogLimit = intPtr(defaultConsoleLogLimit)
 	}
+	if s.MemoryTrimMinutes < 0 {
+		return fmt.Errorf("memoryTrimMinutes must be zero or greater")
+	}
 	// TUN stack (CPU audit #1): fail fast on values sing-tun would
 	// reject; empty normalizes to the default ("system") so configs
 	// written before the setting existed converge on the cheap stack.
@@ -902,6 +920,8 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 	}
 	defer a.refreshTray()
 	defer a.setConnectBusy(false)
+	trace := a.beginConnectTrace(id)
+	defer func() { trace.finish(a, retErr) }()
 	a.refreshTray()
 	defer func() {
 		if a.connectCurrent(epoch) {
@@ -912,10 +932,17 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 		retErr = errConnectAborted
 	}()
 	// A stray core from a crashed session can hold the mixed/API
-	// ports. The startup orphan scan reaps those; wait for it (the
-	// scan runs in the background so the window appears immediately)
-	// so a port conflict can never reach the first Connect.
-	a.waitOrphanScan()
+	// ports. The startup orphan scan reaps those and runs in the
+	// background; Feature 48 lets profile lookup, scan-best selection,
+	// validation and core resolution overlap it. The wait lands right
+	// before the core is spawned, so a port conflict still can never
+	// reach the first Connect.
+	prepStart := time.Now()
+	orphanReady := make(chan struct{})
+	go func() {
+		a.waitOrphanScan()
+		close(orphanReady)
+	}()
 	if !a.connectCurrent(epoch) {
 		return errConnectAborted
 	}
@@ -956,6 +983,9 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 			p = saved
 		}
 	}
+	// Apply the best-ranked Aether scan result when the setting asks for
+	// it (feature 15); the stored profile is never rewritten by this.
+	p = a.applyBestAetherScanOnConnect(p, settings)
 	// Preflight the profile before any engine is spawned. The same
 	// findings the editor shows are the reason a stale profile (imported
 	// before the rule, hand-edited JSON, a REALITY row on the spoof core)
@@ -988,16 +1018,40 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 	// resumes it through --connect. Xray ignores both, so proxy-only users
 	// are never gated.
 	if msg := elevationMessage(&p, settings); msg != "" {
-		if _, err := a.store.SetActiveProfileIDIfUnchanged(id, activeAtStart); err != nil {
-			a.emitLog("gui", "error", fmt.Sprintf("Connect: persist elevation target: %v", err))
+		// Feature 44: with the privilege split enabled, TUN/WinDivert stay
+		// privileged but run from the elevated helper, so the GUI itself
+		// does not need to be elevated.
+		if runtime.GOOS == "windows" && settings.PrivilegeSplit && a.EnsureHelperForConnect() {
+			a.emitLog("gui", "info", "Connect: privileged TUN/WinDivert operations routed through the elevated helper")
+		} else {
+			if _, err := a.store.SetActiveProfileIDIfUnchanged(id, activeAtStart); err != nil {
+				a.emitLog("gui", "error", fmt.Sprintf("Connect: persist elevation target: %v", err))
+			}
+			a.emitLog("gui", "error", msg)
+			a.noteError(msg)
+			return errors.New(msg)
 		}
-		a.emitLog("gui", "error", msg)
-		a.noteError(msg)
-		return errors.New(msg)
+	}
+	// Feature 43: fail-closed kill switch (re)armed before the tunnel starts.
+	if settings.KillSwitch {
+		ksStart := time.Now()
+		if err := a.rearmKillSwitchOnConnect(settings); err != nil {
+			msg := fmt.Sprintf("Connect: kill switch is enabled but could not be armed: %v", err)
+			a.emitLog("gui", "error", msg)
+			a.noteError(msg)
+			return errors.New(msg)
+		}
+		trace.add("kill_switch_arm", ksStart, false)
 	}
 	for _, note := range idleChainNotes(&p, settings) {
 		a.emitLog("chain", "warn", "[chain] "+note)
 	}
+	// Feature 48: preparation is done; only now wait for the orphan scan
+	// before spawning anything.
+	trace.add("prepare", prepStart, false)
+	orphanWaitStart := time.Now()
+	<-orphanReady
+	trace.add("orphan_scan_wait", orphanWaitStart, true)
 	if !a.connectCurrent(epoch) {
 		return errConnectAborted
 	}
@@ -1005,6 +1059,7 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 	if a.coreStarter != nil {
 		start = a.coreStarter
 	}
+	spawnStart := time.Now()
 	if err := start(&p, settings); err != nil {
 		if !a.connectCurrent(epoch) || errors.Is(err, errConnectAborted) {
 			a.revertSystemProxyOnExit("cancelled connect")
@@ -1020,6 +1075,7 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 		}
 		return tunStartHint(err, &p, settings)
 	}
+	trace.add("engine_start", spawnStart, false)
 	if !a.connectCurrent(epoch) {
 		return errConnectAborted
 	}
@@ -1036,6 +1092,7 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 	// auto path exactly as before. Do NOT fail Connect when only the OS
 	// proxy could not be set — the core is running; the UI surfaces
 	// LastError.
+	modeStart := time.Now()
 	if tunModeFor(&p, settings) {
 		if a.getAutoProxy() {
 			if err := a.ClearSystemProxy(); err != nil {
@@ -1057,9 +1114,11 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 	if !a.connectCurrent(epoch) {
 		return errConnectAborted
 	}
+	trace.add("mode_sync", modeStart, false)
 	// BUG-040: persistence failures must not masquerade as success.
 	// The core is running, but restart/auto-connect state would be
 	// silently lost — aggregate the errors and return them.
+	persistStart := time.Now()
 	connectedAt := time.Now().Format(time.RFC3339)
 	var persistErrs []error
 	// Single-field stamp: the connect probe ran for seconds and the row
@@ -1095,6 +1154,7 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 	if !a.connectCurrent(epoch) {
 		return errConnectAborted
 	}
+	trace.add("persist", persistStart, false)
 	a.clearError()
 	if len(persistErrs) > 0 {
 		return errors.Join(persistErrs...)
@@ -3180,6 +3240,7 @@ func (a *App) Shutdown() {
 	a.quitting = true
 	a.mu.Unlock()
 	a.invalidateConnect()
+	a.StopAetherScheduler()
 	a.waitCountryRefresh()
 	if err := a.store.Flush(); err != nil {
 		a.emitLog("gui", "warn", fmt.Sprintf("config state flush on shutdown failed: %v", err))

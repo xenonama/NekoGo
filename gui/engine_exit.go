@@ -34,8 +34,8 @@ type EngineExit struct {
 // manager assembled by hand) leaves Uptime at 0 instead of a huge value.
 func newEngineExit(engine string, cmd *exec.Cmd, err error, started time.Time, lines []string) EngineExit {
 	ev := EngineExit{Engine: engine, Err: err, StartedAt: started, LastLines: lines}
-	if cmd != nil && cmd.Process != nil {
-		ev.PID = cmd.Process.Pid
+	if cmd != nil {
+		ev.PID = cmdPID(cmd)
 	}
 	if !started.IsZero() {
 		ev.Uptime = time.Since(started)

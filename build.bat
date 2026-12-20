@@ -473,6 +473,15 @@ if errorlevel 1 (echo   [ERR] go build failed & goto :fail)
 if not exist "%EXE%" (echo   [ERR] nekogo.exe not produced & goto :fail)
 echo   [ok] nekogo.exe
 
+REM Feature 49: console companion that drives the authenticated local
+REM control pipe (nekogo-cli connect/disconnect/status/switch/scan).
+set "CLI_EXE=%BUILDBIN%\nekogo-cli.exe"
+if exist "%CLI_EXE%" del "%CLI_EXE%" >nul 2>nul
+go build -trimpath -ldflags="-s -w" -o "%CLI_EXE%" ./cmd/nekogo-cli
+if errorlevel 1 (echo   [ERR] nekogo-cli build failed & goto :fail)
+if not exist "%CLI_EXE%" (echo   [ERR] nekogo-cli.exe not produced & goto :fail)
+echo   [ok] nekogo-cli.exe
+
 REM ============================================================
 REM  STEP 7 - Copy runtime files + stage portable ZIP
 REM ============================================================
@@ -538,6 +547,8 @@ set "PORTABLE_BIN=%PORTABLE_STAGE%\bin"
 mkdir "%PORTABLE_BIN%" >nul 2>nul
 
 copy /Y "%BUILDBIN%\nekogo.exe"         "%PORTABLE_STAGE%\" >nul 2>nul
+copy /Y "%BUILDBIN%\nekogo-cli.exe"     "%PORTABLE_STAGE%\" >nul 2>nul
+copy /Y "%BUILDBIN%\nekogo-cli.exe"     "%DIST%\nekogo-cli.exe" >nul 2>nul
 copy /Y "%BUILDBIN%\nekogo_core.exe" "%PORTABLE_BIN%\" >nul 2>nul
 REM The official sing-box CLI is a separate binary (Upstream core engine),
 REM fetched by STEP 2d when missing and still optional at packaging.
@@ -577,6 +588,8 @@ REM A running NekoGo or engine locks its exe: rmdir/copy above then fail
 REM silently on that file and the zip + installer ship the PREVIOUS build.
 REM Compare every staged file with the fresh one and fail loudly instead.
 call :same "%BUILDBIN%\nekogo.exe" "%PORTABLE_STAGE%\nekogo.exe"
+if errorlevel 1 goto :fail
+call :same "%BUILDBIN%\nekogo-cli.exe" "%PORTABLE_STAGE%\nekogo-cli.exe"
 if errorlevel 1 goto :fail
 call :same "%BUILDBIN%\nekogo_core.exe" "%PORTABLE_BIN%\nekogo_core.exe"
 if errorlevel 1 goto :fail
@@ -620,6 +633,7 @@ REM README
     echo.
     echo CONTENTS:
     echo   nekogo.exe         - Wails3 GUI ^(sing-box + Xray^)
+    echo   nekogo-cli.exe     - command-line control client ^(connect/disconnect/status/switch/scan^)
     echo   bin\nekogo_core.exe  - NekoGo Core ^(NekoBox-based sing-box fork; Thrift RPC; the bundled engine^)
     echo   bin\sing-box.exe     - official sing-box CLI ^(Upstream core engine; optional^)
     echo   bin\mihomo.exe       - mihomo / Clash Meta core ^(mihomo profiles; optional^)

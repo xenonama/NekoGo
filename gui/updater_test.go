@@ -4,6 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -754,6 +758,37 @@ func TestSamePathFoldsSpelling(t *testing.T) {
 // downloads for each asset name. Tests redirect github-api at it.
 func fakeForkServer(t *testing.T, tag string, assets map[string][]byte) *httptest.Server {
 	t.Helper()
+	// Feature 41: every fake release also carries a signed manifest, signed
+	// with a test seed; the app verifies with the matching public key.
+	const testSeedHex = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+	seed, err := hex.DecodeString(testSeedHex)
+	if err != nil {
+		t.Fatalf("test seed: %v", err)
+	}
+	priv := ed25519.NewKeyFromSeed(seed)
+	pub := priv.Public().(ed25519.PublicKey)
+	oldKey := updateManifestPublicKeyHex
+	updateManifestPublicKeyHex = hex.EncodeToString(pub)
+	t.Cleanup(func() { updateManifestPublicKeyHex = oldKey })
+
+	manifestAssets := make(map[string]string, len(assets))
+	for name, payload := range assets {
+		sum := sha256.Sum256(payload)
+		manifestAssets[name] = hex.EncodeToString(sum[:])
+	}
+	manifestDoc := updateManifest{
+		Version:  strings.TrimPrefix(tag, "v"),
+		IssuedAt: time.Now().UTC().Format(time.RFC3339),
+		Assets:   manifestAssets,
+	}
+	manifestBytes, err := json.MarshalIndent(manifestDoc, "", "  ")
+	if err != nil {
+		t.Fatalf("manifest: %v", err)
+	}
+	sig := ed25519.Sign(priv, manifestBytes)
+	assets[updateManifestAssetName] = manifestBytes
+	assets[updateManifestSigName] = []byte(hex.EncodeToString(sig))
+
 	var srv *httptest.Server
 	mux := http.NewServeMux()
 	mux.HandleFunc("/repos/xenonama/NekoGo/releases", func(w http.ResponseWriter, r *http.Request) {

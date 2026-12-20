@@ -2940,8 +2940,7 @@ func (a *App) updateNekoGoCore() (*UpdatableComponent, error) {
 		a.updateLog("nekogo_core", "error", "[update:nekogo_core] ERROR: "+err.Error())
 		return nil, err
 	}
-	if err := a.verifyDigest("nekogo_core", asset.Name, asset.Digest, data); err != nil {
-		a.updateLog("nekogo_core", "error", "[update:nekogo_core] ERROR: "+err.Error())
+	if err := a.verifyForkAssetDigest("nekogo_core", rel, asset, data); err != nil {
 		return nil, err
 	}
 	installed, installErr, reconnectErr := a.applyCoreImage("nekogo_core", dest, data, false, func() error {
@@ -3005,8 +3004,7 @@ func (a *App) updateNekoGo() (*UpdatableComponent, error) {
 		a.updateLog("nekogo", "error", "[update:nekogo] ERROR: "+err.Error())
 		return nil, err
 	}
-	if err := a.verifyDigest("nekogo", asset.Name, asset.Digest, data); err != nil {
-		a.updateLog("nekogo", "error", "[update:nekogo] ERROR: "+err.Error())
+	if err := a.verifyForkAssetDigest("nekogo", rel, asset, data); err != nil {
 		return nil, err
 	}
 	current, err := os.ReadFile(target)

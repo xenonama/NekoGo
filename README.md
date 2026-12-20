@@ -2,7 +2,7 @@
 
 A fork of NekoBox with a completely new GUI (Go + Wails3 + Vue 3).
 
-Current version: **1.0.0-beta.15**. See [CHANGELOG.md](CHANGELOG.md) for the
+Current version: **1.0.0-beta.16**. See [CHANGELOG.md](CHANGELOG.md) for the
 canonical, release-by-release notes (the section below is the long-form
 history kept from before that file existed).
 
@@ -111,6 +111,31 @@ replacing `source\`.
 
 The release workflow reads [CHANGELOG.md](CHANGELOG.md); the notes below are
 the earlier long-form history.
+
+### 1.0.0-beta.16
+
+- SNI Spoofing rows now have a **TLS inspector** (TLS version, handshake time,
+  ALPN, certificate issuer/subject, readable failure classes) and a
+  **routing dry-run** card that previews the resolved route, engine argv and
+  sanitized config without launching anything.
+- Aether: comma-separated MASQUE SNI lists with per-name health checks,
+  scheduled scans (startup, network change, daily) with ranked results,
+  history and apply-best-on-connect, and passphrase-encrypted identity
+  export/import.
+- Chain: per-leg exit map (exit IP, ASN, country, latency, loss) and Tor
+  obfs4/snowflake bridge refresh with validation, 6-hour cache and source/age
+  reporting.
+- Security: fail-closed Windows Firewall kill switch with self-test, an
+  opt-in privilege split that runs TUN/WinDivert and firewall work through an
+  authenticated elevated helper with an audit trail, and DPAPI encryption of
+  stored profile credentials, subscription URLs and Aether commands.
+- Performance: scheduled memory trimming while minimized/in the tray with an
+  About memory card, virtualized profile/log lists, overlapped connect
+  preparation with staged timings, and a signed update manifest verified
+  before asset hashes are trusted.
+- A new `nekogo-cli.exe` control client (`connect`, `disconnect`, `status
+  --json`, `switch`, `scan`) drives a running NekoGo over an authenticated
+  local named pipe.
 
 ### 1.0.0-beta.15
 

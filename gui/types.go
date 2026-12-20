@@ -542,10 +542,35 @@ type Settings struct {
 	// kept, newest-last. They survive tab switches and restarts; the
 	// scan APIs update this list atomically.
 	AetherScanResults []AetherScanResult `json:"aetherScanResults,omitempty"`
+	// Aether scan scheduler flags: run a scan on startup, when the
+	// network changes, and once a day; and when connecting an Aether
+	// profile apply the best-ranked scan result first.
+	AetherScanOnStartup       bool `json:"aetherScanOnStartup,omitempty"`
+	AetherScanOnNetworkChange bool `json:"aetherScanOnNetworkChange,omitempty"`
+	AetherScanDaily           bool `json:"aetherScanDaily,omitempty"`
+	AetherApplyBestOnConnect  bool `json:"aetherApplyBestOnConnect,omitempty"`
+	// AetherScanHistory is the newest-first log of scan runs (manual
+	// and scheduled), capped in the backend and carried over on save.
+	AetherScanHistory []AetherScanHistoryEntry `json:"aetherScanHistory,omitempty"`
 	// AetherKeys are the WARP-key renewal knobs of the Aether tab. The
 	// identities themselves live in TOML files beside the core, never in
 	// config.json.
 	AetherKeys aetherKeysSettings `json:"aetherKeys,omitempty"`
+	// TorBridgeSources are extra HTTPS URLs the Tor bridge list refresh
+	// reads plain bridge lines from (the built-in BridgeDB/Moat source is
+	// always consulted). Each entry must be an https:// URL.
+	TorBridgeSources []string `json:"torBridgeSources,omitempty"`
+	// KillSwitch arms the fail-closed Windows Firewall/WFP block while
+	// connected: outbound traffic is blocked at the OS for everything
+	// except the tunnel engines, so an engine crash cannot leak.
+	KillSwitch bool `json:"killSwitch,omitempty"`
+	// PrivilegeSplit runs TUN/WinDivert privileged operations through the
+	// elevated helper process over an authenticated pipe instead of
+	// requiring the whole GUI to be elevated.
+	PrivilegeSplit bool `json:"privilegeSplit,omitempty"`
+	// MemoryTrimMinutes is how long the app stays minimized/in tray before
+	// suspending pollers and trimming buffers; 0 disables automatic trim.
+	MemoryTrimMinutes int `json:"memoryTrimMinutes,omitempty"`
 }
 
 // SNIConfig mirrors the sni-spoof engine tuning knobs
@@ -565,13 +590,17 @@ type SNIConfig struct {
 
 // SNIIP is one Cloudflare endpoint candidate in the SNI tab list.
 type SNIIP struct {
-	IP       string `json:"ip"`
-	Source   string `json:"source,omitempty"`
-	LastOK   bool   `json:"lastOk,omitempty"`
-	LastMs   int    `json:"lastMs,omitempty"`
-	LastAt   string `json:"lastAt,omitempty"`
-	LastTLS  string `json:"lastTls,omitempty"`
-	Selected *bool  `json:"selected,omitempty"`
+	IP            string `json:"ip"`
+	Source        string `json:"source,omitempty"`
+	LastOK        bool   `json:"lastOk,omitempty"`
+	LastMs        int    `json:"lastMs,omitempty"`
+	LastAt        string `json:"lastAt,omitempty"`
+	LastTLS       string `json:"lastTls,omitempty"`
+	LastIssuer    string `json:"lastIssuer,omitempty"`
+	LastSubject   string `json:"lastSubject,omitempty"`
+	LastALPN      string `json:"lastAlpn,omitempty"`
+	LastErrorKind string `json:"lastErrorKind,omitempty"`
+	Selected      *bool  `json:"selected,omitempty"`
 }
 
 // IsSelected reports whether the entry joins the active spoof pool.
@@ -581,13 +610,17 @@ func (e SNIIP) IsSelected() bool { return e.Selected == nil || *e.Selected }
 
 // SNISNI is one decoy-SNI candidate in the SNI tab list.
 type SNISNI struct {
-	Host     string `json:"host"`
-	Source   string `json:"source,omitempty"`
-	LastOK   bool   `json:"lastOk,omitempty"`
-	LastMs   int    `json:"lastMs,omitempty"`
-	LastAt   string `json:"lastAt,omitempty"`
-	LastTLS  string `json:"lastTls,omitempty"`
-	Selected *bool  `json:"selected,omitempty"`
+	Host          string `json:"host"`
+	Source        string `json:"source,omitempty"`
+	LastOK        bool   `json:"lastOk,omitempty"`
+	LastMs        int    `json:"lastMs,omitempty"`
+	LastAt        string `json:"lastAt,omitempty"`
+	LastTLS       string `json:"lastTls,omitempty"`
+	LastIssuer    string `json:"lastIssuer,omitempty"`
+	LastSubject   string `json:"lastSubject,omitempty"`
+	LastALPN      string `json:"lastAlpn,omitempty"`
+	LastErrorKind string `json:"lastErrorKind,omitempty"`
+	Selected      *bool  `json:"selected,omitempty"`
 }
 
 // IsSelected reports whether the entry joins the active spoof pool
@@ -676,7 +709,8 @@ func DefaultSettings() Settings {
 		SpoofEnabled: boolPtr(true),
 		// The Reconnect button restarts every leg, which is what it did
 		// before the mode existed; the chain handoff is opt-in.
-		ReconnectMode: reconnectRestart,
+		ReconnectMode:     reconnectRestart,
+		MemoryTrimMinutes: 5,
 	}
 }
 

@@ -113,6 +113,9 @@ Section "Install"
   Call AbortIfRunning
   SetOutPath "$INSTDIR"
   File "${PORTABLE_STAGE}\nekogo.exe"
+  ; Feature 49: command-line control client for the authenticated local
+  ; control pipe (connect / disconnect / status / switch / scan).
+  File /nonfatal "${PORTABLE_STAGE}\nekogo-cli.exe"
   File "${PORTABLE_STAGE}\README.txt"
   ; Every engine lives in bin\ (PattN-style layout) so the GUI resolves
   ; them from one place and updates install there too.
@@ -188,6 +191,7 @@ Section "Uninstall"
   SetRegView 64
   ; Config lives in %APPDATA%\NekoGo; keep it (do not delete user data).
   Delete "$INSTDIR\nekogo.exe"
+  Delete "$INSTDIR\nekogo-cli.exe"
   Delete "$INSTDIR\bin\nekogo_core.exe"
   Delete "$INSTDIR\bin\nekobox_core.exe"
   Delete "$INSTDIR\bin\sing-box.exe"

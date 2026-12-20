@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os/exec"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -36,7 +37,24 @@ type AetherScanResult struct {
 	TLSVersion    string     `json:"tlsVersion,omitempty"`
 	LastScannedAt *time.Time `json:"lastScannedAt,omitempty"`
 	Error         string     `json:"error,omitempty"`
+	// Rank is the 1-based health rank (healthy first, lowest latency
+	// first) filled by ranked views and the best-result picker.
+	Rank int `json:"rank,omitempty"`
 }
+
+// AetherScanHistoryEntry is one scan-run record kept newest-first.
+type AetherScanHistoryEntry struct {
+	At        string `json:"at"`
+	Trigger   string `json:"trigger"` // startup | network | daily | manual | single
+	Endpoint  string `json:"endpoint,omitempty"`
+	Protocol  string `json:"protocol,omitempty"`
+	Transport string `json:"transport,omitempty"`
+	LatencyMs int    `json:"latencyMs,omitempty"`
+	OK        bool   `json:"ok"`
+	Error     string `json:"error,omitempty"`
+}
+
+const maxAetherScanHistory = 50
 
 // AetherScanStatus is the live scan progress polled by the Aether tab.
 type AetherScanStatus struct {
@@ -294,9 +312,14 @@ func (a *App) AetherScan(p Profile) (*AetherScanResult, error) {
 		return nil, err
 	}
 	defer a.aetherScanEnd(cancel)
-	startedAt := time.Now().UTC().Format(time.RFC3339)
+	started := time.Now()
+	startedAt := started.UTC().Format(time.RFC3339)
 	a.setAetherScanStatus(AetherScanStatus{Running: true, Total: 1, StartedAt: startedAt})
 	r, err := aetherScanRunner(a, ctx, p)
+	if r != nil {
+		r = aetherScanResultPrepared(p, r, time.Since(started))
+	}
+	a.aetherAppendScanHistory("single", r, err)
 	status := AetherScanStatus{Running: false, Done: 1, Total: 1, StartedAt: startedAt}
 	if err != nil {
 		status.LastError = err.Error()
@@ -416,7 +439,7 @@ func (a *App) AetherScanProfileEndpoints(p Profile, count, timeoutMs int) ([]Aet
 	if p.Protocol != "aether" {
 		return nil, fmt.Errorf("profile is not an Aether profile")
 	}
-	return a.aetherScanEndpointsForProfile(p, count, timeoutMs)
+	return a.aetherScanEndpointsForProfileTrigger(p, count, timeoutMs, "manual")
 }
 
 func (a *App) aetherScanDefaultProfile() Profile {
@@ -435,6 +458,13 @@ func (a *App) aetherScanDefaultProfile() Profile {
 }
 
 func (a *App) aetherScanEndpointsForProfile(p Profile, count, timeoutMs int) ([]AetherScanResult, error) {
+	return a.aetherScanEndpointsForProfileTrigger(p, count, timeoutMs, "manual")
+}
+
+func (a *App) aetherScanEndpointsForProfileTrigger(p Profile, count, timeoutMs int, trigger string) ([]AetherScanResult, error) {
+	if trigger == "" {
+		trigger = "manual"
+	}
 	if count < 1 {
 		count = 1
 	}
@@ -459,6 +489,7 @@ func (a *App) aetherScanEndpointsForProfile(p Profile, count, timeoutMs int) ([]
 		}
 		scanStart := time.Now()
 		r, err := aetherScanRunner(a, ctx, p)
+		scanErr := err
 		if r != nil {
 			r = aetherScanResultPrepared(p, r, time.Since(scanStart))
 			if err != nil {
@@ -466,11 +497,15 @@ func (a *App) aetherScanEndpointsForProfile(p Profile, count, timeoutMs int) ([]
 			}
 			if perr := a.aetherScanPersistResult(*r); perr != nil {
 				lastErr = perr
+				a.aetherAppendScanHistory(trigger, r, perr)
 				done++
 				a.setAetherScanStatus(AetherScanStatus{Running: true, Done: done, Total: count, StartedAt: startedAt})
 				break
 			}
+		} else if err == nil {
+			scanErr = fmt.Errorf("aether scan ended without an endpoint")
 		}
+		a.aetherAppendScanHistory(trigger, r, scanErr)
 		done++
 		a.setAetherScanStatus(AetherScanStatus{Running: true, Done: done, Total: count, StartedAt: startedAt})
 		if err != nil {
@@ -697,4 +732,166 @@ func aetherScanResultText(r *AetherScanResult) string {
 		return r.Endpoint
 	}
 	return aetherEndpointString(aetherEndpoint{host: r.Host, port: r.Port})
+}
+
+// aetherAppendScanHistory records one scan run newest-first and caps the
+// list. Called from each scan path (manual and scheduled).
+func (a *App) aetherAppendScanHistory(trigger string, r *AetherScanResult, err error) {
+	if a == nil || a.store == nil {
+		return
+	}
+	entry := AetherScanHistoryEntry{
+		At:      time.Now().UTC().Format(time.RFC3339),
+		Trigger: trigger,
+		OK:      err == nil && r != nil,
+	}
+	if r != nil {
+		entry.Endpoint = aetherScanResultEndpoint(r)
+		entry.Protocol = r.Protocol
+		entry.Transport = r.Transport
+		entry.LatencyMs = r.LatencyMs
+	}
+	if err != nil {
+		entry.Error = err.Error()
+	} else if r == nil {
+		entry.Error = "scan ended without an endpoint"
+	}
+	if uerr := a.store.UpdateAetherScanHistory(func(list []AetherScanHistoryEntry) []AetherScanHistoryEntry {
+		out := append([]AetherScanHistoryEntry{entry}, list...)
+		if len(out) > maxAetherScanHistory {
+			out = out[:maxAetherScanHistory]
+		}
+		return out
+	}); uerr != nil {
+		a.emitLog("aether-scan", "warn", fmt.Sprintf("could not save scan history: %v", uerr))
+	}
+}
+
+// aetherScanRanked returns a ranked copy of [list]: healthy results
+// first (lowest latency first, unscanned latencies last), failed
+// results after them. Rank is 1-based and set on each returned copy.
+func aetherScanRanked(list []AetherScanResult) []AetherScanResult {
+	out := cloneSlice(list)
+	sort.SliceStable(out, func(i, j int) bool {
+		a, b := out[i], out[j]
+		aBad, bBad := a.Error != "", b.Error != ""
+		if aBad != bBad {
+			return !aBad
+		}
+		al, bl := a.LatencyMs, b.LatencyMs
+		if al <= 0 {
+			al = int(^uint(0) >> 1)
+		}
+		if bl <= 0 {
+			bl = int(^uint(0) >> 1)
+		}
+		if al != bl {
+			return al < bl
+		}
+		// Newer results win ties when both have timestamps.
+		if a.LastScannedAt != nil && b.LastScannedAt != nil {
+			return a.LastScannedAt.After(*b.LastScannedAt)
+		}
+		return false
+	})
+	for i := range out {
+		out[i].Rank = i + 1
+	}
+	return out
+}
+
+// AetherRankedScanResults returns the persisted results ordered by
+// health rank (healthy fastest first, failed last), each with Rank set.
+// The stored list order is unchanged, so saved-result indexes stay valid.
+func (a *App) AetherRankedScanResults() ([]AetherScanResult, error) {
+	if a.store == nil {
+		return []AetherScanResult{}, nil
+	}
+	return aetherScanRanked(a.store.GetSettings().AetherScanResults), nil
+}
+
+// AetherScanHistory returns the newest-first scan-run history.
+func (a *App) AetherScanHistory() ([]AetherScanHistoryEntry, error) {
+	if a.store == nil {
+		return []AetherScanHistoryEntry{}, nil
+	}
+	return cloneSlice(a.store.GetSettings().AetherScanHistory), nil
+}
+
+// bestAetherScanResult picks the best healthy result matching [p]'s
+// protocol (and transport, for over-MASQUE protocols).
+func bestAetherScanResult(p Profile, list []AetherScanResult) (AetherScanResult, bool) {
+	protocol := aetherProtocolDefault(p.Aether.Protocol)
+	transport := aetherEnumDefault(aetherTransports, p.Aether.Transport, "h3")
+	for _, r := range aetherScanRanked(list) {
+		if r.Error != "" || strings.TrimSpace(aetherScanResultEndpoint(&r)) == "" {
+			continue
+		}
+		if aetherProtocolDefault(r.Protocol) != protocol {
+			continue
+		}
+		if aetherIsOverMasque(protocol) && r.Transport != "" &&
+			aetherEnumDefault(aetherTransports, r.Transport, "h3") != transport {
+			continue
+		}
+		return r, true
+	}
+	return AetherScanResult{}, false
+}
+
+// applyAetherScanResult copies a scan result's endpoint into [p],
+// mirroring AetherSaveScanResultAsConfig without saving or renaming.
+func applyAetherScanResult(p *Profile, r AetherScanResult) {
+	if p == nil {
+		return
+	}
+	protocol := aetherProtocolDefault(r.Protocol)
+	if protocol == "" {
+		protocol = aetherProtocolDefault(p.Aether.Protocol)
+	}
+	if aetherIsOverMasque(protocol) && r.Transport != "" {
+		p.Aether.Transport = aetherEnumDefault(aetherTransports, r.Transport, "h3")
+	}
+	if aetherIsTwoHops(protocol) {
+		outer := strings.TrimSpace(r.Outer)
+		if outer == "" {
+			outer = strings.TrimSpace(r.Endpoint)
+		}
+		if outer != "" {
+			p.Aether.WiwOuter = outer
+		}
+		if inner := strings.TrimSpace(r.Inner); inner != "" {
+			p.Aether.WiwInner = inner
+		}
+		return
+	}
+	host, port := r.Host, r.Port
+	if host == "" || port <= 0 {
+		if ep, ok := aetherEndpointParse(r.Endpoint); ok {
+			host, port = ep.host, ep.port
+		}
+	}
+	if host != "" && port > 0 {
+		p.Address = host
+		p.Port = port
+	}
+}
+
+// applyBestAetherScanOnConnect returns the profile to dial, replacing
+// its endpoint with the best-ranked scan result when the setting is on
+// and a matching healthy result exists. The stored profile is untouched.
+func (a *App) applyBestAetherScanOnConnect(p Profile, settings Settings) Profile {
+	if p.Protocol != "aether" || !settings.AetherApplyBestOnConnect || strings.TrimSpace(p.RawOutbound) != "" {
+		return p
+	}
+	r, ok := bestAetherScanResult(p, settings.AetherScanResults)
+	if !ok {
+		return p
+	}
+	applyAetherScanResult(&p, r)
+	if a != nil && a.store != nil {
+		a.emitLog("aether", "info", fmt.Sprintf("apply best: using scan result %s (%s, %d ms) for %q",
+			aetherScanResultEndpoint(&r), aetherProtocolDefault(r.Protocol), r.LatencyMs, p.Name))
+	}
+	return p
 }

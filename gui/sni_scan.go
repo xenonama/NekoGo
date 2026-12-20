@@ -14,21 +14,30 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
 
-// SNIPairResult is one (IP, SNI) TLS probe outcome.
+// SNIPairResult is one (IP, SNI) TLS probe outcome. The inspector fields
+// (certificate issuer/subject, ALPN, error class) describe the same
+// handshake the OK/latency verdict comes from.
 type SNIPairResult struct {
-	IP         string `json:"ip"`
-	SNI        string `json:"sni"`
-	OK         bool   `json:"ok"`
-	LatencyMs  int    `json:"latencyMs"`
-	TLSVersion string `json:"tlsVersion,omitempty"`
-	Error      string `json:"error,omitempty"`
+	IP          string `json:"ip"`
+	SNI         string `json:"sni"`
+	OK          bool   `json:"ok"`
+	LatencyMs   int    `json:"latencyMs"`
+	TLSVersion  string `json:"tlsVersion,omitempty"`
+	CertIssuer  string `json:"certIssuer,omitempty"`
+	CertSubject string `json:"certSubject,omitempty"`
+	ALPN        string `json:"alpn,omitempty"`
+	ErrorKind   string `json:"errorKind,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 // SNIScanStatus is the live scanner state polled by the SNI tab.
@@ -74,22 +83,36 @@ func scanPairPort() int {
 
 // probeOnePair runs one real TLS handshake against ip:port with
 // ServerName sni and full certificate-chain validation. The TLS
-// version reported comes from the negotiated connection state.
+// version, certificate names, ALPN and failure class reported come
+// from the negotiated connection state / handshake error.
 func probeOnePair(ctx context.Context, ip, sni string) SNIPairResult {
 	res := SNIPairResult{IP: ip, SNI: sni}
 	port := scanPairPort()
 	start := time.Now()
+	elapsed := func() int {
+		ms := int(time.Since(start).Milliseconds())
+		if ms < 1 {
+			ms = 1
+		}
+		return ms
+	}
 	pairCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	dialer := &net.Dialer{}
 	raw, err := dialer.DialContext(pairCtx, "tcp", fmt.Sprintf("%s:%d", ip, port))
 	if err != nil {
+		res.LatencyMs = elapsed()
 		res.Error = err.Error()
+		res.ErrorKind = classifyTLSError(err)
 		return res
 	}
 	defer raw.Close()
 	_ = raw.SetDeadline(time.Now().Add(8 * time.Second))
-	tlsCfg := &tls.Config{ServerName: sni, MinVersion: tls.VersionTLS12}
+	tlsCfg := &tls.Config{
+		ServerName: sni,
+		MinVersion: tls.VersionTLS12,
+		NextProtos: []string{"h2", "http/1.1"},
+	}
 	if pool := sniScanTestRootCAs(); pool != nil {
 		tlsCfg.RootCAs = pool
 	}
@@ -98,24 +121,91 @@ func probeOnePair(ctx context.Context, ip, sni string) SNIPairResult {
 	// endpoint's, and reports working edges as dead.
 	conn := tls.Client(&splitHelloConn{Conn: raw}, tlsCfg)
 	if err := conn.HandshakeContext(pairCtx); err != nil {
+		res.LatencyMs = elapsed()
 		res.Error = err.Error()
+		res.ErrorKind = classifyTLSError(err)
 		return res
 	}
 	_ = conn.Close()
+	state := conn.ConnectionState()
 	res.OK = true
-	res.LatencyMs = int(time.Since(start).Milliseconds())
-	if res.LatencyMs < 1 {
-		res.LatencyMs = 1
+	res.LatencyMs = elapsed()
+	res.ALPN = state.NegotiatedProtocol
+	if state.Version != 0 {
+		res.TLSVersion = tlsVersionName(state.Version)
 	}
-	switch conn.ConnectionState().Version {
-	case tls.VersionTLS13:
-		res.TLSVersion = "1.3"
-	case tls.VersionTLS12:
-		res.TLSVersion = "1.2"
-	default:
-		res.TLSVersion = fmt.Sprintf("0x%04x", conn.ConnectionState().Version)
+	if len(state.PeerCertificates) > 0 {
+		cert := state.PeerCertificates[0]
+		res.CertIssuer = cert.Issuer.String()
+		res.CertSubject = cert.Subject.String()
 	}
 	return res
+}
+
+func tlsVersionName(v uint16) string {
+	switch v {
+	case tls.VersionTLS13:
+		return "1.3"
+	case tls.VersionTLS12:
+		return "1.2"
+	default:
+		return fmt.Sprintf("0x%04x", v)
+	}
+}
+
+// classifyTLSError maps a handshake failure to the actionable classes
+// the SNI tab inspector shows: timeout, reset (RST/EOF/DPI close),
+// record-header (not a TLS listener), cert (chain/name mismatch),
+// alert (TLS-level rejection), refused, and network.
+func classifyTLSError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return "timeout"
+	}
+	var rhe tls.RecordHeaderError
+	if errors.As(err, &rhe) {
+		return "record-header"
+	}
+	var alert tls.AlertError
+	if errors.As(err, &alert) {
+		return "alert"
+	}
+	var unknownCA x509.UnknownAuthorityError
+	var hostErr x509.HostnameError
+	var certInvalid x509.CertificateInvalidError
+	var constraintErr x509.ConstraintViolationError
+	if errors.As(err, &unknownCA) || errors.As(err, &hostErr) ||
+		errors.As(err, &certInvalid) || errors.As(err, &constraintErr) {
+		return "cert"
+	}
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return "reset"
+	}
+	low := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(low, "certificate") || strings.Contains(low, "x509"):
+		return "cert"
+	case strings.Contains(low, "first record does not look like tls") ||
+		strings.Contains(low, "record header") || strings.Contains(low, "oversized record"):
+		return "record-header"
+	case strings.Contains(low, "remote error") || strings.Contains(low, "alert"):
+		return "alert"
+	case strings.Contains(low, "reset") || strings.Contains(low, "forcibly closed") ||
+		strings.Contains(low, "broken pipe") || strings.Contains(low, "wsarecv") ||
+		strings.Contains(low, "unexpected eof"):
+		return "reset"
+	case strings.Contains(low, "refused"):
+		return "refused"
+	case strings.Contains(low, "no such host") || strings.Contains(low, "dns"):
+		return "dns"
+	}
+	return "network"
 }
 
 // ScanSNIPairs probes every (ip, sni) combination with real TLS
@@ -199,6 +289,10 @@ func (a *App) ScanSNIPairs(ips []string, snis []string) ([]SNIPairResult, error)
 				s.SNIIPs[i].LastMs = r.LatencyMs
 				s.SNIIPs[i].LastAt = now
 				s.SNIIPs[i].LastTLS = r.TLSVersion
+				s.SNIIPs[i].LastIssuer = r.CertIssuer
+				s.SNIIPs[i].LastSubject = r.CertSubject
+				s.SNIIPs[i].LastALPN = r.ALPN
+				s.SNIIPs[i].LastErrorKind = r.ErrorKind
 			}
 		}
 		for i := range s.SNISNIs {
@@ -207,6 +301,10 @@ func (a *App) ScanSNIPairs(ips []string, snis []string) ([]SNIPairResult, error)
 				s.SNISNIs[i].LastMs = r.LatencyMs
 				s.SNISNIs[i].LastAt = now
 				s.SNISNIs[i].LastTLS = r.TLSVersion
+				s.SNISNIs[i].LastIssuer = r.CertIssuer
+				s.SNISNIs[i].LastSubject = r.CertSubject
+				s.SNISNIs[i].LastALPN = r.ALPN
+				s.SNISNIs[i].LastErrorKind = r.ErrorKind
 			}
 		}
 	}); err != nil {

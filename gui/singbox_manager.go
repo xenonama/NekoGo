@@ -402,11 +402,31 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 	cmd.Env = childEnvWithLogLevel(os.Environ(), settings.LogLevel, func(msg string) {
 		m.log("warn", msg)
 	})
-	cmd.Stdout = &logWriter{ch: m.logCh, source: "sing-box", ring: &m.recent}
-	cmd.Stderr = &logWriter{ch: m.logCh, source: "sing-box", ring: &m.recent}
+	stdoutW := &logWriter{ch: m.logCh, source: "sing-box", ring: &m.recent}
+	stderrW := &logWriter{ch: m.logCh, source: "sing-box", ring: &m.recent}
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
 	m.recent.reset()
 	m.startedAt = time.Now()
-	if err := cmd.Start(); err != nil {
+	if settings.PrivilegeSplit && helperAvailable() {
+		// Feature 44: the TUN (Wintun) engine runs from the elevated helper
+		// while the GUI stays unelevated. cmd becomes an identity token whose
+		// kill/wait route through helperCmdProcs.
+		rawArgs := []string{"core", "-address", "127.0.0.1", "-port", fmt.Sprint(port)}
+		hp, _, _, herr := currentHelper().spawn(helperSpawnSpec{
+			Exe:    core,
+			Args:   rawArgs,
+			Env:    cmd.Env,
+			Stdout: stdoutW,
+			Stderr: stderrW,
+		})
+		if herr != nil {
+			m.mu.Unlock()
+			return fmt.Errorf("start nekogo_core via helper: %w", herr)
+		}
+		cmd = &exec.Cmd{Path: core, Args: append([]string{core}, rawArgs...), Env: cmd.Env}
+		registerHelperCmd(cmd, hp)
+	} else if err := cmd.Start(); err != nil {
 		m.mu.Unlock()
 		return fmt.Errorf("start nekogo_core: %w", err)
 	}
@@ -422,12 +442,12 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		if m.startAborted(epoch) {
-			_ = cmd.Process.Kill()
+			killCmd(cmd)
 			return fmt.Errorf("sing-box start aborted (concurrent stop)")
 		}
 		select {
 		case err := <-exited:
-			_ = cmd.Process.Kill()
+			killCmd(cmd)
 			if m.startAborted(epoch) {
 				return fmt.Errorf("sing-box start aborted (concurrent stop)")
 			}
@@ -440,7 +460,7 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 			break
 		}
 		if time.Now().After(deadline) {
-			_ = cmd.Process.Kill()
+			killCmd(cmd)
 			if m.startAborted(epoch) {
 				return fmt.Errorf("sing-box start aborted (concurrent stop)")
 			}
@@ -450,7 +470,7 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 	}
 	trans, client, err := dialRPCAddr(addr)
 	if err != nil {
-		_ = cmd.Process.Kill()
+		killCmd(cmd)
 		if m.startAborted(epoch) {
 			return fmt.Errorf("sing-box start aborted (concurrent stop)")
 		}
@@ -462,7 +482,7 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 	cancel()
 	if err != nil {
 		trans.Close()
-		_ = cmd.Process.Kill()
+		killCmd(cmd)
 		if m.startAborted(epoch) {
 			return fmt.Errorf("sing-box start aborted (concurrent stop)")
 		}
@@ -471,7 +491,7 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 	if resp.GetError() != "" {
 		rpcErr := fmt.Errorf("core Start: %s", resp.GetError())
 		trans.Close()
-		_ = cmd.Process.Kill()
+		killCmd(cmd)
 		if m.startAborted(epoch) {
 			return fmt.Errorf("sing-box start aborted (concurrent stop)")
 		}
@@ -483,7 +503,7 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 		// Stop ran during our probe/RPC: tear down and refuse to
 		// commit a stale running state.
 		trans.Close()
-		_ = cmd.Process.Kill()
+		killCmd(cmd)
 		return fmt.Errorf("sing-box start aborted (concurrent stop)")
 	}
 	m.cmd = cmd
@@ -503,7 +523,7 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 // Stop only signals. The (buffered) exited channel, when non-nil,
 // receives the Wait result for the startup probe.
 func (m *SingBoxManager) watchChild(cmd *exec.Cmd, exited chan<- error) {
-	err := cmd.Wait()
+	err := waitCmd(cmd)
 	// Signal BEFORE taking the mutex: the startup probe holds m.mu
 	// while waiting on this channel, so locking first would deadlock
 	// the early-death report into the full 15s RPC spin.
@@ -572,7 +592,7 @@ func (m *SingBoxManager) Stop() error {
 		m.trans = nil
 		m.mu.Unlock()
 	}
-	if cmd == nil || cmd.Process == nil {
+	if !cmdAlive(cmd) {
 		m.mu.Lock()
 		m.running = false
 		m.cmd = nil
@@ -580,7 +600,7 @@ func (m *SingBoxManager) Stop() error {
 		m.mu.Unlock()
 		return nil
 	}
-	_ = cmd.Process.Kill()
+	killCmd(cmd)
 	// Give watchChild up to 2s to observe the exit.
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
@@ -613,7 +633,7 @@ func (m *SingBoxManager) ephAborted(epoch uint64) bool {
 // still current, the ephemeral state is cleared under lock so neither
 // a zombie handle nor a stale "running" flag survives the crash.
 func (m *SingBoxManager) watchEphemeral(cmd *exec.Cmd) {
-	err := cmd.Wait()
+	err := waitCmd(cmd)
 	m.mu.Lock()
 	current := m.ephCmd == cmd && m.ephRunning
 	if current {
@@ -697,7 +717,7 @@ func (m *SingBoxManager) EphemeralRun(profile *Profile, settings Settings, mixed
 	m.mu.Unlock()
 
 	kill := func() {
-		_ = cmd.Process.Kill()
+		killCmd(cmd)
 		// No Wait here: watchEphemeral owns it.
 	}
 	abortErr := fmt.Errorf("ephemeral sing-box start aborted (superseded)")
@@ -771,7 +791,7 @@ func (m *SingBoxManager) EphemeralRun(profile *Profile, settings Settings, mixed
 	defer m.mu.Unlock()
 	if m.ephEpoch != epoch {
 		trans.Close()
-		_ = cmd.Process.Kill()
+		killCmd(cmd)
 		return 0, abortErr
 	}
 	m.ephCmd = cmd
@@ -819,8 +839,8 @@ func teardownEphemeral(cmd *exec.Cmd, trans thrift.TTransport, client *gen.Libco
 	if trans != nil {
 		trans.Close()
 	}
-	if cmd != nil && cmd.Process != nil {
-		_ = cmd.Process.Kill()
+	if cmdAlive(cmd) {
+		killCmd(cmd)
 	}
 }
 
@@ -864,7 +884,7 @@ func (m *SingBoxManager) GetStats() (*Stats, error) {
 		// the connection may be fine: flag it instead of erroring so
 		// the UI warns on stale counters rather than blanking them.
 		m.mu.Lock()
-		alive := m.running && m.cmd != nil && m.cmd.Process != nil
+		alive := m.running && cmdAlive(m.cmd)
 		m.mu.Unlock()
 		if alive {
 			return &Stats{Running: true, Core: "sing-box", ApiDown: true}, nil
