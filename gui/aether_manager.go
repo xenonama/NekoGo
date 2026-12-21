@@ -317,6 +317,10 @@ func (m *AetherManager) StartWithToken(profile *Profile, settings Settings) (int
 	if err != nil {
 		return 0, 0, err
 	}
+	// Repair identity-file ACLs left behind by an earlier elevated run
+	// before the engine tries to read them (best effort; only an elevated
+	// run can change a file owned by Administrators).
+	repairAetherIdentityACLs(aetherWorkDir())
 	port, args, listen, custom, err := pickAetherEnginePort(profile)
 	if err != nil {
 		return 0, 0, err
@@ -639,6 +643,9 @@ func (m *AetherManager) runProcess(exe string, args []string, listen int, warmup
 	m.mu.Unlock()
 	exited := make(chan error, 1)
 	go m.watchChild(cmd, exited, done)
+	// While an elevated NekoGo runs the engine, keep the identity files it
+	// writes (identity, last-connection) usable by the logged-in user.
+	repairAetherIdentityACLsAfterRun(workDir, done)
 
 	// Race the readiness probe against the child: an engine that dies
 	// during warmup is reported at once with its own last words instead
@@ -648,7 +655,7 @@ func (m *AetherManager) runProcess(exe string, args []string, listen int, warmup
 		// (its own spawn reaped ours), and a plain Stop would kill it and
 		// clear the state it published.
 		_ = m.StopToken(token)
-		return 0, 0, err
+		return 0, 0, wrapAetherIdentityAccessError(err, workDir)
 	}
 	if !m.spawnCurrent(token, cmd) {
 		// A Stop overtook the probe result while stopChild was already
@@ -890,6 +897,10 @@ func currentAetherActivePort() (port int, ok bool) {
 // Start/Stop races clear running first and are reported as a clean stop.
 func (m *AetherManager) watchChild(cmd *exec.Cmd, exited chan<- error, done chan<- struct{}) {
 	err := cmd.Wait()
+	// Repair identity DACLs the elevated engine may have created or
+	// replaced before done lets Stop/Shutdown return, so exiting the app
+	// cannot cut the final repair off.
+	repairAetherIdentityACLs(aetherWorkDir())
 	close(done)
 	if exited != nil {
 		select {

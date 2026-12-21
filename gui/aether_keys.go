@@ -584,6 +584,9 @@ func (a *App) aetherKeysRun(ctx context.Context, s aetherKeysSettings, dir strin
 	runCtx, runCancel := context.WithCancel(ctx)
 	defer runCancel()
 
+	repairAetherIdentityACLs(dir)
+	defer repairAetherIdentityACLs(dir)
+
 	cmd := exec.CommandContext(runCtx, exe, args...)
 	cmd.Dir = dir
 	cmd.Env = aetherEnv(dir)

@@ -1110,7 +1110,17 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 		if _, _, running := a.cores.Status(); !running {
 			a.revertSystemProxyOnExit("failed connect")
 		}
-		return tunStartHint(err, &p, settings)
+		hint := tunStartHint(err, &p, settings)
+		// A failure that offers RelaunchAsAdmin (TUN/spoof driver, or an
+		// Aether identity file locked to an earlier elevated run) must
+		// persist the requested profile so the elevated child's --connect
+		// resume raises this profile and not whichever was active before.
+		if strings.Contains(hint.Error(), "requires administrator rights") {
+			if _, persistErr := a.store.SetActiveProfileIDIfUnchanged(id, activeAtStart); persistErr != nil {
+				a.emitLog("gui", "error", fmt.Sprintf("Connect: persist elevation target: %v", persistErr))
+			}
+		}
+		return hint
 	}
 	trace.add("engine_start", spawnStart, false)
 	if !a.connectCurrent(epoch) {
@@ -1293,6 +1303,12 @@ func elevationMessage(p *Profile, settings Settings) string {
 // Wintun adapter, not a config bug. Config rendering is untouched.
 func tunStartHint(err error, p *Profile, settings Settings) error {
 	if err == nil || runtime.GOOS != "windows" || p == nil || p.Core.IsXray() || p.Core.IsMihomo() || !tunRequiredFor(p, settings) {
+		return err
+	}
+	// Another path (the Aether identity-file ACL repair) may already have
+	// named the elevation remedy; appending the TUN hint would bury it
+	// under a second, possibly wrong, instruction.
+	if strings.Contains(err.Error(), "requires administrator rights") {
 		return err
 	}
 	if elevated, probeErr := guiElevated(); probeErr == nil && elevated {

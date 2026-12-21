@@ -354,6 +354,8 @@ func (a *App) aetherScanRun(ctx context.Context, p Profile) (*AetherScanResult, 
 	defer runCancel()
 
 	workDir := aetherWorkDir()
+	repairAetherIdentityACLs(workDir)
+	defer repairAetherIdentityACLs(workDir)
 	cmd := exec.CommandContext(runCtx, exe, args...)
 	cmd.Dir = workDir
 	cmd.Env = aetherEnv(workDir)
@@ -407,6 +409,9 @@ func (a *App) aetherScanRun(ctx context.Context, p Profile) (*AetherScanResult, 
 		case r := <-found:
 			return result(r)
 		default:
+		}
+		if ctx.Err() == nil {
+			return nil, wrapAetherIdentityAccessError(aetherScanContextError(ctx), workDir)
 		}
 		return nil, aetherScanContextError(ctx)
 	case <-ctx.Done():

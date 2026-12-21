@@ -1434,6 +1434,7 @@ export const faDynamic: Array<[RegExp, string]> = [
   [/^(\d+) configs in Proxies came from this feed$/, "$1 پیکربندی در پروکسی‌ها از این فید آمده‌اند"],
   [/^Re-fetch (.+) and import new servers$/, "دریافت دوباره $1 و درون‌ریزی سرورهای جدید"],
   [/^Check (.+) for updates$/, "بررسی به‌روزرسانی $1"],
+  [/^(.*) \(an Aether identity file is locked to an elevated run; this requires administrator rights once to repair its permissions\)$/, "$1 (یک فایل هویت Aether به اجرای ارتقایافته قفل شده است؛ برای تعمیر مجوزهای آن یک بار به دسترسی مدیر نیاز است)"],
   // nested units (uptime, bridge cache age) and misc composite messages
   [/^Listening on 127\.0\.0\.1:(\d+) \?· uptime (\d+)m (\d+)s$/, "در حال شنود روی 127.0.0.1:$1 · مدت اجرا $2 دقیقه $3 ثانیه"],
   [/^Listening on 127\.0\.0\.1:(\d+) \?· uptime (\d+)h (\d+)m$/, "در حال شنود روی 127.0.0.1:$1 · مدت اجرا $2 ساعت $3 دقیقه"],

@@ -351,6 +351,11 @@ func TestTunStartHint(t *testing.T) {
 		t.Fatalf("non-permission error = %v, want untouched", got)
 	}
 
+	alreadyActionable := errors.New("aether engine exited during startup: access is denied (an Aether identity file is locked; this requires administrator rights once to repair its permissions)")
+	if got := tunStartHint(alreadyActionable, p, s); got != alreadyActionable {
+		t.Fatalf("already-actionable error = %v, want untouched (no second hint)", got)
+	}
+
 	s.TunEnabled = false
 	if got := tunStartHint(denied, p, s); got != denied {
 		t.Fatalf("TUN-disabled error = %v, want untouched", got)

@@ -120,6 +120,12 @@ func run() error {
 	// best-effort before any Connect. Only acts when the marker exists.
 	cleanupStaleSysproxy()
 
+	// An elevated run leaves aether's identity files owned by
+	// Administrators (aether hardens their DACL), which a later
+	// unelevated connect cannot open. Repair them while we hold the
+	// elevated token; best effort otherwise.
+	repairAetherIdentityACLs(aetherWorkDir())
+
 	sub, err := fs.Sub(distFS, "frontend/dist")
 	if err != nil {
 		return fmt.Errorf("frontend dist: %w", err)
