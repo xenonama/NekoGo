@@ -44,7 +44,6 @@ const SKIP_TEXT = [
   '.nb-raw',
   '.nb-mono',
   '.mono',
-  '.selectable',
   '.nb-srv',
   '.nb-px-name',
   '.nb-px-sub',
