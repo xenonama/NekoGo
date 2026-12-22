@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -156,19 +157,18 @@ func repairAetherIdentityACLsAfterRun(dir string, done <-chan struct{}) {
 	}()
 }
 
-// aetherIdentityFilesBlocked reports whether one of the aether identity
-// files exists but cannot be opened for writing by this process — the
-// signature of a file an elevated run left owned by Administrators. Connect
-// uses it to turn the core's bare "Access is denied" into an actionable
-// elevation prompt: an elevated NekoGo repairs the ACL at startup.
-func aetherIdentityFilesBlocked(dir string) bool {
+// blockedAetherIdentityFileNames lists top-level identity files in [dir]
+// that exist but cannot be opened for writing by this process — the
+// signature of files an elevated run left owned by Administrators.
+func blockedAetherIdentityFileNames(dir string) []string {
 	if dir == "" {
-		return false
+		return nil
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return false
+		return nil
 	}
+	var blocked []string
 	for _, e := range entries {
 		if e.IsDir() || !aetherIdentityFile(e.Name()) {
 			continue
@@ -179,10 +179,69 @@ func aetherIdentityFilesBlocked(dir string) bool {
 			continue
 		}
 		if os.IsPermission(err) {
-			return true
+			blocked = append(blocked, e.Name())
 		}
 	}
-	return false
+	return blocked
+}
+
+// aetherIdentityFilesBlocked reports whether one of the aether identity
+// files exists but cannot be opened for writing by this process.
+func aetherIdentityFilesBlocked(dir string) bool {
+	return len(blockedAetherIdentityFileNames(dir)) > 0
+}
+
+// recoverBlockedAetherIdentities moves the Aether work directory aside
+// when an earlier elevated run left identity files this user cannot open.
+// Windows lets the directory's owner rename the directory even when a file
+// inside denies access, so the directory is renamed to a sibling backup,
+// a fresh directory is created, and every accessible entry is moved back.
+// Only the locked files stay untouched in the backup; Aether then
+// provisions a fresh accessible identity for the affected protocol. This
+// keeps an unelevated connect working without an administrator relaunch
+// and without rewriting or deleting the locked files.
+func recoverBlockedAetherIdentities(dir string) (backup string, locked []string, err error) {
+	locked = blockedAetherIdentityFileNames(dir)
+	if len(locked) == 0 {
+		return "", nil, nil
+	}
+	parent := filepath.Dir(dir)
+	base := filepath.Base(dir)
+	backup = filepath.Join(parent, base+".locked-"+strconv.FormatInt(time.Now().UnixNano(), 36))
+	if err := os.Rename(dir, backup); err != nil {
+		return "", locked, fmt.Errorf("move locked Aether identity folder aside: %w", err)
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		_ = os.Rename(backup, dir)
+		return "", locked, fmt.Errorf("recreate Aether identity folder: %w", err)
+	}
+	entries, err := os.ReadDir(backup)
+	if err != nil {
+		return backup, locked, fmt.Errorf("read locked Aether identity backup: %w", err)
+	}
+	var left []string
+	for _, e := range entries {
+		src := filepath.Join(backup, e.Name())
+		dst := filepath.Join(dir, e.Name())
+		if err := os.Rename(src, dst); err != nil {
+			left = append(left, e.Name())
+		}
+	}
+	if len(left) == 0 {
+		_ = os.Remove(backup)
+		backup = ""
+	}
+	return backup, locked, nil
+}
+
+// prepareAetherIdentityDir repairs what it can, then recovers a folder
+// still blocked by an Administrators-owned identity file by moving the
+// locked files into a sibling backup and leaving a clean, writable work
+// directory behind. It runs at startup so no normal connect, scan or key
+// renewal needs an administrator relaunch.
+func prepareAetherIdentityDir(dir string) (string, []string, error) {
+	repairAetherIdentityACLs(dir)
+	return recoverBlockedAetherIdentities(dir)
 }
 
 // wrapAetherIdentityAccessError annotates a core start failure whose

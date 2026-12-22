@@ -6,6 +6,15 @@ Current version: **1.0.0-beta.17**. See [CHANGELOG.md](CHANGELOG.md) for the
 canonical, release-by-release notes (the section below is the long-form
 history kept from before that file existed).
 
+> [!WARNING]
+> **Credentials were exposed in Git history — rotate them.** Early commits
+> `212aa6bc` and `4dbecb4b` contain `sni spoofing/spoof_config.txt`, a dump of
+> about 6,600 subscription links with real server addresses and passwords. The
+> file is untracked now, but it remains reachable in the public history. Treat
+> every credential in it as published and rotate the affected proxies,
+> subscriptions, tokens and any reused accounts. See [SECURITY.md](SECURITY.md)
+> for what happened and what to do.
+
 ## Tech stack
 
 - Go backend with a JSON config store (no database).
@@ -111,6 +120,20 @@ replacing `source\`.
 
 The release workflow reads [CHANGELOG.md](CHANGELOG.md); the notes below are
 the earlier long-form history.
+
+### Unreleased
+
+- Security notice and [SECURITY.md](SECURITY.md): credentials from
+  `sni spoofing/spoof_config.txt` remain in the public Git history at commits
+  `212aa6bc` and `4dbecb4b`; rotate anything that appeared there.
+- Aether connects from an unelevated NekoGo even when an earlier elevated run
+  left identity files locked to Administrators: the locked files are preserved
+  in a sibling backup and Aether provisions fresh accessible identities.
+- Tor bootstrap displays its live percentage and the cold-fetch budget (up to
+  10 minutes on the first run) in the connection card.
+- The profile form tells users that WireGuard, Hysteria 2 and TUIC need Raw
+  outbound JSON, and retired Plan A/B keys get a one-time migration notice
+  before being dropped while the saved SNI lists stay intact.
 
 ### 1.0.0-beta.17
 

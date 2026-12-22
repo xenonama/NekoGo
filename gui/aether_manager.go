@@ -125,6 +125,15 @@ type AetherManager struct {
 	// its SOCKS port at 0%) and it is the only progress a run that stops
 	// printing has to report. Zero for every other engine.
 	bootPct atomic.Int32
+	// artiPct is the progress aether's own Tor client reports through its
+	// "[*] tor reaching the network: N%" line. It is display-only: the
+	// standalone daemon gate above must never open on the arti wording.
+	artiPct atomic.Int32
+	// torWarmupNanos is the readiness budget of the Tor child this manager
+	// is running, zero for every non-Tor run. Status pairs it with the
+	// bootstrap percentage so a first cold Tor fetch can say how long it
+	// may take instead of looking stuck behind a generic Connecting pill.
+	torWarmupNanos atomic.Int64
 }
 
 // NewAetherManager wires the engine manager to the shared log bus.
@@ -318,9 +327,27 @@ func (m *AetherManager) StartWithToken(profile *Profile, settings Settings) (int
 		return 0, 0, err
 	}
 	// Repair identity-file ACLs left behind by an earlier elevated run
-	// before the engine tries to read them (best effort; only an elevated
-	// run can change a file owned by Administrators).
-	repairAetherIdentityACLs(aetherWorkDir())
+	// before the engine tries to read them. When unelevated and an
+	// Administrators-owned file is still locked, prepareAetherIdentityDir
+	// moves the locked files into a backup and leaves a clean work dir so
+	// the engine can provision fresh accessible identities without an
+	// administrator relaunch. Only do the moving while no engine child is
+	// live; startup already handled the normal case.
+	workDir := aetherWorkDir()
+	if !m.Running() {
+		backup, locked, prepErr := prepareAetherIdentityDir(workDir)
+		if prepErr != nil {
+			m.log("warn", fmt.Sprintf("Aether identity folder preparation failed: %v", prepErr))
+		} else if len(locked) > 0 {
+			if backup != "" {
+				m.log("warn", fmt.Sprintf("Aether identity file(s) %s were locked by an elevated run; kept them in %s and using fresh accessible identities instead of asking for an administrator relaunch", strings.Join(locked, ", "), backup))
+			} else {
+				m.log("warn", fmt.Sprintf("Aether identity file(s) %s were locked by an elevated run; using fresh accessible identities instead of asking for an administrator relaunch", strings.Join(locked, ", ")))
+			}
+		}
+	} else {
+		repairAetherIdentityACLs(workDir)
+	}
 	port, args, listen, custom, err := pickAetherEnginePort(profile)
 	if err != nil {
 		return 0, 0, err
@@ -557,6 +584,11 @@ func (m *AetherManager) runProcess(exe string, args []string, listen int, warmup
 	m.recent.reset()
 	m.clearStall()
 	m.bootPct.Store(0)
+	m.artiPct.Store(0)
+	m.torWarmupNanos.Store(0)
+	if isTorRun(exe, args) {
+		m.torWarmupNanos.Store(int64(warmup))
+	}
 	m.giveUp.Store(nil)
 	carrier := ""
 	switch aetherListenerFlagOf(args) {

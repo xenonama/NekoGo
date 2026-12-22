@@ -149,6 +149,87 @@ func TestAetherIdentityACLRepairRestoresAccessWithoutChangingContent(t *testing.
 	}
 }
 
+// When an Administrators-owned identity file cannot be repaired without
+// elevation, the work folder must still become usable: the locked file is
+// left untouched in a sibling backup and every accessible entry moves into
+// a fresh work directory so Aether can provision a new identity without an
+// administrator relaunch.
+func TestRecoverBlockedAetherIdentitiesMovesLockedFileAside(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "aether")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lockedContent := []byte("device_id = \"locked\"\n")
+	masqueContent := []byte("device_id = \"masque\"\n")
+	listContent := []byte("list entry\n")
+	lockedPath := filepath.Join(dir, "aether-wg.toml")
+	masquePath := filepath.Join(dir, "aether-masque.toml")
+	listPath := filepath.Join(dir, "psiphon-servers.txt")
+	for path, body := range map[string][]byte{lockedPath: lockedContent, masquePath: masqueContent, listPath: listContent} {
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setRestrictiveAetherDACL(t, lockedPath)
+	t.Cleanup(func() {
+		if sid, err := currentUserSIDString(); err == nil {
+			for _, p := range []string{lockedPath, filepath.Join(dir, "aether-wg.toml")} {
+				_ = grantAetherFileUserAccess(p, sid)
+			}
+		}
+	})
+	if !aetherIdentityFilesBlocked(dir) {
+		t.Fatal("restricted identity file was not reported as blocked")
+	}
+
+	backup, locked, err := recoverBlockedAetherIdentities(dir)
+	if err != nil {
+		t.Fatalf("recoverBlockedAetherIdentities: %v", err)
+	}
+	if len(locked) != 1 || locked[0] != "aether-wg.toml" {
+		t.Fatalf("locked = %v, want [aether-wg.toml]", locked)
+	}
+	if backup == "" {
+		t.Fatal("backup path is empty; locked file was not preserved")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "aether-wg.toml")); !os.IsNotExist(err) {
+		t.Fatalf("locked identity still in active work dir (stat err = %v)", err)
+	}
+	if aetherIdentityFilesBlocked(dir) {
+		t.Fatal("active work dir is still blocked after recovery")
+	}
+	for path, want := range map[string][]byte{masquePath: masqueContent, listPath: listContent} {
+		got, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read preserved file %s: %v", path, err)
+		}
+		if !bytes.Equal(got, want) {
+			t.Fatalf("preserved file %s changed", path)
+		}
+	}
+	backedUp := filepath.Join(backup, "aether-wg.toml")
+	if info, err := os.Stat(backedUp); err != nil {
+		t.Fatalf("locked file missing from backup: %v", err)
+	} else if info.Size() != int64(len(lockedContent)) {
+		t.Fatalf("backed-up locked file size = %d, want %d", info.Size(), len(lockedContent))
+	}
+	if sid, err := currentUserSIDString(); err == nil {
+		if err := grantAetherFileUserAccess(backedUp, sid); err != nil {
+			t.Fatalf("restore backup access for content check: %v", err)
+		}
+	}
+	if got, err := os.ReadFile(backedUp); err != nil {
+		t.Fatalf("read backed-up locked file: %v", err)
+	} else if !bytes.Equal(got, lockedContent) {
+		t.Fatal("backed-up locked identity contents changed")
+	}
+	// Aether must be able to provision a fresh identity at the active path.
+	if err := os.WriteFile(filepath.Join(dir, "aether-wg.toml"), []byte("device_id = \"fresh\"\n"), 0o600); err != nil {
+		t.Fatalf("write fresh identity in recovered dir: %v", err)
+	}
+}
+
 func TestAetherIdentityACLRepairSkipsFilesAlreadyGrantingUser(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "aether-masque.toml")

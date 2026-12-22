@@ -37,6 +37,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -57,6 +58,22 @@ const torDaemonStateDirName = "tor-state"
 // Loading networkstatus consensus" — and nothing aether's arti prints,
 // whose progress wording is "[*] tor reaching the network: 15%:".
 var torBootstrapRe = regexp.MustCompile(`(?i)\bBootstrapped (\d{1,3})%`)
+
+// torArtiProgressRe matches the arti client's progress line inside
+// aether.exe ("[*] tor reaching the network: 15%: ..."). It feeds only the
+// display percentage, never torDaemonReady: an arti run must not open the
+// standalone daemon's gate, and the daemon never prints this wording.
+var torArtiProgressRe = regexp.MustCompile(`(?i)\btor reaching the network:\s*(\d{1,3})%`)
+
+// isTorRun reports whether a child launched with [exe] and [args] is a Tor
+// client: either the standalone tor.exe daemon or aether.exe running in one
+// of its --tor modes.
+func isTorRun(exe string, args []string) bool {
+	if strings.EqualFold(filepath.Base(exe), torExeName) {
+		return true
+	}
+	return aetherTorModeOf(args) != "off"
+}
 
 // torBridgeFPRe is the digest length tor.exe insists on: a shorter one
 // is a config failure ("Key digest for Bridge is wrong length"), not a
@@ -383,20 +400,50 @@ func torDaemonArgs(exe string, s Settings, socksPort, frontPort int, stateDir st
 // from its own Bootstrapped lines. The readiness gate and the failure
 // report both read it, and a later line never lowers it.
 func (m *AetherManager) noteBootstrap(line string) {
-	groups := torBootstrapRe.FindStringSubmatch(line)
-	if groups == nil {
+	if groups := torBootstrapRe.FindStringSubmatch(line); groups != nil {
+		raiseProgressPct(&m.bootPct, groups[1])
 		return
 	}
-	pct, err := strconv.Atoi(groups[1])
+	if groups := torArtiProgressRe.FindStringSubmatch(line); groups != nil {
+		raiseProgressPct(&m.artiPct, groups[1])
+	}
+}
+
+// raiseProgressPct stores [raw] as a 0..100 percentage, never lowering the
+// current value (progress lines can repeat or arrive out of order).
+func raiseProgressPct(dst *atomic.Int32, raw string) {
+	pct, err := strconv.Atoi(raw)
 	if err != nil || pct < 0 || pct > 100 {
 		return
 	}
 	for {
-		have := int(m.bootPct.Load())
-		if pct <= have || m.bootPct.CompareAndSwap(int32(have), int32(pct)) {
+		have := int(dst.Load())
+		if pct <= have || dst.CompareAndSwap(int32(have), int32(pct)) {
 			return
 		}
 	}
+}
+
+// TorBootstrap reports the live bootstrap progress of the Tor child this
+// manager owns: the highest percentage either Tor client reported, and the
+// readiness budget that child was given. Both are zero when no Tor run is
+// active (or another engine owns the manager), so Status never shows a
+// stale percentage after a stop or switch to a non-Tor profile.
+func (m *AetherManager) TorBootstrap() (pct int, budget time.Duration) {
+	if m == nil || !m.Running() {
+		return 0, 0
+	}
+	if n := m.torWarmupNanos.Load(); n > 0 {
+		budget = time.Duration(n)
+	}
+	pct = int(m.bootPct.Load())
+	if arti := int(m.artiPct.Load()); arti > pct {
+		pct = arti
+	}
+	if pct < 0 || pct > 100 {
+		pct = 0
+	}
+	return pct, budget
 }
 
 // torDaemonReady is a standalone run's readiness: the daemon's own word

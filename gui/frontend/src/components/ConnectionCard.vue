@@ -95,6 +95,15 @@
       <Icon name="refresh" :size="14" />
       Reconnect
     </button>
+    <div v-if="torBootVisible" class="nb-conn-tor" role="status">
+      <div class="nb-conn-tor-row">
+        <span class="nb-conn-tor-label">{{ torBootLabel }}</span>
+        <span v-if="torBootCold" class="muted">first fetch can take up to {{ torBootBudgetMin }} minutes</span>
+      </div>
+      <div class="nb-conn-tor-track" aria-hidden="true">
+        <span class="nb-conn-tor-fill" :style="{ width: torBootPct + '%' }" />
+      </div>
+    </div>
     <div v-if="connection.fault" class="nb-conn-err">{{ connection.fault }}</div>
     <div v-else-if="connection.error" class="nb-conn-err">{{ connection.error }}</div>
     <!-- Feature 48: where the last Connect spent its time (preparation
@@ -178,6 +187,28 @@ const connectTitle = computed(() =>
     ? connection.cancelling ? 'Cancelling…' : 'Cancel the connect in flight'
     : running.value ? 'Disconnect' : 'Connect',
 )
+
+// Tor bootstrap progress: both Tor clients (standalone tor.exe and
+// aether's arti) can spend minutes fetching a directory on a cold start.
+// The backend reports the live percentage and that run's readiness budget
+// while the Tor child is up; showing them here keeps a slow connect from
+// looking stuck behind a bare Connecting pill.
+const torBootPct = computed(() => {
+  const raw = Number(connection.status.torBootPct ?? 0)
+  return Number.isFinite(raw) ? Math.min(100, Math.max(0, Math.round(raw))) : 0
+})
+const torBootBudgetSec = computed(() => {
+  const raw = Number(connection.status.torBootBudgetSec ?? 0)
+  return Number.isFinite(raw) && raw > 0 ? raw : 0
+})
+const torBootVisible = computed(
+  () => connecting.value && torBootBudgetSec.value > 0 && torBootPct.value < 100,
+)
+const torBootLabel = computed(() =>
+  torBootPct.value > 0 ? `Tor bootstrap: ${torBootPct.value}%` : 'Starting Tor bootstrap…',
+)
+const torBootBudgetMin = computed(() => Math.max(1, Math.round(torBootBudgetSec.value / 60)))
+const torBootCold = computed(() => torBootBudgetSec.value >= 600)
 
 // The Reconnect mode (Chain tab, in advanced mode) decides both whether
 // this button exists and when it shows. "off" removes it. "restart" is

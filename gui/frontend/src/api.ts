@@ -156,6 +156,8 @@ export const backend = {
       connectBusy: Boolean(m?.['connectBusy']),
       lastError: String(m?.['lastError'] ?? ''),
       connectedAt: Number(m?.['connectedAt'] ?? 0),
+      torBootPct: Number(m?.['torBootPct'] ?? 0),
+      torBootBudgetSec: Number(m?.['torBootBudgetSec'] ?? 0),
     }
   },
   getStats: async (): Promise<Stats> => {

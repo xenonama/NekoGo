@@ -1204,6 +1204,11 @@ export const fa: Record<string, string> = {
   "not a whole number": "عدد صحیح نیست",
   "Stale": "کهنه",
   "Unreachable": "دست‌نیافتنی",
+
+  // ---- review follow-up: raw-only protocols and Tor bootstrap --------
+  "WireGuard, Hysteria 2 and TUIC need a Raw outbound JSON entry below; the form fields above do not configure them.":
+    "WireGuard، Hysteria 2 و TUIC به یک مقدار Raw outbound JSON در بخش زیر نیاز دارند؛ فیلدهای بالای فرم آن‌ها را پیکربندی نمی‌کنند.",
+  "Starting Tor bootstrap…": "در حال شروع بوت‌استرپ Tor…",
 }
 
 /** Rules for labels that carry live numbers, e.g. "Total: 3". They are
@@ -1261,6 +1266,9 @@ export const faDynamic: Array<[RegExp, string]> = [
   [/^(\d+) min after minimize \/ tray · minimized$/, "$1 دقیقه پس از کوچک‌سازی / سینی · کوچک‌شده"],
   [/^(\d+) min after minimize \/ tray · scheduled$/, "$1 دقیقه پس از کوچک‌سازی / سینی · زمان‌بندی‌شده"],
   [/^(\d+) min after minimize \/ tray · minimized · scheduled$/, "$1 دقیقه پس از کوچک‌سازی / سینی · کوچک‌شده · زمان‌بندی‌شده"],
+  // Tor bootstrap progress in the connection card
+  [/^Tor bootstrap: (\d+)%$/, "بوت‌استرپ Tor: $1٪"],
+  [/^first fetch can take up to (\d+) minutes$/, "دریافت نخستین بار ممکن است تا $1 دقیقه طول بکشد"],
   // connection stage trace and inspector
   [/^Last connect: (\d+(?:\.\d+)?) ms$/, "آخرین اتصال: $1 میلی‌ثانیه"],
   [/^Last connect: (\d+(?:\.\d+)?) ms · (\d+(?:\.\d+)?) ms overlapped$/, "آخرین اتصال: $1 میلی‌ثانیه · $2 میلی‌ثانیه هم‌پوشان"],

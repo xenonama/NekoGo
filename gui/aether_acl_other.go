@@ -8,4 +8,6 @@ func repairAetherIdentityACLs(string) {}
 
 func repairAetherIdentityACLsAfterRun(string, <-chan struct{}) {}
 
+func prepareAetherIdentityDir(string) (string, []string, error) { return "", nil, nil }
+
 func wrapAetherIdentityAccessError(err error, _ string) error { return err }

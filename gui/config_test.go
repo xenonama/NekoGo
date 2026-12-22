@@ -404,6 +404,74 @@ func TestLegacyAetherPathMigration(t *testing.T) {
 	}
 }
 
+// TestLegacySNIPlanKeysNoticedAndDropped: configs saved before beta.15 may
+// still carry sniConfig.plan / manualIp. Loading them logs a one-time
+// migration notice, drops only those retired keys, and keeps the user's
+// saved IP and decoy-SNI lists intact.
+func TestLegacySNIPlanKeysNoticedAndDropped(t *testing.T) {
+	dir := t.TempDir()
+	legacy := `{
+  "profiles": [],
+  "settings": {
+    "sniConfig": {"method": "hello_split", "plan": "A", "manualIp": "203.0.113.7"},
+    "sniIps": [{"ip": "203.0.113.9", "source": "test"}],
+    "sniSnis": [{"host": "decoy.example"}]
+  }
+}`
+	path := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewConfigStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	notices := store.StartupNotices()
+	if len(notices) != 1 {
+		t.Fatalf("startup notices = %v, want one Plan A/B migration notice", notices)
+	}
+	for _, want := range []string{"Plan A", "manualIp", "lists are unchanged"} {
+		if !strings.Contains(notices[0], want) {
+			t.Errorf("notice %q lacks %q", notices[0], want)
+		}
+	}
+	settings := store.GetSettings()
+	if len(settings.SNIIPs) != 1 || settings.SNIIPs[0].IP != "203.0.113.9" {
+		t.Fatalf("saved IP list changed: %+v", settings.SNIIPs)
+	}
+	if len(settings.SNISNIs) != 1 || settings.SNISNIs[0].Host != "decoy.example" {
+		t.Fatalf("saved SNI list changed: %+v", settings.SNISNIs)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, retired := range []string{`"plan"`, `"manualIp"`} {
+		if strings.Contains(string(data), retired) {
+			t.Errorf("retired key %s survived the migration save: %s", retired, data)
+		}
+	}
+	// The keys are gone now, so the next launch has nothing to announce.
+	again, err := NewConfigStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if notices := again.StartupNotices(); len(notices) != 0 {
+		t.Fatalf("reload repeated migration notice: %v", notices)
+	}
+}
+
+// TestLegacySNIKeysIgnoreEmptyValues: an empty plan/manualIp is not a
+// configured mode and must not trigger a migration notice or rewrite.
+func TestLegacySNIKeysIgnoreEmptyValues(t *testing.T) {
+	if legacySNIPlanKeys([]byte(`{"settings":{"sniConfig":{"plan":"","manualIp":""}}}`)) {
+		t.Fatal("empty retired keys reported as configured")
+	}
+	if !legacySNIPlanKeys([]byte(`{"settings":{"sniConfig":{"manualIp":"203.0.113.7"}}}`)) {
+		t.Fatal("manualIp was not detected")
+	}
+}
+
 func TestSpoofAutoDetectRevert(t *testing.T) {
 	dir := t.TempDir()
 	// A config written by the old build: normal-core profiles and no

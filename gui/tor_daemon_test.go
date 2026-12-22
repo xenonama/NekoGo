@@ -610,6 +610,120 @@ func TestTorDaemonReadinessNeedsBootstrapAndListener(t *testing.T) {
 	}
 }
 
+// TestTorBootstrapTracksBothClientsAndTheRunBudget: the UI progress comes
+// from the same noteBootstrap lines the daemon readiness gate reads, plus
+// arti's display-only wording. Progress never moves backwards, the
+// daemon gate still ignores arti, and a manager that is not running
+// reports zero so a stopped run leaves no stale bar in Status.
+func TestTorBootstrapTracksBothClientsAndTheRunBudget(t *testing.T) {
+	m := NewTorManager(nil)
+	if pct, budget := m.TorBootstrap(); pct != 0 || budget != 0 {
+		t.Fatalf("idle manager TorBootstrap = (%d, %s), want (0, 0)", pct, budget)
+	}
+	pipe := m.linePipe()
+	write := func(line string) {
+		if _, err := pipe.Write([]byte(line + "\n")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m.mu.Lock()
+	m.running = true
+	m.mu.Unlock()
+	m.torWarmupNanos.Store(int64(torColdChainWarmup))
+
+	write("Nov 15 23:35:13.000 [notice] Bootstrapped 30% (loading_status): Loading networkstatus consensus")
+	if pct, budget := m.TorBootstrap(); pct != 30 || budget != torColdChainWarmup {
+		t.Fatalf("daemon progress = (%d, %s), want (30, %s)", pct, budget, torColdChainWarmup)
+	}
+	// Out-of-order or repeated lines never lower the displayed progress.
+	write("Nov 15 23:35:12.000 [notice] Bootstrapped 15% (handshake): Handshaking")
+	if pct, _ := m.TorBootstrap(); pct != 30 {
+		t.Fatalf("lower progress line moved percentage to %d", pct)
+	}
+
+	// arti's wording moves the display percentage, never the daemon gate.
+	write("[*] tor reaching the network: 70%: building circuits")
+	if m.torDaemonReady(0) {
+		t.Fatal("an arti progress line opened the standalone gate")
+	}
+	if pct, _ := m.TorBootstrap(); pct != 70 {
+		t.Fatalf("arti progress = %d, want 70", pct)
+	}
+
+	m.mu.Lock()
+	m.running = false
+	m.mu.Unlock()
+	if pct, budget := m.TorBootstrap(); pct != 0 || budget != 0 {
+		t.Fatalf("stopped manager TorBootstrap = (%d, %s), want (0, 0)", pct, budget)
+	}
+}
+
+func TestIsTorRunClassification(t *testing.T) {
+	for _, tc := range []struct {
+		exe  string
+		args []string
+		want bool
+	}{
+		{torExeName, nil, true},
+		{`C:\Tools\` + torExeName, []string{"--SocksPort", "127.0.0.1:1"}, true},
+		{"aether.exe", []string{"--tor"}, true},
+		{"aether.exe", []string{"--tor-reverse"}, true},
+		{"aether.exe", []string{"--tor-only", "--bind", "127.0.0.1:1"}, true},
+		{"aether.exe", []string{"--bind", "127.0.0.1:1"}, false},
+		{"aether.exe", []string{"--psiphon-only"}, false},
+	} {
+		if got := isTorRun(tc.exe, tc.args); got != tc.want {
+			t.Errorf("isTorRun(%q, %v) = %v, want %v", tc.exe, tc.args, got, tc.want)
+		}
+	}
+}
+
+// TestStatusReportsTorBootstrap: Status carries the live Tor progress and
+// readiness budget from whichever Tor-capable manager is running, and
+// clears them once nothing is running. This is what ConnectionCard renders
+// while a slow Tor connect is in flight.
+func TestStatusReportsTorBootstrap(t *testing.T) {
+	store, err := NewConfigStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := NewApp(store, make(chan LogEntry, 64))
+	if st := app.Status(); st["torBootPct"] != 0 || st["torBootBudgetSec"] != int64(0) {
+		t.Fatalf("idle Status tor fields = (%v, %v), want zeros", st["torBootPct"], st["torBootBudgetSec"])
+	}
+
+	app.torMgr.mu.Lock()
+	app.torMgr.running = true
+	app.torMgr.mu.Unlock()
+	app.torMgr.torWarmupNanos.Store(int64(torColdChainWarmup))
+	app.torMgr.noteBootstrap("Nov 15 23:35:13.000 [notice] Bootstrapped 40% (loading_descriptors): Loading relays")
+	st := app.Status()
+	if st["torBootPct"] != 40 || st["torBootBudgetSec"] != int64(600) {
+		t.Fatalf("daemon Status tor fields = (%v, %v), want (40, 600)", st["torBootPct"], st["torBootBudgetSec"])
+	}
+
+	app.torMgr.mu.Lock()
+	app.torMgr.running = false
+	app.torMgr.mu.Unlock()
+	app.aetherMgr.mu.Lock()
+	app.aetherMgr.running = true
+	app.aetherMgr.mu.Unlock()
+	app.aetherMgr.torWarmupNanos.Store(int64(torChainWarmup))
+	app.aetherMgr.noteBootstrap("[*] tor reaching the network: 15%: directory is fetching a consensus")
+	st = app.Status()
+	if st["torBootPct"] != 15 || st["torBootBudgetSec"] != int64(300) {
+		t.Fatalf("arti Status tor fields = (%v, %v), want (15, 300)", st["torBootPct"], st["torBootBudgetSec"])
+	}
+
+	app.aetherMgr.mu.Lock()
+	app.aetherMgr.running = false
+	app.aetherMgr.mu.Unlock()
+	st = app.Status()
+	if st["torBootPct"] != 0 || st["torBootBudgetSec"] != int64(0) {
+		t.Fatalf("stopped Status tor fields = (%v, %v), want zeros", st["torBootPct"], st["torBootBudgetSec"])
+	}
+}
+
 // TestTorDaemonStateDirIsUnderTheEngineWorkDir: the daemon's state is
 // engine data, so it lives where the other engines' data lives and is
 // created before the child runs — a --DataDirectory that does not exist

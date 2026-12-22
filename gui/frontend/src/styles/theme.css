@@ -294,6 +294,13 @@ button,
 .nb-speed.down { color: var(--down); }
 .nb-speed.up { color: var(--up); }
 .nb-conn-err { color: var(--state-error); font-size: var(--fs-md); margin-top: 8px; }
+/* Tor bootstrap progress inside the connection card: a cold fetch can run
+   for minutes, so it gets its own amber row and bar while connecting. */
+.nb-conn-tor { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.nb-conn-tor-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; font-size: var(--fs-md); }
+.nb-conn-tor-label { color: var(--state-connecting); font-weight: 600; font-variant-numeric: tabular-nums; }
+.nb-conn-tor-track { height: 6px; border-radius: 9999px; background: var(--state-connecting-soft); overflow: hidden; }
+.nb-conn-tor-fill { display: block; height: 100%; border-radius: inherit; background: var(--state-connecting); transition: width 0.4s ease; }
 .nb-speed.api-down { color: var(--state-error); }
 
 /* Connection duration: quiet text at the card's top-right, no new card or

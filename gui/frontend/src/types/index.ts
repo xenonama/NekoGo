@@ -737,6 +737,10 @@ export interface ConnStatus {
   lastError?: string
   /** Backend successful-connect timestamp (Unix ms, 0 when offline). */
   connectedAt?: number
+  /** Tor bootstrap progress 0..100 while a Tor child is running. */
+  torBootPct?: number
+  /** Readiness budget in seconds of the running Tor child (0 when none). */
+  torBootBudgetSec?: number
 }
 
 /** One preflight finding for a profile. Errors block Connect; warnings

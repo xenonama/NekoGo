@@ -5,6 +5,40 @@ section whose heading matches the version in `VERSION`, so a release needs a
 matching entry before its tag is pushed. Entries are grouped by release, newest
 first.
 
+## [Unreleased]
+
+### Security
+
+- **Credential exposure notice.** README, README_FA and the new SECURITY.md
+  warn that commits `212aa6bc` and `4dbecb4b` contain
+  `sni spoofing/spoof_config.txt` (about 6,600 subscription links with live
+  credentials) in the public history, and give rotation guidance. The file
+  stays untracked and excluded from exports.
+
+### Fixed
+
+- **Aether connects without an administrator relaunch.** When an earlier
+  elevated run left Administrators-owned identity files that best-effort ACL
+  repair cannot change, startup and connect move the identity folder to a
+  sibling `.locked-*` backup, keep the locked files untouched there, restore
+  every accessible entry to a fresh writable folder, and let Aether provision
+  accessible identities. The backup path and locked names are logged.
+- **Tor bootstrap is visible while connecting.** `Status()` now reports the
+  live Tor bootstrap percentage and that run's readiness budget for standalone
+  `tor.exe` (`Bootstrapped N%`) and Aether's arti client (display-only
+  `tor reaching the network: N%`). The connection card shows the percentage,
+  a progress bar, and notices when a cold first fetch may take up to 10
+  minutes instead of leaving a bare Connecting pill.
+- **Raw-only protocols say so in the profile form.** Selecting WireGuard,
+  Hysteria 2 or TUIC without a Raw outbound JSON entry now shows an inline
+  hint that those form fields do not configure the protocol and raw JSON is
+  required; backend validation continues to reject the incomplete profile.
+- **Retired Plan A/B keys get a migration notice.** A config carrying
+  non-empty `sniConfig.plan` or `sniConfig.manualIp` logs a one-time warning
+  (and UI log entry) that those modes were removed in beta.15, removes the
+  retired keys from `config.json`, and leaves saved IP and decoy-SNI lists
+  untouched.
+
 ## [1.0.0-beta.17] - 2026-12-20
 
 ### Added

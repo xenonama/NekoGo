@@ -276,6 +276,9 @@ func NewApp(store *ConfigStore, logCh chan LogEntry) *App {
 	a.cores.SetFaultHandler(a.noteFault)
 	a.geo = NewGeoIP(store.GetSettings().GeoIPDBPath)
 	go a.pumpLogs()
+	for _, note := range store.StartupNotices() {
+		a.emitLog("config", "warn", note)
+	}
 	return a
 }
 
@@ -1486,10 +1489,25 @@ func (a *App) Status() map[string]any {
 	if t := a.cores.ConnectedAt(); !t.IsZero() {
 		connectedAt = t.UnixMilli()
 	}
+	torPct, torBudget := 0, time.Duration(0)
+	for _, mgr := range []*AetherManager{a.torMgr, a.aetherMgr} {
+		if mgr == nil {
+			continue
+		}
+		pct, budget := mgr.TorBootstrap()
+		if pct > torPct || (pct == torPct && budget > torBudget) {
+			torPct, torBudget = pct, budget
+		}
+	}
 	return map[string]any{
 		"core": core, "profileId": id, "running": running,
 		"connectBusy": a.IsConnectBusy(), "lastError": a.LastError(),
 		"connectedAt": connectedAt,
+		// Bootstrapping Tor (standalone tor.exe or aether's arti) reports
+		// its percentage and the readiness budget of the current run, so
+		// a first cold fetch that can take minutes shows live progress in
+		// the connection card instead of a bare Connecting pill.
+		"torBootPct": torPct, "torBootBudgetSec": int64(torBudget / time.Second),
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -123,8 +124,18 @@ func run() error {
 	// An elevated run leaves aether's identity files owned by
 	// Administrators (aether hardens their DACL), which a later
 	// unelevated connect cannot open. Repair them while we hold the
-	// elevated token; best effort otherwise.
-	repairAetherIdentityACLs(aetherWorkDir())
+	// elevated token; when unelevated and a file is still locked, move
+	// the locked files aside so the engine provisions a fresh accessible
+	// identity instead of asking the user to relaunch as administrator.
+	if backup, locked, prepErr := prepareAetherIdentityDir(aetherWorkDir()); prepErr != nil {
+		appSvc.emitLog("aether", "warn", fmt.Sprintf("Aether identity folder preparation failed: %v", prepErr))
+	} else if len(locked) > 0 {
+		if backup != "" {
+			appSvc.emitLog("aether", "warn", fmt.Sprintf("Aether identity file(s) %s were locked by an elevated run; kept them in %s and continuing with a fresh accessible identity (no administrator relaunch needed)", strings.Join(locked, ", "), backup))
+		} else {
+			appSvc.emitLog("aether", "warn", fmt.Sprintf("Recovered locked Aether identity file(s): %s", strings.Join(locked, ", ")))
+		}
+	}
 
 	sub, err := fs.Sub(distFS, "frontend/dist")
 	if err != nil {

@@ -164,6 +164,44 @@ type ConfigStore struct {
 	stateNext             time.Time
 	stateRetry            int
 	stateFailureLogged    bool
+	// startupNotices holds one-time migration notices for the UI log,
+	// emitted by App once the log buffer exists.
+	startupNotices []string
+}
+
+// StartupNotices returns the one-time migration notices collected while
+// loading config.json (currently the retired SNI Plan A/B notice).
+func (c *ConfigStore) StartupNotices() []string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return append([]string(nil), c.startupNotices...)
+}
+
+// legacySNIPlanKeys reports whether the raw config still carries a
+// non-empty retired Plan A/B setting (`sniConfig.plan` or
+// `sniConfig.manualIp`). beta.15 removed both modes; the keys are ignored
+// and dropped on load, with a one-time notice, while the saved IP and
+// decoy-SNI lists stay untouched.
+func legacySNIPlanKeys(data []byte) bool {
+	var doc struct {
+		Settings struct {
+			SNIConfig map[string]json.RawMessage `json:"sniConfig"`
+		} `json:"settings"`
+	}
+	if json.Unmarshal(data, &doc) != nil {
+		return false
+	}
+	for _, key := range []string{"plan", "manualIp"} {
+		raw, ok := doc.Settings.SNIConfig[key]
+		if !ok {
+			continue
+		}
+		var value string
+		if json.Unmarshal(raw, &value) == nil && strings.TrimSpace(value) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // NewConfigStore opens (or creates) the config directory and loads
@@ -244,12 +282,25 @@ func NewConfigStore(dir string) (*ConfigStore, error) {
 		// empty section override, which used to delete the rendered block.
 		dnsMigrated := migrateDNSServers(&c.settings)
 		overridesMigrated := migrateEmptyCoreOverrides(&c.settings)
-		if (dnsMigrated || overridesMigrated || themeMigrated || corePathRenamed || placeholdersRemoved > 0) && loaded {
+		planKeysIgnored := legacySNIPlanKeys(data)
+		saved := false
+		if (dnsMigrated || overridesMigrated || planKeysIgnored || themeMigrated || corePathRenamed || placeholdersRemoved > 0) && loaded {
 			if err := c.saveConfigLocked(); err != nil {
 				log.Printf("[config] settings migration: save failed: %v", err)
-			} else if placeholdersRemoved > 0 {
-				log.Printf("[config] removed %d legacy example.com:443 placeholder profile(s)", placeholdersRemoved)
+			} else {
+				saved = true
+				if placeholdersRemoved > 0 {
+					log.Printf("[config] removed %d legacy example.com:443 placeholder profile(s)", placeholdersRemoved)
+				}
 			}
+		}
+		if planKeysIgnored {
+			msg := "SNI Spoofing Plan A/Plan B and the manual endpoint were removed in beta.15; ignored the retired plan/manualIp setting(s). Saved IP and decoy-SNI lists are unchanged."
+			if saved {
+				msg += " Removed the retired keys from config.json."
+			}
+			c.startupNotices = append(c.startupNotices, msg)
+			log.Printf("[config] %s", msg)
 		}
 		if secretsLegacy && loaded {
 			// One-time transparent migration: rewrite old plaintext secrets

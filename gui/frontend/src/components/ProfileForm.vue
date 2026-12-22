@@ -21,6 +21,7 @@
       <p v-if="model.core === 3 && model.rawOutbound?.trim()" class="muted">Runs mihomo.exe (Clash Meta) with this profile as its only proxy. Needs mihomo.exe in the bin folder; traffic and the connection table come from its own controller.</p>
       <label>Protocol</label>
       <PickSelect v-model="model.protocol" icon="globe" title="Protocol" aria-label="Protocol" quiet :options="protocolOptions" />
+      <p v-if="rawOnlyProtocol" class="muted">WireGuard, Hysteria 2 and TUIC need a Raw outbound JSON entry below; the form fields above do not configure them.</p>
       <p v-if="model.protocol === 'aether'" class="muted">Runs the Aether engine next to sing-box (like PattNG): the profile dials its internal SOCKS listener.</p>
       <AetherFields v-if="model.protocol === 'aether'" :model="model" />
       <!-- Aether carries its own endpoint rows, behind the gates that
@@ -77,7 +78,7 @@
 </template>
 
 <script setup lang="ts">
-import { onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { backend } from '../api'
 import { useProfilesStore } from '../stores/profiles'
 import { aetherPortUnused } from '../aether'
@@ -93,6 +94,10 @@ const coreOptions = [
 ]
 const protocolOptions = ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'wireguard', 'hysteria2', 'tuic', 'aether']
   .map((v) => ({ value: v, label: v }))
+// These three exist in the dropdown for discoverability only: the form
+// has no fields for them and the backend rejects them until a Raw
+// outbound JSON object is supplied.
+const rawOnlyProtocols = ['wireguard', 'hysteria2', 'tuic']
 // Networks both renderers can carry: kcp/h2 were dropped because sing-box
 // rejects kcp and Xray removed the HTTP transport, and neither profile
 // field set expresses their parameters (rawOutbound still can).
@@ -167,6 +172,7 @@ const fullBlank: Profile = {
   countryAt: '',
 }
 const model = reactive<Profile>({ ...blank })
+const rawOnlyProtocol = computed(() => rawOnlyProtocols.includes(model.protocol) && !model.rawOutbound?.trim())
 
 // BUG-007: busy guard — without it a double-click fires two concurrent
 // saves and a new profile gets two fresh ids (duplicates).
