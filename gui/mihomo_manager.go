@@ -1140,6 +1140,22 @@ func mapProfileToMihomoProxy(p *Profile) (map[string]any, error) {
 				base["skip-cert-verify"] = true
 			}
 		}
+	case "wireguard":
+		wg, err := effectiveWireGuard(p)
+		if err != nil {
+			return nil, err
+		}
+		base["type"] = "wireguard"
+		base["private-key"] = wg.PrivateKey
+		base["public-key"] = wg.PeerPublicKey
+		base["ip"] = strings.Join(wg.Addresses, ", ")
+		base["mtu"] = wg.MTU
+		base["persistent-keepalive"] = wg.Keepalive
+		base["udp"] = true
+		if len(wg.Reserved) > 0 {
+			base["reserved"] = wg.Reserved
+		}
+		return base, nil
 	default:
 		return nil, fmt.Errorf("protocol %q needs rawOutbound JSON for the mihomo core", p.Protocol)
 	}

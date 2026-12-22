@@ -875,6 +875,29 @@ func mapProfileToXrayOutbound(p *Profile) (map[string]any, error) {
 		raw["tag"] = "proxy"
 		return raw, nil
 	}
+	if isWireGuardProfile(p) {
+		wg, err := effectiveWireGuard(p)
+		if err != nil {
+			return nil, err
+		}
+		settings := map[string]any{
+			"secretKey": wg.PrivateKey,
+			"address":   wg.Addresses,
+			"peers": []any{map[string]any{
+				"publicKey":  wg.PeerPublicKey,
+				"endpoint":   wireGuardEndpoint(p.Address, p.Port),
+				"keepAlive":  wg.Keepalive,
+				"allowedIPs": []string{"0.0.0.0/0", "::/0"},
+			}},
+			"mtu": wg.MTU,
+		}
+		if len(wg.Reserved) > 0 {
+			settings["reserved"] = wg.Reserved
+		}
+		return map[string]any{
+			"tag": "proxy", "protocol": "wireguard", "settings": settings,
+		}, nil
+	}
 	stream, err := buildXrayStreamSettings(p)
 	if err != nil {
 		return nil, err

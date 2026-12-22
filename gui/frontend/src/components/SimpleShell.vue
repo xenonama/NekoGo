@@ -144,9 +144,9 @@
             <p class="muted">No subscription feeds yet — add one above.</p>
           </div>
         </template>
-        <!-- Settings -->
+        <!-- Settings (Tools lives inside Settings in both modes) -->
         <template v-else-if="view === 'settings'">
-          <SettingsPanel />
+          <SettingsPanel @navigate="onNav" />
           <template v-if="advanced">
             <h4 class="nb-adv-div">Backup &amp; reset</h4>
             <BackupWorkspace />
@@ -154,21 +154,13 @@
             <ConfigWorkspace ref="configPanel" @goto="onGoto" />
           </template>
         </template>
-        <!-- Console: live traffic + logs -->
+        <!-- Console: pure log viewer (network/system tools moved to Settings -> Tools) -->
         <template v-else-if="view === 'console'">
           <div class="nb-card nb-page">
             <h3>Console</h3>
-            <p class="muted">Live traffic and application logs. Use the
-              tabs below to switch views.</p>
+            <p class="muted">Application logs.</p>
           </div>
-          <ConsolePanel :only="['traffic', 'logs', 'connection']" />
-          <template v-if="advanced">
-            <h4 class="nb-adv-div">Network tools</h4>
-            <NetworkTools v-if="connection.status.running" />
-            <p v-else class="nb-adv-note">Connect a profile to run IP, speed and URL tests.</p>
-            <h4 class="nb-adv-div">System tools</h4>
-            <SystemTools />
-          </template>
+          <ConsolePanel :only="['logs']" start-tab="logs" hide-tabs />
         </template>
         <template v-else-if="view === 'sni'">
           <SNIPanel />
@@ -284,9 +276,7 @@ import About from './About.vue'
 import Icon from './Icon.vue'
 import BackupWorkspace from './adv/BackupWorkspace.vue'
 import ConfigWorkspace from './adv/ConfigWorkspace.vue'
-import NetworkTools from './adv/NetworkTools.vue'
 import ProfileToolsPanel from './adv/ProfileToolsPanel.vue'
-import SystemTools from './adv/SystemTools.vue'
 
 const props = withDefaults(
   defineProps<{

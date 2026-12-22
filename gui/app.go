@@ -524,12 +524,13 @@ func (a *App) ListProfiles() []Profile { return a.store.ListProfiles() }
 var singBoxProtocols = map[string]bool{
 	"shadowsocks": true, "vmess": true, "vless": true, "trojan": true,
 	"socks": true, "http": true, "direct": true, "aether": true,
+	"wireguard": true,
 }
 
 // xrayProtocols mirror the mapProfileToXrayOutbound switch.
 var xrayProtocols = map[string]bool{
 	"vless": true, "vmess": true, "trojan": true, "shadowsocks": true,
-	"aether": true,
+	"aether": true, "wireguard": true,
 }
 
 // mihomoProtocols mirror the mapProfileToMihomoProxy switch. "direct" is
@@ -537,7 +538,7 @@ var xrayProtocols = map[string]bool{
 // member would need a rule set NekoGo does not render.
 var mihomoProtocols = map[string]bool{
 	"vless": true, "vmess": true, "trojan": true, "shadowsocks": true,
-	"socks": true, "http": true, "aether": true,
+	"socks": true, "http": true, "aether": true, "wireguard": true,
 }
 
 type coreChoice struct {
@@ -670,6 +671,11 @@ func validateProfileForSave(p Profile) error {
 		if !p.Core.IsSpoof() && !singBoxProtocols[strings.ToLower(strings.TrimSpace(p.Protocol))] {
 			return fmt.Errorf("protocol %q needs rawOutbound JSON", p.Protocol)
 		}
+		if isWireGuardProfile(&p) {
+			if err := validateWireGuardProfile(&p); err != nil {
+				return err
+			}
+		}
 		// Mux/fragment/fingerprint ride the mapped builders (raw JSON
 		// bypasses them, so raw profiles skip these checks — the fields
 		// are ignored there, not rendered).
@@ -738,6 +744,11 @@ func (a *App) SaveProfile(p Profile) (Profile, error) {
 	// rejects what the core would refuse, at save time (AetherFmt.normalize).
 	if p.Protocol == "aether" && strings.TrimSpace(p.RawOutbound) == "" {
 		if err := normalizeAether(&p); err != nil {
+			return Profile{}, err
+		}
+	}
+	if isWireGuardProfile(&p) {
+		if err := validateWireGuardProfile(&p); err != nil {
 			return Profile{}, err
 		}
 	}
@@ -2143,6 +2154,11 @@ func (a *App) PreviewLinks(text string) (*LinkImportResult, error) {
 func (a *App) prepareImportedProfile(p Profile) (Profile, error) {
 	if p.Protocol == "aether" && strings.TrimSpace(p.RawOutbound) == "" {
 		if err := normalizeAether(&p); err != nil {
+			return Profile{}, err
+		}
+	}
+	if isWireGuardProfile(&p) {
+		if err := validateWireGuardProfile(&p); err != nil {
 			return Profile{}, err
 		}
 	}
@@ -3806,6 +3822,50 @@ func renderActiveConfig(p *Profile, settings Settings) (string, error) {
 		return "", fmt.Errorf("%s", mihomoConfigEditorMessage)
 	}
 	return BuildSingBoxConfig(p, settings)
+}
+
+// PreviewProfileConfig renders a profile through the existing core
+// builders using the currently selected Core Engine (or the explicit
+// engine when supplied) without saving or connecting. The WireGuard
+// generator uses it for Preview Config; it works for every native
+// protocol, including mihomo (which the section editors refuse).
+func (a *App) PreviewProfileConfig(p Profile, engine string) (string, error) {
+	settings := a.store.GetSettings()
+	if strings.TrimSpace(engine) != "" {
+		normalized, err := normalizeCoreEngine(engine)
+		if err != nil {
+			return "", err
+		}
+		settings.CoreEngine = normalized
+	}
+	if p.Name == "" {
+		p.Name = "preview"
+	}
+	if isWireGuardProfile(&p) {
+		if err := validateWireGuardProfile(&p); err != nil {
+			return "", err
+		}
+	}
+	if err := validateProfileForSave(p); err != nil {
+		return "", err
+	}
+	choice, err := resolveProfileCore(&p, settings)
+	if err != nil {
+		return "", err
+	}
+	target := choice.Profile
+	switch choice.Profile.Core {
+	case CoreXray:
+		addr := settings.XrayAPIAddress
+		if addr == "" {
+			addr = "127.0.0.1:10085"
+		}
+		return BuildXrayConfig(&target, settings, addr)
+	case CoreMihomo:
+		return BuildMihomoConfig(&target, settings, 19090, "nekogo-preview")
+	default:
+		return BuildSingBoxConfig(&target, settings)
+	}
 }
 
 // ViewRawConfig returns the exact config JSON the active core would

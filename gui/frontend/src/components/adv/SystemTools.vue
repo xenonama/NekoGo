@@ -1,8 +1,6 @@
-<!-- Advanced System workspace content: proxy, DNS, privileges,
-     WireGuard keygen, protocol support, cache HTTP.
-     Moved verbatim from ConsolePanel (re-hosted, not rewritten):
-     template cards and script logic below are byte-identical to the
-     old Console -> System section, minus the outer tab condition. -->
+<!-- System tools: proxy, DNS, privileges, protocol support, cache
+     HTTP. Previously re-hosted from the old Console -> System section;
+     WireGuard key generation moved to Settings -> Tools. -->
 <template>
   <div class="net-stack">
     <!-- A) System Proxy (GUI-owned, works with any core) -->
@@ -75,49 +73,7 @@
       </div>
       <div v-if="privError" class="nb-json-error">{{ privError }}</div>
     </div>
-    <!-- D) WireGuard keygen -->
-    <div v-if="show('wg')" id="adv-tool-wg" class="stg-card">
-      <div class="stg-head">
-        <span class="stg-head-chip"><Icon name="bolt" :size="22" /></span>
-        <span class="stg-head-text">
-          <span class="stg-head-title">WireGuard Key Pair</span>
-          <span class="stg-head-sub">Generate a fresh keypair</span>
-        </span>
-      </div>
-      <div class="toolbar">
-        <button class="nb-act nb-act--primary" :disabled="wgBusy" @click="genKeys">
-          <Icon name="bolt" :size="14" />Generate WireGuard key pair
-        </button>
-      </div>
-      <div v-if="wgPair">
-        <div class="stg-row">
-          <span class="stg-chip"><Icon name="copy" :size="18" /></span>
-          <span class="stg-meta">
-            <span class="stg-title">Private key — do not share.</span>
-            <span class="stg-sub nb-mono">{{ wgPair.privateKey }}</span>
-          </span>
-          <span class="stg-ctl">
-            <button class="nb-act nb-act--sm nb-act--ghost" @click="copyField('priv', wgPair.privateKey)">
-              <Icon name="copy" :size="13" />{{ copiedKey === 'priv' ? 'Copied!' : 'Copy' }}
-            </button>
-          </span>
-        </div>
-        <div class="stg-row">
-          <span class="stg-chip"><Icon name="copy" :size="18" /></span>
-          <span class="stg-meta">
-            <span class="stg-title">Public key</span>
-            <span class="stg-sub nb-mono">{{ wgPair.publicKey }}</span>
-          </span>
-          <span class="stg-ctl">
-            <button class="nb-act nb-act--sm nb-act--ghost" @click="copyField('pub', wgPair.publicKey)">
-              <Icon name="copy" :size="13" />{{ copiedKey === 'pub' ? 'Copied!' : 'Copy' }}
-            </button>
-          </span>
-        </div>
-      </div>
-      <div v-if="wgError" class="nb-json-error">{{ wgError }}</div>
-    </div>
-    <!-- E) Protocol support -->
+    <!-- D) Protocol support -->
     <div v-if="show('support')" id="adv-tool-support" class="stg-card">
       <div class="stg-head">
         <span class="stg-head-chip"><Icon name="list" :size="22" /></span>
@@ -178,11 +134,11 @@ import { computed, onMounted, ref, watch } from 'vue'
 import Icon from '../Icon.vue'
 import { backend } from '../../api'
 import { useConnectionStore } from '../../stores/connection'
-import type { WgKeyPair } from '../../types'
 
-// Section filter for the Advanced System workspace: each Panel
-// mounts one SystemTools with a single key (proxy/dns/priv/wg/
-// support/cache). Null renders everything (legacy full list).
+// Section filter for the System workspace: each Panel mounts one
+// SystemTools with a single key (proxy/dns/priv/support/cache). Null
+// renders everything (legacy full list). WireGuard key generation moved
+// to Settings -> Tools (WireGuardGenerator.vue).
 const props = withDefaults(
   defineProps<{ only?: string[] | null }>(),
   { only: null },
@@ -291,60 +247,7 @@ async function refreshPrivileges() {
   }
 }
 
-// D) WireGuard keygen.
-const wgPair = ref<WgKeyPair | null>(null)
-const wgBusy = ref(false)
-const wgError = ref('')
-const copiedKey = ref('')
-
-async function genKeys() {
-  wgBusy.value = true
-  wgError.value = ''
-  try {
-    wgPair.value = await backend.genWgKeyPair()
-  } catch (e) {
-    wgError.value = String(e)
-  } finally {
-    wgBusy.value = false
-  }
-}
-
-// BUG-021: clipboard write with the LogViewer textarea+execCommand
-// fallback (insecure contexts / denied permissions); a total failure
-// surfaces in wgError instead of failing silently.
-async function copyTextWithFallback(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    /* fall through to the textarea path */
-  }
-  try {
-    const ta = document.createElement('textarea')
-    ta.value = text
-    document.body.appendChild(ta)
-    ta.select()
-    const ok = document.execCommand('copy')
-    document.body.removeChild(ta)
-    return ok
-  } catch {
-    return false
-  }
-}
-
-async function copyField(key: string, text: string) {
-  wgError.value = ''
-  if (!(await copyTextWithFallback(text))) {
-    wgError.value = 'Copy failed: clipboard unavailable'
-    return
-  }
-  copiedKey.value = key
-  window.setTimeout(() => {
-    if (copiedKey.value === key) copiedKey.value = ''
-  }, 1500)
-}
-
-// E) Protocol support (fixed probe list).
+// D) Protocol support (fixed probe list).
 const supportKinds = ['wireguard', 'naive', 'tailscale']
 const supportState = ref<Record<string, boolean>>({})
 const supportBusy = ref(false)

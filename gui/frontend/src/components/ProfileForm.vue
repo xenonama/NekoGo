@@ -21,14 +21,34 @@
       <p v-if="model.core === 3 && model.rawOutbound?.trim()" class="muted">Runs mihomo.exe (Clash Meta) with this profile as its only proxy. Needs mihomo.exe in the bin folder; traffic and the connection table come from its own controller.</p>
       <label>Protocol</label>
       <PickSelect v-model="model.protocol" icon="globe" title="Protocol" aria-label="Protocol" quiet :options="protocolOptions" />
-      <p v-if="rawOnlyProtocol" class="muted">WireGuard, Hysteria 2 and TUIC need a Raw outbound JSON entry below; the form fields above do not configure them.</p>
+      <p v-if="rawOnlyProtocol" class="muted">Hysteria 2 and TUIC need a Raw outbound JSON entry below; the form fields above do not configure them.</p>
       <p v-if="model.protocol === 'aether'" class="muted">Runs the Aether engine next to sing-box (like PattNG): the profile dials its internal SOCKS listener.</p>
       <AetherFields v-if="model.protocol === 'aether'" :model="model" />
       <!-- Aether carries its own endpoint rows, behind the gates that
            decide whether the profile has an endpoint at all. -->
       <template v-if="model.protocol !== 'aether'">
-        <label>Address</label><input v-model="model.address" placeholder="example.com" />
+        <label>Address</label>
+        <div class="nb-wg-inline">
+          <input v-model="model.address" placeholder="example.com" aria-label="Address" />
+          <button v-if="wireGuardMode" class="nb-act nb-act--sm nb-act--accent" title="Pick a scanned Cloudflare endpoint" @click="pickerOpen = true">
+            <Icon name="search" :size="13" />Scan ▾
+          </button>
+        </div>
         <label>Port</label><input v-model.number="model.port" type="number" />
+      </template>
+      <template v-if="wireGuardMode">
+        <label>WireGuard Private Key</label>
+        <input v-model="model.wireGuardPrivateKey" class="nb-mono" data-no-i18n placeholder="base64 private key" />
+        <label>Server Public Key</label>
+        <input v-model="model.wireGuardPeerPublicKey" class="nb-mono" data-no-i18n placeholder="base64 peer public key" />
+        <label>WireGuard Address</label>
+        <input v-model="model.wireGuardAddress" class="nb-mono" data-no-i18n placeholder="172.16.0.2/32" />
+        <label>WireGuard MTU</label>
+        <input v-model.number="model.wireGuardMtu" type="number" min="576" max="65535" placeholder="1420" />
+        <label>WireGuard Reserved (optional)</label>
+        <input v-model="model.wireGuardReserved" class="nb-mono" data-no-i18n placeholder="0,0,0" />
+        <label>WireGuard Keepalive (s)</label>
+        <input v-model.number="model.wireGuardKeepalive" type="number" min="0" max="65535" placeholder="25" />
       </template>
       <label>ID / Password</label><input v-model="model.idOrPassword" placeholder="uuid or password" />
       <label>Method (ss)</label><input v-model="model.method" placeholder="aes-256-gcm" />
@@ -74,6 +94,7 @@
       </button>
       <span v-if="err" class="latency-bad">{{ err }}</span>
     </div>
+    <CloudflarePicker :show="pickerOpen" @close="pickerOpen = false" @pick="onWgPick" />
   </div>
 </template>
 
@@ -82,8 +103,9 @@ import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { backend } from '../api'
 import { useProfilesStore } from '../stores/profiles'
 import { aetherPortUnused } from '../aether'
-import type { Profile, ProfileValidation } from '../types'
+import type { CloudflareScanResult, Profile, ProfileValidation } from '../types'
 import AetherFields from './AetherFields.vue'
+import CloudflarePicker from './CloudflarePicker.vue'
 import Icon from './Icon.vue'
 import PickSelect from './PickSelect.vue'
 
@@ -94,10 +116,11 @@ const coreOptions = [
 ]
 const protocolOptions = ['vless', 'vmess', 'trojan', 'shadowsocks', 'socks', 'http', 'wireguard', 'hysteria2', 'tuic', 'aether']
   .map((v) => ({ value: v, label: v }))
-// These three exist in the dropdown for discoverability only: the form
+// These two exist in the dropdown for discoverability only: the form
 // has no fields for them and the backend rejects them until a Raw
-// outbound JSON object is supplied.
-const rawOnlyProtocols = ['wireguard', 'hysteria2', 'tuic']
+// outbound JSON object is supplied. WireGuard is natively mapped now
+// (typed fields below + Settings -> Tools generator).
+const rawOnlyProtocols = ['hysteria2', 'tuic']
 // Networks both renderers can carry: kcp/h2 were dropped because sing-box
 // rejects kcp and Xray removed the HTTP transport, and neither profile
 // field set expresses their parameters (rawOutbound still can).
@@ -154,6 +177,12 @@ const fullBlank: Profile = {
   muxProtocol: '',
   muxConcurrency: 0,
   rawOutbound: '',
+  wireGuardPrivateKey: '',
+  wireGuardPeerPublicKey: '',
+  wireGuardAddress: '172.16.0.2/32',
+  wireGuardMtu: 1420,
+  wireGuardReserved: '',
+  wireGuardKeepalive: 25,
   testUrl: '',
   aether: {
     protocol: '', transport: '', scanMode: '', obfuscation: '', ipVersion: '',
@@ -173,6 +202,14 @@ const fullBlank: Profile = {
 }
 const model = reactive<Profile>({ ...blank })
 const rawOnlyProtocol = computed(() => rawOnlyProtocols.includes(model.protocol) && !model.rawOutbound?.trim())
+const wireGuardMode = computed(() => model.protocol === 'wireguard' && !model.rawOutbound?.trim())
+const pickerOpen = ref(false)
+
+function onWgPick(r: CloudflareScanResult) {
+  model.address = r.ip
+  model.port = r.port
+  pickerOpen.value = false
+}
 
 // BUG-007: busy guard — without it a double-click fires two concurrent
 // saves and a new profile gets two fresh ids (duplicates).
@@ -261,3 +298,8 @@ async function save() {
   }
 }
 </script>
+
+<style scoped>
+.nb-wg-inline { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.nb-wg-inline > input { flex: 1; min-width: 0; }
+</style>

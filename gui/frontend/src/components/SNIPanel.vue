@@ -238,6 +238,30 @@
     </div>
   </div>
 
+  <!-- 3b. Shared Cloudflare TLS scanner: pick a verified endpoint and
+       add/select it in the IP + decoy-SNI lists atomically. -->
+  <div class="nb-card nb-page" id="sni-cf-scanner">
+    <div class="stg-head">
+      <span class="stg-head-chip"><Icon name="bolt" :size="22" /></span>
+      <span class="stg-head-text">
+        <span class="stg-head-title">Cloudflare endpoint scanner</span>
+        <span class="stg-head-sub">Shared TLS scan results; apply a passing endpoint to the lists below</span>
+      </span>
+      <span class="stg-ctl">
+        <button class="nb-act nb-act--accent" :disabled="busy" @click="cfPickerOpen = true">
+          <Icon name="search" :size="14" />Find Cloudflare IPs
+        </button>
+      </span>
+    </div>
+    <p class="muted">
+      Uses the shared Cloudflare TLS scanner from Settings → Tools.
+      <template v-if="cfStore.results.length > 0">{{ cfCachedText }}</template>
+    </p>
+    <div v-if="cfMsg" class="muted">{{ cfMsg }}</div>
+    <div v-if="cfError" class="latency-bad">{{ cfError }}</div>
+  </div>
+  <CloudflarePicker :show="cfPickerOpen" @close="cfPickerOpen = false" @pick="onCfPick" />
+
   <!-- 4. IPs: the editable endpoint pool the engine dials. -->
   <SniListCard
     title="IPs"
@@ -393,16 +417,38 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { backend } from '../api'
 import { useConnectionStore } from '../stores/connection'
+import { useCloudflareScanStore } from '../stores/cloudflareScan'
 import { useProfilesStore } from '../stores/profiles'
 import { useSettingsStore } from '../stores/settings'
 import SniListCard from './SniListCard.vue'
+import CloudflarePicker from './CloudflarePicker.vue'
 import Icon from './Icon.vue'
 import PickSelect from './PickSelect.vue'
-import type { LogEntry, Profile, SNIAutoScanHistoryEntry, SNIConfig, SNIIP, SNISNI, SNIScanStatus, SniListRow, SpoofPreviewResult, SpoofRanked, SpoofStats, SpoofStatus } from '../types'
+import type { CloudflareScanResult, LogEntry, Profile, SNIAutoScanHistoryEntry, SNIConfig, SNIIP, SNISNI, SNIScanStatus, SniListRow, SpoofPreviewResult, SpoofRanked, SpoofStats, SpoofStatus } from '../types'
 
 const profiles = useProfilesStore()
 const settings = useSettingsStore()
 const connection = useConnectionStore()
+const cfStore = useCloudflareScanStore()
+const cfPickerOpen = ref(false)
+const cfMsg = ref('')
+const cfError = ref('')
+const cfCachedText = computed(() => `${cfStore.results.length} cached result(s), fastest first.`)
+
+function onCfPick(r: CloudflareScanResult) {
+  cfPickerOpen.value = false
+  cfError.value = ''
+  cfMsg.value = ''
+  void (async () => {
+    try {
+      await cfStore.applyToSNI({ ip: r.ip, port: r.port, sni: r.sni })
+      const ep = r.ip.includes(':') ? `[${r.ip}]:${r.port}` : `${r.ip}:${r.port}`
+      cfMsg.value = `Applied ${ep} (${r.sni}) — selected as primary IP and decoy SNI.`
+    } catch (e) {
+      cfError.value = String(e)
+    }
+  })()
+}
 const msg = ref('')
 const err = ref('')
 const busy = ref(false)
@@ -1431,6 +1477,7 @@ let timer = 0
 let disposed = false
 
 onMounted(async () => {
+  void cfStore.load()
   try {
     await loadConfig()
   } catch (e) { err.value = String(e) }

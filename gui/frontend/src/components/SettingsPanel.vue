@@ -33,7 +33,7 @@
       Connected — port, TUN, system-proxy and core-path changes apply after you reconnect.
     </div>
 
-    <div v-if="activeTab && tab !== 'updates'" class="stg-card">
+    <div v-if="activeTab && tab !== 'updates' && tab !== 'tools'" class="stg-card">
       <div class="stg-head">
         <span class="stg-head-chip"><Icon :name="activeTab.icon" :size="22" /></span>
         <span class="stg-head-text">
@@ -545,6 +545,16 @@
       </div>
       <UpdatesPanel />
     </div>
+    <div v-else-if="tab === 'tools'" class="stg-card stg-card--tools">
+      <div class="stg-head">
+        <span class="stg-head-chip"><Icon name="wrench" :size="22" /></span>
+        <span class="stg-head-text">
+          <span class="stg-head-title">Tools</span>
+          <span class="stg-head-sub">WireGuard key generator, Cloudflare TLS scanner, network and system tools</span>
+        </span>
+      </div>
+      <ToolsPanel @navigate="(v) => emit('navigate', v)" />
+    </div>
   </div>
 </template>
 
@@ -556,6 +566,7 @@ import { useSettingsStore } from '../stores/settings'
 import { useProfilesStore } from '../stores/profiles'
 import { useConnectionStore } from '../stores/connection'
 import UpdatesPanel from './UpdatesPanel.vue'
+import ToolsPanel from './ToolsPanel.vue'
 import PickSelect from './PickSelect.vue'
 import { backend } from '../api'
 import { parsePortInput } from '../ports'
@@ -597,6 +608,10 @@ interface TabDef {
   headSub: string
   rows: RowDef[]
 }
+
+const emit = defineEmits<{
+  (e: 'navigate', view: 'proxies'): void
+}>()
 
 const store = useSettingsStore()
 // Computed, not a captured object: settings.load() replaces the whole
@@ -1094,6 +1109,11 @@ const tabs: TabDef[] = [
       { key: 'autodetect', icon: 'bolt', title: 'Auto-detect country on import/save', sub: 'Look up flags in the background', kind: 'toggle', field: 'geoIPAutoDetect' },
       { key: 'dbpath', icon: 'folder', title: 'Database path', sub: 'Empty = auto (bin\\GeoLite2-Country.mmdb next to the engines, or gui/assets/ in dev)', kind: 'text', field: 'geoIPDBPath' },
     ],
+  },
+  {
+    key: 'tools', label: 'Tools', icon: 'wrench',
+    head: 'Tools', headSub: 'WireGuard key generator, Cloudflare TLS scanner, network and system tools',
+    rows: [],
   },
   {
     key: 'updates', label: 'Updates', icon: 'download',

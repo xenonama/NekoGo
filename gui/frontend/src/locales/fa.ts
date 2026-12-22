@@ -1209,6 +1209,76 @@ export const fa: Record<string, string> = {
   "WireGuard, Hysteria 2 and TUIC need a Raw outbound JSON entry below; the form fields above do not configure them.":
     "WireGuard، Hysteria 2 و TUIC به یک مقدار Raw outbound JSON در بخش زیر نیاز دارند؛ فیلدهای بالای فرم آن‌ها را پیکربندی نمی‌کنند.",
   "Starting Tor bootstrap…": "در حال شروع بوت‌استرپ Tor…",
+  "Hysteria 2 and TUIC need a Raw outbound JSON entry below; the form fields above do not configure them.":
+    "Hysteria 2 و TUIC به یک مقدار Raw outbound JSON در بخش زیر نیاز دارند؛ فیلدهای بالای فرم آن‌ها را پیکربندی نمی‌کنند.",
+
+  // ---- Settings -> Tools: shared Cloudflare TLS scanner + WireGuard ----
+  "Tools": "ابزارها",
+  "WireGuard key generator, Cloudflare TLS scanner, network and system tools":
+    "مولد کلید WireGuard، اسکنر TLS کلادفلر و ابزارهای شبکه و سیستم",
+  "Application logs.": "گزارش‌های برنامه.",
+  "WireGuard Key Generator": "مولد کلید WireGuard",
+  "Generate keys, pick a scanned clean endpoint, preview and add to Proxies":
+    "تولید کلید، انتخاب یک نقطه پایانی پاک اسکن‌شده، پیش‌نمایش و افزودن به پروکسی‌ها",
+  "Profile name": "نام پروفایل",
+  "Private Key": "کلید خصوصی",
+  "Public Key (derived from Private Key)": "کلید عمومی (مشتق‌شده از کلید خصوصی)",
+  Generate: "تولید",
+  "Generating…": "در حال تولید…",
+  Show: "نمایش",
+  Hide: "پنهان کردن",
+  "Show private key": "نمایش کلید خصوصی",
+  "Hide private key": "پنهان‌کردن کلید خصوصی",
+  "Copy private key": "کپی کلید خصوصی",
+  "Copy public key": "کپی کلید عمومی",
+  "Auto-derived from the private key": "به‌طور خودکار از کلید خصوصی مشتق می‌شود",
+  "Clean IP": "IP پاک",
+  "e.g. 162.159.192.1 or a scanned Cloudflare IP": "مثلاً 162.159.192.1 یا یک IP کلادفلر اسکن‌شده",
+  "Scan ▾": "اسکن ▾",
+  "Picked from scanner:": "انتخاب‌شده از اسکنر:",
+  "Server Public Key": "کلید عمومی سرور",
+  "Peer/server public key from your WireGuard server": "کلید عمومی همتا/سرور از سرور WireGuard شما",
+  "Reserved (optional, WARP)": "رزرو‌شده (اختیاری، WARP)",
+  "Keepalive (s)": "نگه‌داشت اتصال (ثانیه)",
+  "Preview Config": "پیش‌نمایش پیکربندی",
+  "Add Config → Proxies": "افزودن پیکربندی → پروکسی‌ها",
+  "Adding…": "در حال افزودن…",
+  "WireGuard Private Key": "کلید خصوصی WireGuard",
+  "WireGuard Address": "آدرس WireGuard",
+  "WireGuard MTU": "MTU وایرگارد",
+  "WireGuard Reserved (optional)": "رزرو‌شده WireGuard (اختیاری)",
+  "WireGuard Keepalive (s)": "نگه‌داشت اتصال WireGuard (ثانیه)",
+  "Pick a scanned Cloudflare endpoint": "انتخاب یک نقطه پایانی کلادفلر اسکن‌شده",
+  "Cloudflare TLS Scanner": "اسکنر TLS کلادفلر",
+  "Cloudflare endpoint scanner": "اسکنر نقطه پایانی کلادفلر",
+  "Pick a Cloudflare endpoint": "انتخاب نقطه پایانی کلادفلر",
+  "Real TLS handshake against official Cloudflare ranges, ranked by latency":
+    "دست‌دهی واقعی TLS به بازه‌های رسمی کلادفلر، مرتب‌شده بر اساس تأخیر",
+  "Timeout (ms)": "مهلت (میلی‌ثانیه)",
+  "Samples per range": "نمونه در هر بازه",
+  Ports: "پورت‌ها",
+  "Address families": "خانواده‌های آدرس",
+  "IPv4 (15 ranges)": "IPv4 (15 بازه)",
+  "IPv6 (7 ranges)": "IPv6 (7 بازه)",
+  "22 official Cloudflare prefixes, sampled deterministically. A candidate counts only when the full TLS handshake with this SNI succeeds; failed probes are discarded.":
+    "۲۲ پیشوند رسمی کلادفلر، با نمونه‌برداری قطعی. یک نامزد تنها زمانی پذیرفته می‌شود که دست‌دهی کامل TLS با این SNI موفق شود؛ آزمون‌های ناموفق کنار گذاشته می‌شوند.",
+  "Scan Cloudflare": "اسکن کلادفلر",
+  "Copy JSON": "کپی JSON",
+  "Copy IP:port list": "کپی فهرست IP:port",
+  "Download JSON": "دریافت JSON",
+  "Download IP:port": "دریافت IP:port",
+  "Clear results": "پاک‌کردن نتایج",
+  "No results yet. Pick the SNI and ports, then press Scan Cloudflare.":
+    "هنوز نتیجه‌ای نیست. SNI و پورت‌ها را انتخاب کنید، سپس اسکن کلادفلر را بزنید.",
+  Use: "استفاده",
+  "Use for SNI": "استفاده برای SNI",
+  "Show all": "نمایش همه",
+  "No working endpoints found.": "هیچ نقطه پایانی سالمی یافت نشد.",
+  "Shared TLS scan results; apply a passing endpoint to the lists below":
+    "نتایج مشترک اسکن TLS؛ یک نقطه پایانی سالم را روی فهرست‌های زیر اعمال کنید",
+  "Find Cloudflare IPs": "یافتن IPهای کلادفلر",
+  "Uses the shared Cloudflare TLS scanner from Settings → Tools.":
+    "از اسکنر مشترک TLS کلادفلر در تنظیمات → ابزارها استفاده می‌کند.",
 }
 
 /** Rules for labels that carry live numbers, e.g. "Total: 3". They are
@@ -1460,4 +1530,16 @@ export const faDynamic: Array<[RegExp, string]> = [
   [/^Updated \(cancelled\) (\d+), skipped (\d+), failed (\d+)\.$/, "به‌روزرسانی شد (لغو شد) $1، نادیده‌گرفته $2، ناموفق $3."],
   [/^Updated (\d+), skipped (\d+), failed (\d+)\.$/, "به‌روزرسانی شد $1، نادیده‌گرفته $2، ناموفق $3."],
   [/^helper not running$/, "هلپر در حال اجرا نیست"],
+  // Tools tab: Cloudflare scanner progress/results and WireGuard flow.
+  [/^(\d+)\/(\d+) probed · (\d+) OK · (\d+) failed$/, "$1/$2 آزمون‌شده · $3 موفق · $4 ناموفق"],
+  [/^Showing the (\d+) fastest of (\d+) endpoints\.$/, "نمایش $1 نقطه پایانی سریع‌تر از $2 نقطه."],
+  [/^Found (\d+) working endpoints?\.$/, "$1 نقطه پایانی سالم یافت شد."],
+  [/^Copy (.+)$/, "کپی $1"],
+  [/^Added "(.+)" to Proxies\.$/, "\"$1\" به پروکسی‌ها افزوده شد."],
+  [/^Applied (.+) \((.+)\) to SNI Spoofing\.$/, "$1 ($2) روی جعل SNI اعمال شد."],
+  [/^Applied (.+) \((.+)\) — selected as primary IP and decoy SNI\.$/, "$1 ($2) اعمال شد — به‌عنوان IP اصلی و SNI فریب انتخاب شد."],
+  [/^(\d+) cached result\(s\), fastest first\.$/, "$1 نتیجه ذخیره‌شده، سریع‌ترین اول."],
+  [/^Preview and the saved profile follow the selected Core engine \(Settings → Connection → Core engine\): (.+)\. NekoGo renders the matching schema \(sing-box, Xray or mihomo\) from these fields\.$/,
+    "پیش‌نمایش و پروفایل ذخیره‌شده از موتور هسته انتخاب‌شده (تنظیمات → اتصال → موتور هسته) پیروی می‌کنند: $1. NekoGo طرح‌واره متناظر (sing-box، Xray یا mihomo) را از این فیلدها می‌سازد."],
+  [/^Config preview \((.+)\)$/, "پیش‌نمایش پیکربندی ($1)"],
 ]

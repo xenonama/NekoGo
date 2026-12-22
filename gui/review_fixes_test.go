@@ -32,9 +32,9 @@ func readRepoDoc(t *testing.T, name string) string {
 
 func TestRawOnlyProtocolFormHintAndFarsi(t *testing.T) {
 	form := readFrontendSrc(t, filepath.Join("components", "ProfileForm.vue"))
-	hint := "WireGuard, Hysteria 2 and TUIC need a Raw outbound JSON entry below; the form fields above do not configure them."
+	hint := "Hysteria 2 and TUIC need a Raw outbound JSON entry below; the form fields above do not configure them."
 	for _, want := range []string{
-		"const rawOnlyProtocols = ['wireguard', 'hysteria2', 'tuic']",
+		"const rawOnlyProtocols = ['hysteria2', 'tuic']",
 		"const rawOnlyProtocol = computed(() => rawOnlyProtocols.includes(model.protocol) && !model.rawOutbound?.trim())",
 		`<p v-if="rawOnlyProtocol" class="muted">` + hint + `</p>`,
 	} {

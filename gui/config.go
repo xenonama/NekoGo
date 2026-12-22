@@ -938,6 +938,7 @@ func (c *ConfigStore) GetSettings() Settings {
 		s.CoreOverrides = m
 	}
 	s.Subscriptions = cloneSlice(s.Subscriptions)
+	s.CloudflareScanResults = cloneSlice(s.CloudflareScanResults)
 	s.AetherScanResults = cloneSlice(s.AetherScanResults)
 	s.AetherScanHistory = cloneSlice(s.AetherScanHistory)
 	s.SNIAutoScanHistory = cloneSlice(s.SNIAutoScanHistory)
@@ -982,6 +983,7 @@ func (c *ConfigStore) SaveSettings(s Settings) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	s.Subscriptions = c.settings.Subscriptions
+	s.CloudflareScanResults = c.settings.CloudflareScanResults
 	s.AetherScanResults = c.settings.AetherScanResults
 	s.AetherScanHistory = c.settings.AetherScanHistory
 	s.SNIAutoScanHistory = c.settings.SNIAutoScanHistory
@@ -1201,6 +1203,26 @@ func (c *ConfigStore) UpdateSNI(fn func(*Settings)) error {
 	}
 	if runtimeChanged {
 		c.markStateChangedLocked()
+	}
+	return nil
+}
+
+// UpdateCloudflareScanResults applies fn to the shared Cloudflare TLS
+// scanner results atomically and persists config.json immediately. A
+// locked RMW keeps a scan finishing while the settings tab saves from
+// dropping either update.
+func (c *ConfigStore) UpdateCloudflareScanResults(fn func([]CloudflareScanResult) []CloudflareScanResult) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	previous := c.settings.CloudflareScanResults
+	next := fn(cloneSlice(previous))
+	if reflect.DeepEqual(previous, next) {
+		return nil
+	}
+	c.settings.CloudflareScanResults = next
+	if err := c.saveLocked(); err != nil {
+		c.settings.CloudflareScanResults = previous
+		return err
 	}
 	return nil
 }

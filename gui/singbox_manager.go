@@ -1738,6 +1738,22 @@ func mapProfileToSingBoxOutbound(p *Profile) (map[string]any, error) {
 	case "http":
 		base["type"] = "http"
 		addProxyAuth(base, p.IDOrPassword)
+	case "wireguard":
+		wg, err := effectiveWireGuard(p)
+		if err != nil {
+			return nil, err
+		}
+		base["type"] = "wireguard"
+		base["private_key"] = wg.PrivateKey
+		base["peer_public_key"] = wg.PeerPublicKey
+		base["local_address"] = wg.Addresses
+		base["mtu"] = wg.MTU
+		if len(wg.Reserved) > 0 {
+			base["reserved"] = wg.Reserved
+		}
+		// WireGuard carries its own tunnel settings; TLS, transport and
+		// mux blocks below do not apply.
+		return base, nil
 	case "aether":
 		// Aether engine (PattNG parity): the profile's outbound is a
 		// SOCKS connection to the engine's dialed listener. A throwaway

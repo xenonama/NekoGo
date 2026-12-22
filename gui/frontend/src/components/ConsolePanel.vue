@@ -1,8 +1,7 @@
 <!-- Console panel: pill tabs switching between live traffic, logs,
-     and the connections list. The former extra tool sections now
-     live in the Advanced world (see the adv/ directory); the
-     Connections list below is additionally re-hosted there through
-     the additive only/startTab/hideTabs props. -->
+     and the connections list. Network/system tools live in Settings ->
+     Tools now; the Console page embeds this panel logs-only through the
+     additive only/startTab/hideTabs props. -->
 <template>
   <div v-if="!hideTabs" class="console-tabs" role="tablist">
     <button
@@ -114,10 +113,15 @@ function showTab(t: ConsoleTab): boolean {
   return props.only === undefined || props.only.includes(t)
 }
 
-// Default tab: Traffic (or startTab when embedded in the hub).
-const tab = ref<ConsoleTab>(
-  props.startTab && showTab(props.startTab) ? props.startTab : 'traffic',
-)
+// Default tab: startTab when allowed, otherwise the first allowed view.
+// A logs-only embedding (the Console page) must never open on a hidden
+// tab and render an empty body.
+function defaultTab(): ConsoleTab {
+  if (props.startTab && showTab(props.startTab)) return props.startTab
+  const order: ConsoleTab[] = ['traffic', 'logs', 'connection']
+  return order.find((t) => showTab(t)) ?? 'logs'
+}
+const tab = ref<ConsoleTab>(defaultTab())
 
 // Phase H: full connections list (display-capped at 200; the server
 // itself caps at 500 with its own Truncated flag).

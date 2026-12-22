@@ -438,9 +438,9 @@ func TestMihomoRejectsUnsupported(t *testing.T) {
 			want: "mihomo",
 		},
 		{
-			name: "wireguard protocol",
+			name: "hysteria2 protocol",
 			p: Profile{
-				Name: "wg", Core: CoreMihomo, Protocol: "wireguard", Address: "example.com",
+				Name: "hy2", Core: CoreMihomo, Protocol: "hysteria2", Address: "example.com",
 				Port: 443, IDOrPassword: "u",
 			},
 			want: "rawOutbound",
@@ -536,11 +536,20 @@ func TestMihomoValidateProfileForSave(t *testing.T) {
 		}
 	}
 	bad := Profile{
-		ID: "2", Name: "bad", Core: CoreMihomo, Protocol: "wireguard",
+		ID: "2", Name: "bad", Core: CoreMihomo, Protocol: "hysteria2",
 		Address: "127.0.0.1", Port: 51820,
 	}
 	if err := validateProfileForSave(bad); err == nil {
 		t.Fatal("an unmapped profile without raw JSON was accepted")
+	}
+	// WireGuard is now natively mapped; it needs the typed keys, not raw JSON.
+	wg := Profile{
+		ID: "3", Name: "wg", Core: CoreMihomo, Protocol: "wireguard",
+		Address: "127.0.0.1", Port: 51820,
+		WireGuardPrivateKey: testWgPrivateKey, WireGuardPeerPublicKey: testWgPeerPublicKey,
+	}
+	if err := validateProfileForSave(wg); err != nil {
+		t.Fatalf("native wireguard on mihomo was rejected: %v", err)
 	}
 }
 

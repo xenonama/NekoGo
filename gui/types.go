@@ -129,6 +129,18 @@ type Profile struct {
 	// Test URL override.
 	TestURL string `json:"testUrl,omitempty"`
 
+	// WireGuard (Protocol == "wireguard") typed settings. The endpoint
+	// stays Server Address/Port above so endpoint pickers, latency tests
+	// and share-link import keep working unchanged. Empty/zero values use
+	// the WireGuard generator defaults (172.16.0.2/32, MTU 1420,
+	// keepalive 25); reserved is optional (WARP "0,0,0").
+	WireGuardPrivateKey    string `json:"wireGuardPrivateKey,omitempty"`
+	WireGuardPeerPublicKey string `json:"wireGuardPeerPublicKey,omitempty"`
+	WireGuardAddress       string `json:"wireGuardAddress,omitempty"`
+	WireGuardMTU           int    `json:"wireGuardMtu,omitempty"`
+	WireGuardReserved      string `json:"wireGuardReserved,omitempty"`
+	WireGuardKeepalive     int    `json:"wireGuardKeepalive,omitempty"`
+
 	// Aether (PattNG port): the WARP tunnel engine settings, only used
 	// when Protocol is "aether". One aether.exe process runs per
 	// connect (see aether_manager.go); the main core dials its SOCKS
@@ -572,6 +584,12 @@ type Settings struct {
 	// handed to the spoof pools.
 	SNIIPs  []SNIIP  `json:"sniIps,omitempty"`
 	SNISNIs []SNISNI `json:"sniSnis,omitempty"`
+	// CloudflareScanResults is the shared ranked output of the
+	// Cloudflare TLS scanner. It is consumed by the Tools tab, the
+	// WireGuard generator, SNI spoofing and profile endpoints, survives
+	// restarts, and is rank-ordered by latency. Scanner APIs update it
+	// atomically; SaveSettings carries the live list over.
+	CloudflareScanResults []CloudflareScanResult `json:"cloudflareScanResults,omitempty"`
 	// AetherScanResults are the endpoints the Aether tab found and
 	// kept, newest-last. They survive tab switches and restarts; the
 	// scan APIs update this list atomically.
@@ -605,6 +623,52 @@ type Settings struct {
 	// MemoryTrimMinutes is how long the app stays minimized/in tray before
 	// suspending pollers and trimming buffers; 0 disables automatic trim.
 	MemoryTrimMinutes int `json:"memoryTrimMinutes,omitempty"`
+}
+
+// CloudflareScanResult is one passing endpoint found by the shared
+// Cloudflare TLS scanner. Failures are discarded; LatencyMs is the full
+// TCP+TLS handshake time and results are ranked by it ascending.
+type CloudflareScanResult struct {
+	IP          string `json:"ip"`
+	SNI         string `json:"sni"`
+	Port        int    `json:"port"`
+	LatencyMs   int    `json:"latencyMs"`
+	Family      string `json:"family,omitempty"` // ipv4 | ipv6
+	TLSVersion  string `json:"tlsVersion,omitempty"`
+	CertIssuer  string `json:"certIssuer,omitempty"`
+	CertSubject string `json:"certSubject,omitempty"`
+	ALPN        string `json:"alpn,omitempty"`
+}
+
+// CloudflareScanRequest configures one Cloudflare TLS scan. Zero values
+// select the defaults: SNI www.cloudflare.com, ports [443], 2000 ms
+// timeout, 8 sampled IPs per official range, both address families.
+type CloudflareScanRequest struct {
+	SNI             string `json:"sni,omitempty"`
+	Ports           []int  `json:"ports,omitempty"`
+	TimeoutMs       int    `json:"timeoutMs,omitempty"`
+	SamplesPerRange int    `json:"samplesPerRange,omitempty"`
+	IncludeIPv4     *bool  `json:"includeIPv4,omitempty"`
+	IncludeIPv6     *bool  `json:"includeIPv6,omitempty"`
+}
+
+// CloudflareScanStatus is the live progress snapshot of the shared
+// scanner.
+type CloudflareScanStatus struct {
+	Running   bool   `json:"running"`
+	Done      int    `json:"done"`
+	Total     int    `json:"total"`
+	Last      string `json:"last,omitempty"`
+	Succeeded int    `json:"succeeded"`
+	Failed    int    `json:"failed"`
+}
+
+// CloudflareApplyRequest names one scanner result to apply back into
+// the SNI Spoofing lists atomically.
+type CloudflareApplyRequest struct {
+	IP   string `json:"ip"`
+	Port int    `json:"port"`
+	SNI  string `json:"sni,omitempty"`
 }
 
 // SNIConfig mirrors the sni-spoof engine tuning knobs

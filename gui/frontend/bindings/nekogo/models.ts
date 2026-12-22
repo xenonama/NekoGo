@@ -388,6 +388,157 @@ export class ChainExitMap {
 }
 
 /**
+ * CloudflareApplyRequest names one scanner result to apply back into
+ * the SNI Spoofing lists atomically.
+ */
+export class CloudflareApplyRequest {
+    "ip": string;
+    "port": number;
+    "sni"?: string;
+
+    /** Creates a new CloudflareApplyRequest instance. */
+    constructor($$source: Partial<CloudflareApplyRequest> = {}) {
+        if (!("ip" in $$source)) {
+            this["ip"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CloudflareApplyRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CloudflareApplyRequest {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CloudflareApplyRequest($$parsedSource as Partial<CloudflareApplyRequest>);
+    }
+}
+
+/**
+ * CloudflareScanRequest configures one Cloudflare TLS scan. Zero values
+ * select the defaults: SNI www.cloudflare.com, ports [443], 2000 ms
+ * timeout, 8 sampled IPs per official range, both address families.
+ */
+export class CloudflareScanRequest {
+    "sni"?: string;
+    "ports"?: number[];
+    "timeoutMs"?: number;
+    "samplesPerRange"?: number;
+    "includeIPv4"?: boolean | null;
+    "includeIPv6"?: boolean | null;
+
+    /** Creates a new CloudflareScanRequest instance. */
+    constructor($$source: Partial<CloudflareScanRequest> = {}) {
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CloudflareScanRequest instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CloudflareScanRequest {
+        const $$createField1_0 = $$createType3;
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        if ("ports" in $$parsedSource) {
+            $$parsedSource["ports"] = $$createField1_0($$parsedSource["ports"]);
+        }
+        return new CloudflareScanRequest($$parsedSource as Partial<CloudflareScanRequest>);
+    }
+}
+
+/**
+ * CloudflareScanResult is one passing endpoint found by the shared
+ * Cloudflare TLS scanner. Failures are discarded; LatencyMs is the full
+ * TCP+TLS handshake time and results are ranked by it ascending.
+ */
+export class CloudflareScanResult {
+    "ip": string;
+    "sni": string;
+    "port": number;
+    "latencyMs": number;
+
+    /**
+     * ipv4 | ipv6
+     */
+    "family"?: string;
+    "tlsVersion"?: string;
+    "certIssuer"?: string;
+    "certSubject"?: string;
+    "alpn"?: string;
+
+    /** Creates a new CloudflareScanResult instance. */
+    constructor($$source: Partial<CloudflareScanResult> = {}) {
+        if (!("ip" in $$source)) {
+            this["ip"] = "";
+        }
+        if (!("sni" in $$source)) {
+            this["sni"] = "";
+        }
+        if (!("port" in $$source)) {
+            this["port"] = 0;
+        }
+        if (!("latencyMs" in $$source)) {
+            this["latencyMs"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CloudflareScanResult instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CloudflareScanResult {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CloudflareScanResult($$parsedSource as Partial<CloudflareScanResult>);
+    }
+}
+
+/**
+ * CloudflareScanStatus is the live progress snapshot of the shared
+ * scanner.
+ */
+export class CloudflareScanStatus {
+    "running": boolean;
+    "done": number;
+    "total": number;
+    "last"?: string;
+    "succeeded": number;
+    "failed": number;
+
+    /** Creates a new CloudflareScanStatus instance. */
+    constructor($$source: Partial<CloudflareScanStatus> = {}) {
+        if (!("running" in $$source)) {
+            this["running"] = false;
+        }
+        if (!("done" in $$source)) {
+            this["done"] = 0;
+        }
+        if (!("total" in $$source)) {
+            this["total"] = 0;
+        }
+        if (!("succeeded" in $$source)) {
+            this["succeeded"] = 0;
+        }
+        if (!("failed" in $$source)) {
+            this["failed"] = 0;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new CloudflareScanStatus instance from a string or object.
+     */
+    static createFrom($$source: any = {}): CloudflareScanStatus {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new CloudflareScanStatus($$parsedSource as Partial<CloudflareScanStatus>);
+    }
+}
+
+/**
  * ConfigRepairReport describes what RepairConfig changed. Empty lists and
  * zero counts mean that part was already clean.
  */
@@ -495,7 +646,7 @@ export class ConnectTrace {
      * Creates a new ConnectTrace instance from a string or object.
      */
     static createFrom($$source: any = {}): ConnectTrace {
-        const $$createField7_0 = $$createType4;
+        const $$createField7_0 = $$createType5;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("stages" in $$parsedSource) {
             $$parsedSource["stages"] = $$createField7_0($$parsedSource["stages"]);
@@ -585,7 +736,7 @@ export class ConnectionList {
      * Creates a new ConnectionList instance from a string or object.
      */
     static createFrom($$source: any = {}): ConnectionList {
-        const $$createField0_0 = $$createType6;
+        const $$createField0_0 = $$createType7;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("connections" in $$parsedSource) {
             $$parsedSource["connections"] = $$createField0_0($$parsedSource["connections"]);
@@ -887,7 +1038,7 @@ export class KillSwitchStatus {
      * Creates a new KillSwitchStatus instance from a string or object.
      */
     static createFrom($$source: any = {}): KillSwitchStatus {
-        const $$createField3_0 = $$createType7;
+        const $$createField3_0 = $$createType3;
         const $$createField5_0 = $$createType0;
         const $$createField6_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
@@ -1322,6 +1473,20 @@ export class Profile {
     "testUrl"?: string;
 
     /**
+     * WireGuard (Protocol == "wireguard") typed settings. The endpoint
+     * stays Server Address/Port above so endpoint pickers, latency tests
+     * and share-link import keep working unchanged. Empty/zero values use
+     * the WireGuard generator defaults (172.16.0.2/32, MTU 1420,
+     * keepalive 25); reserved is optional (WARP "0,0,0").
+     */
+    "wireGuardPrivateKey"?: string;
+    "wireGuardPeerPublicKey"?: string;
+    "wireGuardAddress"?: string;
+    "wireGuardMtu"?: number;
+    "wireGuardReserved"?: string;
+    "wireGuardKeepalive"?: number;
+
+    /**
      * Aether (PattNG port): the WARP tunnel engine settings, only used
      * when Protocol is "aether". One aether.exe process runs per
      * connect (see aether_manager.go); the main core dials its SOCKS
@@ -1412,10 +1577,10 @@ export class Profile {
      * Creates a new Profile instance from a string or object.
      */
     static createFrom($$source: any = {}): Profile {
-        const $$createField36_0 = $$createType21;
+        const $$createField42_0 = $$createType21;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("aether" in $$parsedSource) {
-            $$parsedSource["aether"] = $$createField36_0($$parsedSource["aether"]);
+            $$parsedSource["aether"] = $$createField42_0($$parsedSource["aether"]);
         }
         return new Profile($$parsedSource as Partial<Profile>);
     }
@@ -2322,6 +2487,15 @@ export class Settings {
     "sniSnis"?: SNISNI[];
 
     /**
+     * CloudflareScanResults is the shared ranked output of the
+     * Cloudflare TLS scanner. It is consumed by the Tools tab, the
+     * WireGuard generator, SNI spoofing and profile endpoints, survives
+     * restarts, and is rank-ordered by latency. Scanner APIs update it
+     * atomically; SaveSettings carries the live list over.
+     */
+    "cloudflareScanResults"?: CloudflareScanResult[];
+
+    /**
      * AetherScanResults are the endpoints the Aether tab found and
      * kept, newest-last. They survive tab switches and restarts; the
      * scan APIs update this list atomically.
@@ -2467,9 +2641,10 @@ export class Settings {
         const $$createField87_0 = $$createType31;
         const $$createField88_0 = $$createType33;
         const $$createField89_0 = $$createType35;
-        const $$createField94_0 = $$createType37;
-        const $$createField95_0 = $$createType38;
-        const $$createField96_0 = $$createType0;
+        const $$createField90_0 = $$createType37;
+        const $$createField95_0 = $$createType39;
+        const $$createField96_0 = $$createType40;
+        const $$createField97_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tunRouteExclude" in $$parsedSource) {
             $$parsedSource["tunRouteExclude"] = $$createField22_0($$parsedSource["tunRouteExclude"]);
@@ -2498,17 +2673,20 @@ export class Settings {
         if ("sniSnis" in $$parsedSource) {
             $$parsedSource["sniSnis"] = $$createField88_0($$parsedSource["sniSnis"]);
         }
+        if ("cloudflareScanResults" in $$parsedSource) {
+            $$parsedSource["cloudflareScanResults"] = $$createField89_0($$parsedSource["cloudflareScanResults"]);
+        }
         if ("aetherScanResults" in $$parsedSource) {
-            $$parsedSource["aetherScanResults"] = $$createField89_0($$parsedSource["aetherScanResults"]);
+            $$parsedSource["aetherScanResults"] = $$createField90_0($$parsedSource["aetherScanResults"]);
         }
         if ("aetherScanHistory" in $$parsedSource) {
-            $$parsedSource["aetherScanHistory"] = $$createField94_0($$parsedSource["aetherScanHistory"]);
+            $$parsedSource["aetherScanHistory"] = $$createField95_0($$parsedSource["aetherScanHistory"]);
         }
         if ("aetherKeys" in $$parsedSource) {
-            $$parsedSource["aetherKeys"] = $$createField95_0($$parsedSource["aetherKeys"]);
+            $$parsedSource["aetherKeys"] = $$createField96_0($$parsedSource["aetherKeys"]);
         }
         if ("torBridgeSources" in $$parsedSource) {
-            $$parsedSource["torBridgeSources"] = $$createField96_0($$parsedSource["torBridgeSources"]);
+            $$parsedSource["torBridgeSources"] = $$createField97_0($$parsedSource["torBridgeSources"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }
@@ -2620,7 +2798,7 @@ export class SpoofPreview {
      */
     static createFrom($$source: any = {}): SpoofPreview {
         const $$createField4_0 = $$createType0;
-        const $$createField7_0 = $$createType39;
+        const $$createField7_0 = $$createType41;
         const $$createField14_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("argv" in $$parsedSource) {
@@ -2750,7 +2928,7 @@ export class SpoofStats {
      * Creates a new SpoofStats instance from a string or object.
      */
     static createFrom($$source: any = {}): SpoofStats {
-        const $$createField8_0 = $$createType41;
+        const $$createField8_0 = $$createType43;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("methods" in $$parsedSource) {
             $$parsedSource["methods"] = $$createField8_0($$parsedSource["methods"]);
@@ -2862,8 +3040,8 @@ export class Stats {
      * Creates a new Stats instance from a string or object.
      */
     static createFrom($$source: any = {}): Stats {
-        const $$createField2_0 = $$createType42;
-        const $$createField3_0 = $$createType42;
+        const $$createField2_0 = $$createType44;
+        const $$createField3_0 = $$createType44;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("uplinkByTag" in $$parsedSource) {
             $$parsedSource["uplinkByTag"] = $$createField2_0($$parsedSource["uplinkByTag"]);
@@ -2992,7 +3170,7 @@ export class TorBridgeRefreshResult {
      */
     static createFrom($$source: any = {}): TorBridgeRefreshResult {
         const $$createField5_0 = $$createType0;
-        const $$createField8_0 = $$createType44;
+        const $$createField8_0 = $$createType46;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("lines" in $$parsedSource) {
             $$parsedSource["lines"] = $$createField5_0($$parsedSource["lines"]);
@@ -3350,11 +3528,11 @@ export class aetherSettings {
 const $$createType0 = $Create.Array($Create.Any);
 const $$createType1 = ChainExitLeg.createFrom;
 const $$createType2 = $Create.Array($$createType1);
-const $$createType3 = ConnectStage.createFrom;
-const $$createType4 = $Create.Array($$createType3);
-const $$createType5 = Connection.createFrom;
-const $$createType6 = $Create.Array($$createType5);
-const $$createType7 = $Create.Array($Create.Any);
+const $$createType3 = $Create.Array($Create.Any);
+const $$createType4 = ConnectStage.createFrom;
+const $$createType5 = $Create.Array($$createType4);
+const $$createType6 = Connection.createFrom;
+const $$createType7 = $Create.Array($$createType6);
 const $$createType8 = KillSwitchCheck.createFrom;
 const $$createType9 = $Create.Array($$createType8);
 const $$createType10 = IPTestResult.createFrom;
@@ -3381,14 +3559,16 @@ const $$createType30 = SNIIP.createFrom;
 const $$createType31 = $Create.Array($$createType30);
 const $$createType32 = SNISNI.createFrom;
 const $$createType33 = $Create.Array($$createType32);
-const $$createType34 = AetherScanResult.createFrom;
+const $$createType34 = CloudflareScanResult.createFrom;
 const $$createType35 = $Create.Array($$createType34);
-const $$createType36 = AetherScanHistoryEntry.createFrom;
+const $$createType36 = AetherScanResult.createFrom;
 const $$createType37 = $Create.Array($$createType36);
-const $$createType38 = aetherKeysSettings.createFrom;
-const $$createType39 = $Create.Map($Create.Any, $Create.Any);
-const $$createType40 = SpoofRanked.createFrom;
-const $$createType41 = $Create.Array($$createType40);
-const $$createType42 = $Create.Map($Create.Any, $Create.Any);
-const $$createType43 = TorBridgeSourceResult.createFrom;
-const $$createType44 = $Create.Array($$createType43);
+const $$createType38 = AetherScanHistoryEntry.createFrom;
+const $$createType39 = $Create.Array($$createType38);
+const $$createType40 = aetherKeysSettings.createFrom;
+const $$createType41 = $Create.Map($Create.Any, $Create.Any);
+const $$createType42 = SpoofRanked.createFrom;
+const $$createType43 = $Create.Array($$createType42);
+const $$createType44 = $Create.Map($Create.Any, $Create.Any);
+const $$createType45 = TorBridgeSourceResult.createFrom;
+const $$createType46 = $Create.Array($$createType45);

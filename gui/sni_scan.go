@@ -22,6 +22,7 @@ import (
 	"io"
 	"net"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -97,8 +98,23 @@ func probeOnePair(ctx context.Context, ip, sni string) SNIPairResult {
 // handful of filtered/hanging edges cannot tie up the worker pool for
 // the whole scan window.
 func probeOnePairTimeout(ctx context.Context, ip, sni string, timeout time.Duration) SNIPairResult {
+	return probeOnePairPort(ctx, ip, sni, scanPairPort(), timeout)
+}
+
+// probeOnePairPort is the explicit-port form of probeOnePairTimeout used by
+// the Cloudflare TLS scanner and the WireGuard generator's endpoint picker.
+// The endpoint is joined with net.JoinHostPort so IPv6 literals are
+// bracketed instead of producing "2001:db8::1:443".
+func probeOnePairPort(ctx context.Context, ip, sni string, port int, timeout time.Duration) SNIPairResult {
 	res := SNIPairResult{IP: ip, SNI: sni}
-	port := scanPairPort()
+	if port <= 0 {
+		port = scanPairPort()
+	}
+	// Test hook: sniScanPortOverride redirects probes to a local TLS
+	// listener. Production keeps 0 and dials the requested port.
+	if sniScanPortOverride != 0 {
+		port = sniScanPortOverride
+	}
 	if timeout <= 0 {
 		timeout = 8 * time.Second
 	}
@@ -113,7 +129,7 @@ func probeOnePairTimeout(ctx context.Context, ip, sni string, timeout time.Durat
 	pairCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	dialer := &net.Dialer{}
-	raw, err := dialer.DialContext(pairCtx, "tcp", fmt.Sprintf("%s:%d", ip, port))
+	raw, err := dialer.DialContext(pairCtx, "tcp", net.JoinHostPort(ip, strconv.Itoa(port)))
 	if err != nil {
 		res.LatencyMs = elapsed()
 		res.Error = err.Error()

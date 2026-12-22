@@ -257,6 +257,14 @@ export interface Profile {
   tlsFragmentInt?: number
   /** Raw Xray finalmask JSON (PattNG `fm=` links); Xray renders it verbatim. */
   finalMask?: string
+  /** WireGuard typed settings (protocol === 'wireguard' without rawOutbound).
+   *  The endpoint stays address/port so endpoint pickers keep working. */
+  wireGuardPrivateKey?: string
+  wireGuardPeerPublicKey?: string
+  wireGuardAddress?: string
+  wireGuardMtu?: number
+  wireGuardReserved?: string
+  wireGuardKeepalive?: number
   /** Mux (connection multiplexing) enabled. */
   muxEnabled?: boolean
   /** Mux sub-protocol for sing-box: h2mux (default), smux, yamux. */
@@ -538,6 +546,8 @@ export interface Settings {
    *  as the per-connection fake ClientHello. */
   sniSnis?: SNISNI[]
   /** Persisted Aether scan results (mirrors gui Settings). */
+  /** Shared ranked Cloudflare TLS scanner results (Settings -> Tools). */
+  cloudflareScanResults?: CloudflareScanResult[]
   aetherScanResults?: AetherScanResult[]
   /** Scheduler flags for the Aether endpoint scan (feature 15). */
   aetherScanOnStartup?: boolean
@@ -696,6 +706,7 @@ export const defaultSettings: Settings = {
   advancedMode: false,
   logOutputPath: '',
   sniConfig: { method: 'hello_split', fingerprint: 'legacy', quicMode: 'block', ipMode: 'ipv4' },
+  cloudflareScanResults: [],
   spoofPsiphon: false,
   spoofXray: false,
   spoofEnabled: true,
@@ -870,6 +881,43 @@ export interface LastNetworkResults {
 export interface WgKeyPair {
   privateKey: string
   publicKey: string
+}
+
+/** One passing endpoint of the shared Cloudflare TLS scanner. */
+export interface CloudflareScanResult {
+  ip: string
+  sni: string
+  port: number
+  latencyMs: number
+  family?: string
+  tlsVersion?: string
+  certIssuer?: string
+  certSubject?: string
+  alpn?: string
+}
+
+export interface CloudflareScanRequest {
+  sni?: string
+  ports?: number[]
+  timeoutMs?: number
+  samplesPerRange?: number
+  includeIPv4?: boolean
+  includeIPv6?: boolean
+}
+
+export interface CloudflareScanStatus {
+  running: boolean
+  done: number
+  total: number
+  last?: string
+  succeeded: number
+  failed: number
+}
+
+export interface CloudflareApplyRequest {
+  ip: string
+  port: number
+  sni?: string
 }
 
 // SNI Spoofing tab (mirrors gui/types.go + gui/app.go SpoofStatus).

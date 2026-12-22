@@ -26,6 +26,10 @@ func TestValidateProfileForSave(t *testing.T) {
 		{Name: "socks-on-xray", Core: CoreXray, Protocol: "socks", Address: "h", Port: 1080},
 		{Name: "direct-on-mihomo", Core: CoreMihomo, Protocol: "direct", Address: "h", Port: 80},
 		{Name: "raw-wireguard", Core: CoreSingBox, Protocol: "wireguard", RawOutbound: `{"type":"wireguard"}`},
+		{Name: "native-wireguard", Core: CoreSingBox, Protocol: "wireguard", Address: "h", Port: 51820,
+			WireGuardPrivateKey: testWgPrivateKey, WireGuardPeerPublicKey: testWgPeerPublicKey},
+		{Name: "native-wireguard-mihomo", Core: CoreMihomo, Protocol: "wireguard", Address: "h", Port: 51820,
+			WireGuardPrivateKey: testWgPrivateKey, WireGuardPeerPublicKey: testWgPeerPublicKey},
 		{Name: "raw-only", Core: CoreXray, RawOutbound: `{"protocol":"freedom"}`},
 	}
 	for _, p := range ok {
@@ -37,7 +41,9 @@ func TestValidateProfileForSave(t *testing.T) {
 		{Name: "port-zero", Core: CoreSingBox, Protocol: "vless", Address: "h", Port: 0},
 		{Name: "port-huge", Core: CoreSingBox, Protocol: "vless", Address: "h", Port: 99999},
 		{Name: "port-neg", Core: CoreXray, Protocol: "vmess", Address: "h", Port: -1},
-		{Name: "wg-no-raw", Core: CoreSingBox, Protocol: "wireguard", Address: "h", Port: 51820},
+		{Name: "wg-no-raw-no-keys", Core: CoreSingBox, Protocol: "wireguard", Address: "h", Port: 51820},
+		{Name: "wg-bad-private-key", Core: CoreSingBox, Protocol: "wireguard", Address: "h", Port: 51820,
+			WireGuardPrivateKey: "not-base64", WireGuardPeerPublicKey: testWgPeerPublicKey},
 		{Name: "hysteria-no-raw", Core: CoreSingBox, Protocol: "hysteria2", Address: "h", Port: 443},
 		{Name: "empty-proto", Core: CoreSingBox, Address: "h", Port: 443},
 	}
@@ -57,8 +63,12 @@ func TestSaveProfileValidatesPortAndProtocol(t *testing.T) {
 		t.Fatal("SaveProfile(port 99999) = nil, want range error")
 	}
 	if _, err := a.SaveProfile(Profile{Name: "bad-proto", Core: CoreSingBox,
+		Protocol: "hysteria2", Address: "h", Port: 443}); err == nil {
+		t.Fatal("SaveProfile(hysteria2, no raw) = nil, want protocol error")
+	}
+	if _, err := a.SaveProfile(Profile{Name: "wg-no-keys", Core: CoreSingBox,
 		Protocol: "wireguard", Address: "h", Port: 51820}); err == nil {
-		t.Fatal("SaveProfile(wireguard, no raw) = nil, want protocol error")
+		t.Fatal("SaveProfile(wireguard, no keys) = nil, want key error")
 	}
 	if n := len(a.store.ListProfiles()); n != 0 {
 		t.Fatalf("rejected saves persisted %d profiles, want 0", n)
@@ -66,6 +76,13 @@ func TestSaveProfileValidatesPortAndProtocol(t *testing.T) {
 	if _, err := a.SaveProfile(Profile{Name: "good", Core: CoreSingBox,
 		Protocol: "vless", Address: "h", Port: 443}); err != nil {
 		t.Fatalf("SaveProfile(valid) = %v, want nil", err)
+	}
+	if wg, err := a.SaveProfile(Profile{Name: "wg", Core: CoreSingBox,
+		Protocol: "wireguard", Address: "h", Port: 51820,
+		WireGuardPrivateKey: testWgPrivateKey, WireGuardPeerPublicKey: testWgPeerPublicKey}); err != nil {
+		t.Fatalf("SaveProfile(native wireguard) = %v, want nil", err)
+	} else if wg.WireGuardAddress != wgDefaultLocalAddress || wg.WireGuardMTU != wgDefaultMTU || wg.WireGuardKeepalive != wgDefaultKeepalive {
+		t.Fatalf("wireguard defaults not filled: %+v", wg)
 	}
 }
 

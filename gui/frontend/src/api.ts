@@ -5,7 +5,7 @@
 // fails and the stores fall back to mock data.
 import * as App from '../bindings/nekogo/app.js'
 import { ref } from 'vue'
-import type { AetherIdentityImportResult, AetherKeyInfo, AetherKeysSettings, AetherKeysStatus, AetherScanHistoryEntry, AetherScanResult, AetherScanStatus, AetherSNIHealth, ChainExitMap, ConfigRepairReport, ConnectionList, ConnectTrace, ConnStatus, CountryRefreshResult, DiagnosticsExport, GeoIPStatus, HelperAuditEntry, IPTestResult, KillSwitchStatus, KillSwitchTestResult, LastNetworkResults, LinkImportResult, LogEntry, MemoryStats, PrivilegeStatus, Profile, ProfileValidation, Settings, SNIAutoScanHistoryEntry, SNIPairResult, SNIScanStatus, SNIConfig, SpoofPreviewResult, SpoofStats, SpoofStatus, SpeedTestResult, Stats, Subscription, TestResult, TorBridgeRefreshResult, UpdatableComponent, URLTestResult, WgKeyPair } from './types'
+import type { AetherIdentityImportResult, AetherKeyInfo, AetherKeysSettings, AetherKeysStatus, AetherScanHistoryEntry, AetherScanResult, AetherScanStatus, AetherSNIHealth, ChainExitMap, CloudflareApplyRequest, CloudflareScanRequest, CloudflareScanResult, CloudflareScanStatus, ConfigRepairReport, ConnectionList, ConnectTrace, ConnStatus, CountryRefreshResult, DiagnosticsExport, GeoIPStatus, HelperAuditEntry, IPTestResult, KillSwitchStatus, KillSwitchTestResult, LastNetworkResults, LinkImportResult, LogEntry, MemoryStats, PrivilegeStatus, Profile, ProfileValidation, Settings, SNIAutoScanHistoryEntry, SNIPairResult, SNIScanStatus, SNIConfig, SpoofPreviewResult, SpoofStats, SpoofStatus, SpeedTestResult, Stats, Subscription, TestResult, TorBridgeRefreshResult, UpdatableComponent, URLTestResult, WgKeyPair } from './types'
 import { defaultSettings } from './types'
 
 let useBackend = false
@@ -363,6 +363,25 @@ export const backend = {
     if (!r) throw new Error('empty keypair result')
     return r as unknown as WgKeyPair
   },
+  deriveWgPublicKey: (privateKey: string): Promise<string> =>
+    Promise.resolve(App.DeriveWgPublicKey(privateKey)),
+  // Shared Cloudflare TLS scanner (Settings -> Tools and endpoint pickers).
+  scanCloudflare: async (req: CloudflareScanRequest): Promise<CloudflareScanResult[]> =>
+    (await App.ScanCloudflare(req as unknown as Parameters<typeof App.ScanCloudflare>[0])) ?? [],
+  cloudflareScanStatus: async (): Promise<CloudflareScanStatus> =>
+    (await App.CloudflareScanStatus()) ?? { running: false, done: 0, total: 0, succeeded: 0, failed: 0 },
+  cancelCloudflareScan: () => Promise.resolve(App.CancelCloudflareScan()),
+  getCloudflareScanResults: async (): Promise<CloudflareScanResult[]> =>
+    (await App.GetCloudflareScanResults()) ?? [],
+  clearCloudflareScanResults: () => Promise.resolve(App.ClearCloudflareScanResults()),
+  cloudflareScanExportJSON: (results: CloudflareScanResult[]): Promise<string> =>
+    Promise.resolve(App.CloudflareScanExportJSON(results as unknown as Parameters<typeof App.CloudflareScanExportJSON>[0])),
+  cloudflareScanExportIPPort: (results: CloudflareScanResult[]): Promise<string> =>
+    Promise.resolve(App.CloudflareScanExportIPPort(results as unknown as Parameters<typeof App.CloudflareScanExportIPPort>[0])),
+  applyCloudflareScanResult: async (req: CloudflareApplyRequest): Promise<Settings> =>
+    (await App.ApplyCloudflareScanResult(req as unknown as Parameters<typeof App.ApplyCloudflareScanResult>[0])) as unknown as Settings,
+  previewProfileConfig: (p: Profile, engine: string): Promise<string> =>
+    Promise.resolve(App.PreviewProfileConfig(p as unknown as Parameters<typeof App.PreviewProfileConfig>[0], engine)),
   cacheHTTP: (url: string) => Promise.resolve(App.CacheHTTP(url)),
   // SNI Spoofing tab (sni-spoof.exe engine, CoreSpoof).
   spoofGetStatus: async (): Promise<SpoofStatus> =>
