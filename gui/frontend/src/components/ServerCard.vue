@@ -12,7 +12,7 @@
     @click="$emit('select', server.id)"
     @keydown.enter="$emit('select', server.id)"
   >
-    <span class="nb-flag">{{ flagEmoji(server.countryCode) }}</span>
+    <CountryFlag :code="server.countryCode" />
     <span class="meta">
       <div class="name-row">
         <span class="name">{{ server.name }}</span>
@@ -39,7 +39,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import Icon from './Icon.vue'
-import { flagEmoji, isStale, latencyClass, type ServerRow } from '../data/servers'
+import CountryFlag from './CountryFlag.vue'
+import { isStale, latencyClass, type ServerRow } from '../data/servers'
 
 const props = defineProps<{
   server: ServerRow

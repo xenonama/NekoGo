@@ -243,7 +243,11 @@ func splitHostPort(hp string) (string, int, error) {
 // endpoint is perfectly fine used to be reported as an import error simply
 // because of its label. Generators do write labels unencoded.
 func splitLinkFragment(link string) (rest, frag string) {
-	if i := strings.IndexByte(link, '#'); i >= 0 {
+	// Use the LAST "#": promo feeds occasionally leave a raw "#" inside a
+	// path/query value (e.g. path=/ws#TELEGRAM...), and splitting at the
+	// first one truncated the link before its "?ed=..." or remaining
+	// parameters. The trailing segment is the profile label.
+	if i := strings.LastIndexByte(link, '#'); i >= 0 {
 		return link[:i], link[i+1:]
 	}
 	return link, ""
@@ -372,10 +376,12 @@ func parseVmess(link string) (*Profile, error) {
 		Path:         str("path"),
 		Host:         str("host"),
 		ALPN:         str("alpn"),
+		DialMode:     valueOr(str("dialMode"), str("dialmode")),
 	}
 	if p.Network == "" {
 		p.Network = "tcp"
 	}
+	p.Path = normalizeTransportPath(p.Network, p.Path)
 	// "ps" is the field the format reserves for the remark, so it wins over
 	// the fragment; the fragment (percent-encoded on the wire, so it goes
 	// through linkName) is the fallback for payloadless labels.
@@ -416,6 +422,12 @@ func queryLower(q url.Values) url.Values {
 func parseVlessTrojan(link string) (*Profile, error) {
 	isVless := strings.HasPrefix(link, "vless://")
 	rest, rawFrag := splitLinkFragment(link)
+	// A raw "#" left in rest is promo junk inside a query value (legal
+	// pages sometimes leave path=/ws#TELEGRAM--...?ed=2560 unencoded).
+	// url.Parse would treat everything after it as a fragment and drop
+	// the remaining parameters, so encode stray hashes first; the decoded
+	// path is cleaned by normalizeTransportPath below.
+	rest = strings.ReplaceAll(rest, "#", "%23")
 	u, err := url.Parse(escapeUserinfoPercents(rest))
 	if err != nil {
 		return nil, fmt.Errorf("bad url: %w", err)
@@ -493,7 +505,11 @@ func parseVlessTrojan(link string) (*Profile, error) {
 	// TLS only). Flows through every sync path (preview/import/
 	// subscription) since they all share parseOneLink; the rule itself
 	// lives in spoofAutoDetect (spoof_manager.go).
-	if spoofAutoDetect(p) {
+	// A profile carrying dialMode (PattN/Decoy222 or oob/ttl) is an Xray
+	// stream setting, not a spoof-engine candidate: parse it before the
+	// auto-detect so a domain-shaped Decoy222 link is not tagged spoof.
+	p.DialMode = get("dialmode")
+	if p.DialMode == "" && spoofAutoDetect(p) {
 		p.Core = CoreSpoof
 	}
 	p.Path = get("path")
@@ -504,6 +520,7 @@ func parseVlessTrojan(link string) (*Profile, error) {
 	if p.Host == "" {
 		p.Host = get("authority")
 	}
+	p.Path = normalizeTransportPath(p.Network, p.Path)
 	if p.Network == "xhttp" {
 		// xhttp mode and server knobs. mode=packet-up is the common
 		// PattNG value; extra carries scMaxEachPostBytes and friends.
@@ -690,23 +707,124 @@ func parseSocks(link string) (*Profile, error) {
 	}, nil
 }
 
+// parseWireGuardLink parses wireguard://<private-key>@host:port?...
+// The authority is split by hand (not via url.Parse) because a base64
+// private key may contain "/" and "+" even when a third-party generator
+// did not percent-encode them; base64 has no "@", so the last "@" is
+// always the userinfo/host boundary.
+func parseWireGuardLink(link string) (*Profile, error) {
+	rest, rawFrag := splitLinkFragment(strings.TrimSpace(link))
+	if len(rest) < len("wireguard://") || !strings.EqualFold(rest[:len("wireguard://")], "wireguard://") {
+		return nil, fmt.Errorf("wireguard: bad scheme")
+	}
+	rest = rest[len("wireguard://"):]
+	authority, rawQuery := rest, ""
+	if i := strings.IndexByte(rest, '?'); i >= 0 {
+		authority, rawQuery = rest[:i], rest[i+1:]
+	}
+	at := strings.LastIndexByte(authority, '@')
+	if at < 0 {
+		return nil, fmt.Errorf("wireguard: missing private key")
+	}
+	priv := authority[:at]
+	if dec, err := url.PathUnescape(priv); err == nil {
+		priv = dec
+	}
+	host, port, err := splitHostPort(authority[at+1:])
+	if err != nil {
+		return nil, fmt.Errorf("wireguard: %w", err)
+	}
+	q, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return nil, fmt.Errorf("wireguard: bad query: %w", err)
+	}
+	q = queryLower(q)
+	peer := strings.TrimSpace(q.Get("publickey"))
+	if peer == "" {
+		peer = strings.TrimSpace(q.Get("peerpublickey"))
+	}
+	addr := strings.TrimSpace(q.Get("address"))
+	if addr == "" {
+		addr = strings.TrimSpace(q.Get("ip"))
+	}
+	p := &Profile{
+		Protocol:               "wireguard",
+		Core:                   CoreSingBox,
+		Name:                   linkName(rawFrag, fmt.Sprintf("%s:%d", host, port)),
+		Address:                host,
+		Port:                   port,
+		WireGuardPrivateKey:    strings.TrimSpace(priv),
+		WireGuardPeerPublicKey: peer,
+		WireGuardAddress:       addr,
+		WireGuardReserved:      strings.TrimSpace(q.Get("reserved")),
+		DialMode:               q.Get("dialmode"),
+	}
+	if v := strings.TrimSpace(q.Get("mtu")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return nil, fmt.Errorf("wireguard: bad mtu %q", v)
+		}
+		p.WireGuardMTU = n
+	}
+	if v := strings.TrimSpace(q.Get("keepalive")); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil {
+			return nil, fmt.Errorf("wireguard: bad keepalive %q", v)
+		}
+		p.WireGuardKeepalive = n
+	}
+	// Validate/derive defaults through the same rules SaveProfile uses;
+	// a malformed key or reserved triple fails at import instead of
+	// producing a profile that cannot connect.
+	if err := validateWireGuardProfile(p); err != nil {
+		return nil, fmt.Errorf("wireguard: %w", err)
+	}
+	return p, nil
+}
+
+// applyDialModeCore makes the stored core agree with dialMode. dialMode is
+// an Xray streamSettings.sockopt option (PattN by Patterniha; Decoy222 needs
+// patterniha/Xray-core), so a parsed link carrying it must show up as an
+// Xray profile instead of staying on the sing-box default. Aether keeps
+// sing-box because it only round-trips dialMode on the link.
+func applyDialModeCore(p *Profile) {
+	if p == nil || p.DialMode == "" || p.Core.IsSpoof() {
+		return
+	}
+	protocol := strings.ToLower(strings.TrimSpace(p.Protocol))
+	if protocol == "aether" || !xrayProtocols[protocol] {
+		return
+	}
+	p.Core = CoreXray
+}
+
 // parseOneLink parses a single non-subscription link.
 func parseOneLink(link string) (*Profile, error) {
 	l := strings.TrimSpace(link)
+	lower := strings.ToLower(l)
+	var p *Profile
+	var err error
 	switch {
-	case strings.HasPrefix(l, aetherURLPrefix):
-		return parseAetherLink(l)
+	case strings.HasPrefix(lower, aetherURLPrefix):
+		p, err = parseAetherLink(l)
+	case strings.HasPrefix(lower, "wireguard://"):
+		p, err = parseWireGuardLink(l)
 	case strings.HasPrefix(l, "vmess://"):
-		return parseVmess(l)
+		p, err = parseVmess(l)
 	case strings.HasPrefix(l, "vless://"), strings.HasPrefix(l, "trojan://"):
-		return parseVlessTrojan(l)
+		p, err = parseVlessTrojan(l)
 	case strings.HasPrefix(l, "ss://"):
-		return parseSS(l)
+		p, err = parseSS(l)
 	case strings.HasPrefix(l, "socks://"):
-		return parseSocks(l)
+		p, err = parseSocks(l)
 	default:
 		return nil, fmt.Errorf("unsupported scheme")
 	}
+	if err != nil {
+		return nil, err
+	}
+	applyDialModeCore(p)
+	return p, nil
 }
 
 // fetchSubscription downloads a subscription URL and returns raw
@@ -827,6 +945,23 @@ func previewText(text, group string) (profiles []Profile, invalid int) {
 }
 
 func dedupeKey(p *Profile) string {
+	return profileImportKey(p, true)
+}
+
+// importBaseKey is dedupeKey without the Xray-only stream shaping fields.
+// It lets a subscription refresh recognize a profile imported by an older
+// build (which did not parse dialMode/finalmask) and upgrade it in place
+// instead of dropping it as a duplicate or leaving it on sing-box.
+func importBaseKey(p *Profile) string {
+	return profileImportKey(p, false)
+}
+
+func profileImportKey(p *Profile, includeShaping bool) string {
+	frag, fragLen, fragInt := p.TLSFragment, p.TLSFragmentLen, strconv.Itoa(p.TLSFragmentInt)
+	finalMask, dialMode := p.FinalMask, p.DialMode
+	if !includeShaping {
+		frag, fragLen, fragInt, finalMask, dialMode = "", "", "", "", ""
+	}
 	var b strings.Builder
 	for _, s := range []string{
 		p.Protocol, p.Address, strconv.Itoa(p.Port),
@@ -835,12 +970,12 @@ func dedupeKey(p *Profile) string {
 		p.ServerName, p.Fingerprint, p.TLSFingerprint,
 		boolStr(p.RealityEnabled), p.RealityPubKey,
 		p.RealityShortID, p.RealitySpiderX,
-		p.Flow, p.Path, p.Host, p.ALPN,
+		p.Flow, normalizeTransportPath(p.Network, p.Path), p.Host, p.ALPN,
 		p.XHTTPMode, p.XHTTPExtra, p.CipherSuites,
 		boolStr(p.AllowInsecure),
 		strconv.Itoa(p.AlterID),
-		p.TLSFragment, p.TLSFragmentLen, strconv.Itoa(p.TLSFragmentInt),
-		p.FinalMask,
+		frag, fragLen, fragInt,
+		finalMask, dialMode,
 		boolStr(p.MuxEnabled), p.MuxProtocol, strconv.Itoa(p.MuxConcurrency),
 		// Aether settings are the identity of an aether link: two-hop links
 		// leave Address empty, so without this every such pair looked
@@ -851,6 +986,42 @@ func dedupeKey(p *Profile) string {
 		b.WriteByte(0x1f) // ASCII unit separator
 	}
 	return b.String()
+}
+
+// mergeImportedStreamShaping fills Xray-only stream shaping that an older
+// import dropped from an existing profile. It only adds missing fields and
+// never overwrites a shape the user already has.
+func mergeImportedStreamShaping(existing, candidate Profile) (Profile, bool) {
+	merged := existing
+	changed := false
+	xrayOnlyChanged := false
+	if merged.DialMode == "" && candidate.DialMode != "" {
+		merged.DialMode = candidate.DialMode
+		changed = true
+		xrayOnlyChanged = true
+	}
+	if strings.TrimSpace(merged.FinalMask) == "" && strings.TrimSpace(candidate.FinalMask) != "" {
+		merged.FinalMask = candidate.FinalMask
+		changed = true
+		xrayOnlyChanged = true
+	}
+	if strings.TrimSpace(merged.TLSFragment) == "" && strings.TrimSpace(candidate.TLSFragment) != "" {
+		merged.TLSFragment = candidate.TLSFragment
+		merged.TLSFragmentLen = candidate.TLSFragmentLen
+		merged.TLSFragmentInt = candidate.TLSFragmentInt
+		changed = true
+	}
+	if norm := normalizeTransportPath(merged.Network, merged.Path); norm != merged.Path {
+		merged.Path = norm
+		changed = true
+	}
+	if xrayOnlyChanged && merged.Core != CoreXray && !merged.Core.IsSpoof() &&
+		strings.TrimSpace(merged.RawOutbound) == "" &&
+		!strings.EqualFold(merged.Protocol, "aether") &&
+		xrayProtocols[strings.ToLower(strings.TrimSpace(merged.Protocol))] {
+		merged.Core = CoreXray
+	}
+	return merged, changed
 }
 
 // aetherSettingsKey renders the aether options as a stable string for

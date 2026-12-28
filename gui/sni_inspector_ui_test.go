@@ -59,12 +59,12 @@ func TestSNIPanelMapsInspectorFields(t *testing.T) {
 	}
 }
 
-// TestSNIPanelHasRoutingDryRun guards feature 13's UI: the dry-run card
-// previews the resolved endpoint, decoy, config path, engine argv and
-// sanitized config without starting anything.
-func TestSNIPanelHasRoutingDryRun(t *testing.T) {
+// TestSNIPanelHasNoRoutingDryRun: the Routing dry-run card was removed
+// from the SNI tab; the panel must no longer render or wire it (the
+// backend preview binding stays exposed for other callers).
+func TestSNIPanelHasNoRoutingDryRun(t *testing.T) {
 	panel := withoutComments(readFrontendSrc(t, filepath.Join("components", "SNIPanel.vue")))
-	for _, want := range []string{
+	for _, gone := range []string{
 		"Routing dry-run",
 		"preview.route",
 		"preview.endpointIp",
@@ -78,13 +78,54 @@ func TestSNIPanelHasRoutingDryRun(t *testing.T) {
 		`@click="previewSpoof"`,
 		`copyPreview('argv')`,
 		`copyPreview('config')`,
+		"previewProfileId",
+		"previewOptions",
 	} {
-		if !strings.Contains(panel, want) {
-			t.Errorf("SNIPanel.vue dry-run card is missing %q", want)
+		if strings.Contains(panel, gone) {
+			t.Errorf("SNIPanel.vue still carries the removed dry-run card piece %q", gone)
 		}
 	}
 	if strings.Contains(panel, "\uFFFD") {
 		t.Error("SNIPanel.vue contains U+FFFD replacement characters (encoding corruption)")
+	}
+}
+
+// TestSNIPanelGeneratorDelegatesToBackend: generation happens in the Go
+// App method (GenerateSpoofProfile); the panel must call it and must not
+// bake a pinned IP or local-chain port rewrite into the copy itself.
+func TestSNIPanelGeneratorDelegatesToBackend(t *testing.T) {
+	panel := withoutComments(readFrontendSrc(t, filepath.Join("components", "SNIPanel.vue")))
+	for _, want := range []string{
+		"backend.generateSpoofProfile(generatorProfileId.value, generatorName.value)",
+		"127.0.0.1",
+		"chosen at connect time",
+	} {
+		if !strings.Contains(panel, want) {
+			t.Errorf("SNIPanel.vue generator is missing %q", want)
+		}
+	}
+	for _, gone := range []string{
+		"address: spoofIP",
+		"localChain ? { port: 443 }",
+		"isLocalChainAddress",
+		"Select or check an IP in the SNI list first.",
+		"Select a normal profile first.",
+	} {
+		if strings.Contains(panel, gone) {
+			t.Errorf("SNIPanel.vue still carries old generator piece %q", gone)
+		}
+	}
+	fa := readFrontendSrc(t, filepath.Join("locales", "fa.ts"))
+	for _, want := range []string{
+		"Duplicate a normal profile as an SNI Spoofing config. The generated profile points to 127.0.0.1, and the IP and decoy SNI are chosen at connect time. The original profile stays unchanged.",
+		"127.0.0.1",
+	} {
+		if !strings.Contains(fa, want) {
+			t.Errorf("Farsi locale missing generator translation marker %q", want)
+		}
+	}
+	if strings.Contains(fa, "Select or check an IP in the SNI list first.") {
+		t.Error("Farsi locale still carries the removed select-IP generator message")
 	}
 }
 

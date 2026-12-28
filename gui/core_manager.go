@@ -46,6 +46,25 @@ type CoreManager struct {
 	ephGen    uint64
 	ephProbes map[uint64]*ephProbe
 
+	// liveGate separates throwaway spoof/Aether engine probes from a live
+	// connection. Probes that spawn one of those engines hold the read
+	// side for the whole engine lifetime (spawn, probe, teardown); Start
+	// holds the write side while it raises the live group, so a temporary
+	// WinDivert front or WARP engine can never run beside the connection
+	// and fight it. Ordinary throwaway cores do not take this gate.
+	liveGate sync.RWMutex
+	// starting counts Start calls currently raising a live connection
+	// (including their unlocked engine-probe window). Guarded by mu.
+	starting int
+	// faultPending marks a group whose engine death was accepted but whose
+	// sibling teardown has not completed yet. handleEngineExit clears
+	// running before calling the App fault handler and releasing to
+	// teardownFaultedGroup, so without this flag a concurrent Start sees
+	// running=false, skips stopping the dead group, bumps the epoch (making
+	// teardownFaultedGroup refuse), and leaves the surviving sibling legs
+	// running beside the new connection. Guarded by mu.
+	faultPending bool
+
 	// aetherActive marks a connect that also runs the aether engine;
 	// Stop/stopLocked then stop the engine with the transport.
 	aetherActive bool
@@ -142,6 +161,7 @@ type CoreManager struct {
 const (
 	probeOwnerProxies = "proxies"
 	probeOwnerNetwork = "network"
+	probeOwnerCountry = "country"
 )
 
 // aetherProbeMu serializes probes that spawn a temporary aether engine:
@@ -149,6 +169,11 @@ const (
 // one engine per ping piled up processes. Probes are serialized and reuse
 // the live engine whenever one is published.
 var aetherProbeMu sync.Mutex
+
+// spoofProbeMu serializes probes that spawn a temporary SNI-spoofing
+// engine: WinDivert filters from two throwaway fronts (or one beside a
+// live connection) would intercept each other's traffic.
+var spoofProbeMu sync.Mutex
 
 // ephemeralStartMu serializes the short startup window (pick free port,
 // spawn the throwaway core, wait for its listener) of ephemeral probes.
@@ -161,12 +186,43 @@ var ephemeralImageApply atomic.Bool
 
 var errCoreImageApply = errors.New("core update in progress")
 
+// errAetherProbeBusy marks a probe that has to wait for the live Aether
+// tunnel to disconnect. The background country measurement leaves the
+// profile eligible for the next pass instead of recording a failure.
+var errAetherProbeBusy = errors.New("disconnect the running Aether tunnel before testing another Aether profile")
+
+// errSpoofProbeBusy and errLiveProbeBusy mark throwaway probes refused
+// because a live connection owns the WinDivert front or the shared WARP
+// identity. They are deliberately separate from a real probe failure: the
+// background country measurement retries them without recording a
+// failure cooldown.
+var errSpoofProbeBusy = errors.New("disconnect the active connection before testing an SNI-spoofing profile")
+var errLiveProbeBusy = errors.New("disconnect the active connection before testing another Aether or SNI-spoofing profile")
+
+// errProbeCancelled marks an ephemeral probe aborted by its context
+// (StopTest, a live Start taking over, or shutdown). Callers that stamp
+// failure cooldowns treat it as busy rather than a failed measurement.
+var errProbeCancelled = errors.New("probe cancelled")
+
+// isProbeBusyError reports whether an ephemeral probe error means "not now"
+// rather than a failed measurement of the profile.
+func isProbeBusyError(err error) bool {
+	return errors.Is(err, errAetherProbeBusy) ||
+		errors.Is(err, errSpoofProbeBusy) ||
+		errors.Is(err, errLiveProbeBusy) ||
+		errors.Is(err, errProbeCancelled)
+}
+
 // ephProbe is one in-flight ephemeral latency test. stops holds the
 // teardown hooks for the throwaway core that belongs to this probe, so
 // StopEphemeralTests can abort the right process without touching
 // sibling probes.
 type ephProbe struct {
-	owner   string
+	owner string
+	// gated marks a probe that may spawn a throwaway spoof/Aether engine
+	// (holding liveGate for its lifetime). A live Start cancels only these
+	// probes, leaving ordinary throwaway-core pings alone.
+	gated   bool
 	cancel  context.CancelFunc
 	stopped bool
 	stops   []func()
@@ -237,6 +293,7 @@ func (m *CoreManager) handleEngineExit(ev EngineExit) {
 	}
 	epoch := m.epoch
 	m.running = false
+	m.faultPending = true
 	m.activeID = ""
 	m.connectedAt = time.Time{}
 	handler := m.onFault
@@ -265,9 +322,13 @@ func (m *CoreManager) teardownFaultedGroup(epoch uint64) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.epoch != epoch {
+		// A newer Start already took responsibility for the dead group,
+		// or a Stop is tearing everything down (it clears faultPending
+		// when its teardown completes); do not touch its successors.
 		return
 	}
 	m.epoch++
+	m.faultPending = false
 	_ = m.stopLocked()
 }
 
@@ -381,9 +442,33 @@ func aetherDriverProfile(p *Profile) bool {
 // was just started) instead of publishing a stale connection.
 func (m *CoreManager) Start(profile *Profile, settings Settings) (err error) {
 	m.mu.Lock()
+	if m.faultPending {
+		// The previous group died and its teardown has not run yet. Take
+		// it down here before bumping the epoch, so the surviving sibling
+		// legs cannot outlive their group beside this new connection and
+		// the late teardownFaultedGroup sees it was already handled.
+		m.faultPending = false
+		_ = m.stopLocked()
+	}
 	m.epoch++
 	epoch := m.epoch
+	m.starting++
 	m.mu.Unlock()
+	// Cancel gated throwaway probes (the ones that may own a temporary
+	// spoof/Aether engine) and wait out any engine they hold before
+	// raising the live group. Two spoof engines share the WinDivert front
+	// and two Aether engines share the WARP identity files, so a probe left
+	// running here would fight the connection (the user-visible "connected
+	// but every request resets"). Ordinary throwaway sing-box/xray pings
+	// do not take the gate and are left running.
+	m.stopGatedEphemeralProbes()
+	m.liveGate.Lock()
+	defer m.liveGate.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.starting--
+		m.mu.Unlock()
+	}()
 	defer func() {
 		if err == nil {
 			return
@@ -1138,9 +1223,11 @@ func (m *CoreManager) Stop() error {
 		clearAetherActivePort()
 		m.mu.Lock()
 		m.running = false
+		m.faultPending = false
 		m.activeID = ""
 		m.connectedAt = time.Time{}
 		m.upstreamActive = false
+		m.setTunSessionLocked(false)
 		m.mu.Unlock()
 		return err
 	}
@@ -1202,6 +1289,7 @@ func (m *CoreManager) Stop() error {
 	}
 	m.mu.Lock()
 	m.running = false
+	m.faultPending = false
 	m.activeID = ""
 	m.connectedAt = time.Time{}
 	m.upstreamActive = false
@@ -1498,25 +1586,35 @@ func (m *CoreManager) ProxiedURLTest(url string, timeoutMs int) (*TestResult, er
 	return &TestResult{OutboundTag: r.OutboundTag, LatencyMs: r.LatencyMs, Error: r.Error}, nil
 }
 
-// beginAetherProbe makes an aether engine available for [profile] and
-// returns the engine port the throwaway config must dial, plus the
-// restore func. Port 0 means the profile needs no engine.
-//
-// The live connection's own engine is reused when it runs the same
-// profile (never a second aether.exe for a ping), and its published
-// port is left alone. Any other running aether engine shares this
-// app's WARP identity files, so a second tunnel would disturb it:
-// testing another profile then refuses, the same rule the scan follows
-// (AetherScan). Otherwise one temporary engine runs at a time:
-// aether.exe is the heaviest child, and a Test All used to spawn one
-// per row. A probe never arms the Psiphon chain: it measures the
-// profile itself, and a cold chain would fail every ping.
-//
-// The temporary engine's port is handed back to the caller instead of
-// being published process-wide, so a Connect racing the probe can never
-// have its published port replaced or cleared by it.
+// tryHoldThrowawayEngine takes the read side of liveGate and verifies no
+// live connection is running or being raised. The returned release must be
+// called after the throwaway engine is fully torn down.
+func (m *CoreManager) tryHoldThrowawayEngine() (func(), error) {
+	if !m.liveGate.TryRLock() {
+		return nil, errLiveProbeBusy
+	}
+	m.mu.RLock()
+	busy := m.running || m.starting > 0 || m.faultPending
+	m.mu.RUnlock()
+	if busy {
+		m.liveGate.RUnlock()
+		return nil, errLiveProbeBusy
+	}
+	return m.liveGate.RUnlock, nil
+}
+
 func (m *CoreManager) beginAetherProbe(profile *Profile, settings Settings) (int, func(), error) {
+	return m.beginAetherProbeCtx(context.Background(), 0, profile, settings)
+}
+
+// beginAetherProbeCtx is beginAetherProbe plus the probe context and
+// registration generation. A live Start cancels the context so a temp
+// engine spawn aborts promptly instead of holding the connect open.
+func (m *CoreManager) beginAetherProbeCtx(ctx context.Context, gen uint64, profile *Profile, settings Settings) (int, func(), error) {
 	noRestore := func() {}
+	if err := ctx.Err(); err != nil {
+		return 0, noRestore, err
+	}
 	if !aetherDriverProfile(profile) {
 		return 0, noRestore, nil
 	}
@@ -1549,18 +1647,37 @@ func (m *CoreManager) beginAetherProbe(profile *Profile, settings Settings) (int
 	// (the scan refuses for the same reason), so testing another aether
 	// profile has to wait for the disconnect.
 	if aetherMgr.Running() {
-		return 0, noRestore, fmt.Errorf("disconnect the running Aether tunnel before testing another Aether profile")
+		return 0, noRestore, errAetherProbeBusy
 	}
 	aetherProbeMu.Lock()
+	releaseGate, gateErr := m.tryHoldThrowawayEngine()
+	if gateErr != nil {
+		aetherProbeMu.Unlock()
+		return 0, noRestore, gateErr
+	}
+	// Re-check after serializing: a live engine or another probe may have
+	// appeared while this probe waited for its turn.
+	if aetherMgr.Running() {
+		releaseGate()
+		aetherProbeMu.Unlock()
+		return 0, noRestore, errAetherProbeBusy
+	}
 	tmp := NewAetherManager(nil)
-	port, err := tmp.Start(profile, settings)
+	if gen != 0 {
+		// StopEphemeralTests / a live Start may abort this probe while its
+		// engine is warming up or the HTTP probe is in flight.
+		m.ephProbeAddStop(gen, func() { _ = tmp.Stop() })
+	}
+	port, err := tmp.startContext(ctx, profile, settings)
 	if err != nil {
+		releaseGate()
 		aetherProbeMu.Unlock()
 		return 0, noRestore, fmt.Errorf("aether probe engine: %w", err)
 	}
 	return port, func() {
 		_ = tmp.Stop()
 		aetherProbeMu.Unlock()
+		releaseGate()
 	}, nil
 }
 
@@ -1570,6 +1687,12 @@ func (m *CoreManager) beginAetherProbe(profile *Profile, settings Settings) (int
 // not abort each other. The caller must defer both the returned cancel
 // and ephProbeForget(gen) so bookkeeping clears when its scope ends.
 func (m *CoreManager) ephProbeCtx(owner string) (context.Context, context.CancelFunc, uint64) {
+	return m.ephProbeCtxWith(owner, false)
+}
+
+// ephProbeCtxWith registers one probe, marking it gated when it may spawn
+// a throwaway spoof/Aether engine that a live Start must preempt.
+func (m *CoreManager) ephProbeCtxWith(owner string, gated bool) (context.Context, context.CancelFunc, uint64) {
 	m.ephMu.Lock()
 	defer m.ephMu.Unlock()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1581,7 +1704,7 @@ func (m *CoreManager) ephProbeCtx(owner string) (context.Context, context.Cancel
 		m.ephProbes = make(map[uint64]*ephProbe)
 	}
 	m.ephGen++
-	m.ephProbes[m.ephGen] = &ephProbe{owner: owner, cancel: cancel, done: make(chan struct{})}
+	m.ephProbes[m.ephGen] = &ephProbe{owner: owner, gated: gated, cancel: cancel, done: make(chan struct{})}
 	return ctx, cancel, m.ephGen
 }
 
@@ -1619,11 +1742,24 @@ func (m *CoreManager) ephProbeAddStop(gen uint64, fn func()) {
 // are left untouched (integration BUG-008). Reports whether anything was
 // stopped.
 func (m *CoreManager) StopEphemeralTests(owner string) bool {
+	return m.stopEphemeralProbes(func(p *ephProbe) bool {
+		return owner == "" || p.owner == owner
+	})
+}
+
+// stopGatedEphemeralProbes aborts only probes that may own a temporary
+// spoof/Aether engine, so a live Start can take the exclusive gate
+// without cancelling unrelated throwaway-core pings.
+func (m *CoreManager) stopGatedEphemeralProbes() bool {
+	return m.stopEphemeralProbes(func(p *ephProbe) bool { return p.gated })
+}
+
+func (m *CoreManager) stopEphemeralProbes(match func(*ephProbe) bool) bool {
 	m.ephMu.Lock()
 	var cancels []context.CancelFunc
 	var stops []func()
 	for _, p := range m.ephProbes {
-		if owner != "" && p.owner != owner {
+		if p.stopped || !match(p) {
 			continue
 		}
 		p.stopped = true
@@ -1843,7 +1979,17 @@ func startEphemeralProbe(ctx context.Context, prepare func() (func(), error), st
 // each other. The probe leg and the throwaway core run under the
 // owner-scoped context, so StopEphemeralTests(owner) aborts exactly the
 // probes it owns.
-func (m *CoreManager) EphemeralURLTest(profile *Profile, settings Settings, url string, timeoutMs int, owner string) (*TestResult, error) {
+// ephemeralRun starts a throwaway core for profile, runs probe against its
+// local mixed proxy (proxyAddr is "127.0.0.1:<port>", tag is the outbound
+// tag the core's tool reports), and tears it down. The active connection,
+// if any, is never touched: the ephemeral core uses its own process, RPC
+// socket and mixed port. timeout is the clamped per-probe budget for probe
+// to use. Every call owns a dedicated manager instance, so concurrent
+// probes (Test All runs up to five) never share process state or supersede
+// each other. The probe leg and the throwaway core run under the
+// owner-scoped context, so StopEphemeralTests(owner) aborts exactly the
+// probes it owns.
+func (m *CoreManager) ephemeralRun(profile *Profile, settings Settings, owner string, timeoutMs int, probe func(ctx context.Context, proxyAddr, tag string, timeout time.Duration) error) (err error) {
 	// Match Connect: a stale sing-box import that Connect rescues to the
 	// spoof engine is probed through that engine, not its dead local port
 	// or its DPI-blocked direct address. The rescue is probe-only; the
@@ -1851,30 +1997,33 @@ func (m *CoreManager) EphemeralURLTest(profile *Profile, settings Settings, url 
 	profile = spoofProbeProfile(profile, settings)
 	choice, err := resolveProfileCore(profile, settings)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	profile = &choice.Profile
 	if owner == "" {
 		owner = probeOwnerProxies
 	}
-	if url == "" {
-		url = defaultTestURL
-	}
-	// BUG-038: clamp inside EphemeralURLTest (mirror
-	// clampProbeTimeoutMs) so direct Go callers with negative/huge
-	// values cannot arm a no-timeout client or overflow int64 nanos.
+	// BUG-038: clamp inside ephemeralRun (mirror clampProbeTimeoutMs) so
+	// direct Go callers with negative/huge values cannot arm a no-timeout
+	// client or overflow int64 nanos.
 	if timeoutMs < minProbeTimeoutMs {
 		timeoutMs = minProbeTimeoutMs
 	} else if timeoutMs > maxProbeTimeoutMs {
 		timeoutMs = maxProbeTimeoutMs
 	}
-	ctx, cancel, gen := m.ephProbeCtx(owner)
+	gated := aetherDriverProfile(profile) || spoofConnectEnabled(profile, settings)
+	ctx, cancel, gen := m.ephProbeCtxWith(owner, gated)
 	if gen == 0 {
-		return nil, errCoreImageApply
+		return errCoreImageApply
 	}
 	defer func() {
 		cancel()
 		m.ephProbeForget(gen)
+	}()
+	defer func() {
+		if err != nil && ctx.Err() != nil && !errors.Is(err, errCoreImageApply) && !errors.Is(err, errProbeCancelled) {
+			err = fmt.Errorf("%w: %w", errProbeCancelled, err)
+		}
 	}()
 	timeout := time.Duration(timeoutMs) * time.Millisecond
 	// Aether profiles probe THROUGH their own thrownaway engine: the
@@ -1882,11 +2031,14 @@ func (m *CoreManager) EphemeralURLTest(profile *Profile, settings Settings, url 
 	// runs while the probe does. The port is pinned on a copy of the
 	// profile, never published, so the live connection's port is not
 	// touched even when a Connect races the probe.
-	aetherPort, restoreAether, err := m.beginAetherProbe(profile, settings)
+	aetherPort, restoreAether, err := m.beginAetherProbeCtx(ctx, gen, profile, settings)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer restoreAether()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	probeProfile := profile
 	if aetherPort > 0 {
 		clone := *profile
@@ -1903,6 +2055,15 @@ func (m *CoreManager) EphemeralURLTest(profile *Profile, settings Settings, url 
 	// (Settings.SpoofXray), so the probe must match what Connect would
 	// start.
 	useXray := profile.Core.IsXray() || spoofTransportXray(profile, settings)
+	// Only one temporary SNI-spoofing engine at a time: two fronts would
+	// install overlapping WinDivert filters. The lock is held for the whole
+	// engine lifetime, not just its spawn, and acquired before the short
+	// ephemeralStartMu so a waiting spoof probe never blocks unrelated
+	// throwaway cores.
+	if spoofConnectEnabled(profile, settings) {
+		spoofProbeMu.Lock()
+		defer spoofProbeMu.Unlock()
+	}
 
 	// Spoof profiles are probed through a temporary engine rendered from
 	// this profile and the current settings. Reusing a published live front
@@ -1910,34 +2071,57 @@ func (m *CoreManager) EphemeralURLTest(profile *Profile, settings Settings, url 
 	// The temporary port stays on the profile copy, so the live connection's
 	// process-wide front is never replaced or cleared.
 	//
-	// Settings → SNI spoofing turns this off together with the engine
+	// Settings -> SNI spoofing turns this off together with the engine
 	// itself: the probe then dials the profile's own address (e.g. a
 	// local tunnel), exactly like its connect would.
 	var prepare func() (func(), error)
 	if spoofConnectEnabled(profile, settings) {
 		prepare = func() (func(), error) {
+			// A throwaway spoof engine cannot run beside a live
+			// connection: both install WinDivert filters over the same
+			// Cloudflare endpoints and reset each other's streams. Hold
+			// liveGate for the engine's whole lifetime so a Connect
+			// starting now cancels this probe first and waits for it.
+			releaseGate, gateErr := m.tryHoldThrowawayEngine()
+			if gateErr != nil {
+				return nil, errSpoofProbeBusy
+			}
+			fail := func(err error) (func(), error) {
+				releaseGate()
+				return nil, err
+			}
 			if spoofMgr == nil {
-				return nil, fmt.Errorf("sni-spoof manager not wired")
+				return fail(fmt.Errorf("sni-spoof manager not wired"))
 			}
 			tmp := NewSpoofManager(nil)
+			// Abort the temp engine if a live Start / StopTest cancels
+			// the probe while it is warming up or probing.
+			m.ephProbeAddStop(gen, func() { _ = tmp.Stop() })
 			// Share the exe override path: tmp.Start resolves the
 			// same binary via the package-level overrides. Start
 			// blocks until the engine reports its listener ready, so
 			// the private port is guaranteed to accept the transport
 			// dial that follows.
-			if err := tmp.Start(profile, settings); err != nil {
-				return nil, fmt.Errorf("spoof probe engine: %w", err)
+			if err := tmp.startContext(ctx, profile, settings); err != nil {
+				return fail(fmt.Errorf("spoof probe engine: %w", err))
 			}
 			listenPort := tmp.GetListenPort()
 			if listenPort <= 0 {
 				_ = tmp.Stop()
-				return nil, fmt.Errorf("spoof probe engine: not listening after start")
+				return fail(fmt.Errorf("spoof probe engine: not listening after start"))
 			}
-			m.ephProbeAddStop(gen, func() { _ = tmp.Stop() })
+			var stopOnce sync.Once
+			stop := func() {
+				stopOnce.Do(func() {
+					_ = tmp.Stop()
+					releaseGate()
+				})
+			}
+			m.ephProbeAddStop(gen, stop)
 			clone := *probeProfile
 			clone.SpoofEnginePort = listenPort
 			probeProfile = &clone
-			return func() { _ = tmp.Stop() }, nil
+			return stop, nil
 		}
 	}
 
@@ -1947,96 +2131,130 @@ func (m *CoreManager) EphemeralURLTest(profile *Profile, settings Settings, url 
 	// needs CoreSpoof), so no spoof engine is prepared above.
 	if profile.Core.IsMihomo() {
 		if mihomoMgr == nil {
-			return nil, fmt.Errorf("mihomo manager is nil")
+			return fmt.Errorf("mihomo manager is nil")
 		}
-		probe := NewMihomoManager(mihomoMgr.logCh)
-		m.ephProbeAddStop(gen, probe.StopEphemeral)
-		defer probe.StopEphemeral()
+		probeMgr := NewMihomoManager(mihomoMgr.logCh)
+		m.ephProbeAddStop(gen, probeMgr.StopEphemeral)
+		defer probeMgr.StopEphemeral()
 		port, teardown, err := startEphemeralProbe(ctx, prepare, func(mixedPort int) (int, error) {
-			return probe.EphemeralRun(probeProfile, settings, mixedPort)
+			return probeMgr.EphemeralRun(probeProfile, settings, mixedPort)
 		})
 		if teardown != nil {
 			defer teardown()
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		d, err := proxiedHeadOrGetCtx(ctx, "127.0.0.1:"+strconv.Itoa(port), url, timeout)
-		if err != nil {
-			return nil, err
-		}
-		return &TestResult{OutboundTag: mihomoProxyName, LatencyMs: int32(d.Milliseconds())}, nil
+		return probe(ctx, "127.0.0.1:"+strconv.Itoa(port), mihomoProxyName, timeout)
 	}
 
 	if useXray {
 		if xrayMgr == nil {
-			return nil, fmt.Errorf("xray manager is nil")
+			return fmt.Errorf("xray manager is nil")
 		}
 		// A dedicated manager per probe: EphemeralRun keeps a single
 		// instance, so sharing the app-wide manager made concurrent
 		// Test All workers abort one another.
-		probe := NewXrayManager(xrayMgr.getXrayPath(), xrayMgr.workDir, xrayMgr.logCh)
-		m.ephProbeAddStop(gen, probe.StopEphemeral)
-		defer probe.StopEphemeral()
+		probeMgr := NewXrayManager(xrayMgr.getXrayPath(), xrayMgr.workDir, xrayMgr.logCh)
+		m.ephProbeAddStop(gen, probeMgr.StopEphemeral)
+		defer probeMgr.StopEphemeral()
 		port, teardown, err := startEphemeralProbe(ctx, prepare, func(mixedPort int) (int, error) {
-			return probe.EphemeralRun(probeProfile, settings, mixedPort)
+			return probeMgr.EphemeralRun(probeProfile, settings, mixedPort)
 		})
 		if teardown != nil {
 			defer teardown()
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		d, err := proxiedHeadOrGetCtx(ctx, "127.0.0.1:"+strconv.Itoa(port), url, timeout)
-		if err != nil {
-			return nil, err
-		}
-		return &TestResult{OutboundTag: "proxy", LatencyMs: int32(d.Milliseconds())}, nil
+		return probe(ctx, "127.0.0.1:"+strconv.Itoa(port), "proxy", timeout)
 	}
 
 	if choice.Engine == "upstream" {
 		if upstreamMgr == nil {
-			return nil, fmt.Errorf("upstream sing-box manager is nil")
+			return fmt.Errorf("upstream sing-box manager is nil")
 		}
-		probe := NewUpstreamSingBoxManager(upstreamMgr.logCh)
-		m.ephProbeAddStop(gen, probe.StopEphemeral)
-		defer probe.StopEphemeral()
+		probeMgr := NewUpstreamSingBoxManager(upstreamMgr.logCh)
+		m.ephProbeAddStop(gen, probeMgr.StopEphemeral)
+		defer probeMgr.StopEphemeral()
 		port, teardown, err := startEphemeralProbe(ctx, prepare, func(mixedPort int) (int, error) {
-			return probe.EphemeralRun(probeProfile, settings, mixedPort)
+			return probeMgr.EphemeralRun(probeProfile, settings, mixedPort)
 		})
 		if teardown != nil {
 			defer teardown()
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
-		d, err := proxiedHeadOrGetCtx(ctx, "127.0.0.1:"+strconv.Itoa(port), url, timeout)
-		if err != nil {
-			return nil, err
-		}
-		return &TestResult{OutboundTag: clashProxyTag, LatencyMs: int32(d.Milliseconds())}, nil
+		return probe(ctx, "127.0.0.1:"+strconv.Itoa(port), clashProxyTag, timeout)
 	}
 
 	if singboxMgr == nil {
-		return nil, fmt.Errorf("sing-box manager is nil")
+		return fmt.Errorf("sing-box manager is nil")
 	}
-	probe := NewSingBoxManager(singboxMgr.getCorePath(), singboxMgr.logCh)
-	m.ephProbeAddStop(gen, probe.StopEphemeral)
-	defer probe.StopEphemeral()
+	probeMgr := NewSingBoxManager(singboxMgr.getCorePath(), singboxMgr.logCh)
+	m.ephProbeAddStop(gen, probeMgr.StopEphemeral)
+	defer probeMgr.StopEphemeral()
 	port, teardown, err := startEphemeralProbe(ctx, prepare, func(mixedPort int) (int, error) {
-		return probe.EphemeralRun(probeProfile, settings, mixedPort)
+		return probeMgr.EphemeralRun(probeProfile, settings, mixedPort)
 	})
 	if teardown != nil {
 		defer teardown()
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
-	d, err := proxiedHeadOrGetCtx(ctx, "127.0.0.1:"+strconv.Itoa(port), url, timeout)
+	return probe(ctx, "127.0.0.1:"+strconv.Itoa(port), "proxy", timeout)
+}
+
+// EphemeralURLTest measures the test URL through a throwaway core built
+// from the given profile, then tears it down. The active connection (if
+// any) is never touched: the ephemeral core uses its own process, RPC
+// socket and mixed port.
+func (m *CoreManager) EphemeralURLTest(profile *Profile, settings Settings, url string, timeoutMs int, owner string) (*TestResult, error) {
+	if url == "" {
+		url = defaultTestURL
+	}
+	var res *TestResult
+	err := m.ephemeralRun(profile, settings, owner, timeoutMs, func(ctx context.Context, proxyAddr, tag string, timeout time.Duration) error {
+		d, err := proxiedHeadOrGetCtx(ctx, proxyAddr, url, timeout)
+		if err != nil {
+			return err
+		}
+		res = &TestResult{OutboundTag: tag, LatencyMs: int32(d.Milliseconds())}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
-	return &TestResult{OutboundTag: "proxy", LatencyMs: int32(d.Milliseconds())}, nil
+	return res, nil
+}
+
+// EphemeralIPTest measures the real egress IP (and API-reported country)
+// through a throwaway core built from the given profile, then tears it
+// down. The active connection is never touched. It gives Aether and
+// SNI-spoofing profiles their real exit country without disturbing what
+// the user is connected to.
+func (m *CoreManager) EphemeralIPTest(profile *Profile, settings Settings, timeoutMs int, owner string) (*IPTestResult, error) {
+	var res *IPTestResult
+	err := m.ephemeralRun(profile, settings, owner, timeoutMs, func(ctx context.Context, proxyAddr, tag string, _ time.Duration) error {
+		r, err := probeEgressIP(ctx, proxyAddr)
+		if err != nil {
+			return err
+		}
+		if r.OutboundTag == "" {
+			r.OutboundTag = tag
+		}
+		res = r
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if res == nil {
+		return nil, fmt.Errorf("no IP test result")
+	}
+	return res, nil
 }
 
 // effectiveCoreLocked maps the committed group to the core that actually

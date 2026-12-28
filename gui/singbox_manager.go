@@ -41,6 +41,10 @@ type SingBoxManager struct {
 	// Stop RPC before running is cleared, and that exit is a clean stop,
 	// not an EngineExit.
 	stopRequested bool
+	// childDone closes once watchChild has reaped the active child, so Stop
+	// can wait for the process to actually exit before returning (an
+	// immediate Reconnect must not overlap two TUN cores). Guarded by mu.
+	childDone chan struct{}
 	// pathMu guards corePath alone (BUG-022): SaveSettings swaps it
 	// while CoreVersion/resolveCore read it. A dedicated lock (not mu,
 	// which Start holds across its multi-second probe) keeps settings
@@ -240,7 +244,7 @@ func (m *SingBoxManager) resolveCore() (string, error) {
 			return p, nil
 		}
 	}
-	return "", fmt.Errorf("nekogo_core executable not found (place it in bin\\ next to nekogo.exe or set corePath in settings)")
+	return "", fmt.Errorf("nekogo_core executable not found (place %s in bin next to nekogo or set corePath in settings)", coreExeName(coreExeBase))
 }
 
 // corePathAlias maps a configured core path to its renamed sibling in the
@@ -432,9 +436,14 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 	}
 	// watchChild owns Wait() from here on; no other path may Wait on
 	// this cmd. The exited channel turns an instant crash into a fast
-	// error instead of a full 15s RPC spin.
+	// error instead of a full 15s RPC spin; childDone closes only after
+	// Wait has reaped the process.
 	exited := make(chan error, 1)
-	go m.watchChild(cmd, exited)
+	childDone := make(chan struct{})
+	go func() {
+		defer close(childDone)
+		m.watchChild(cmd, exited)
+	}()
 	m.mu.Unlock()
 
 	// Wait for the RPC socket (no lock held: Stop bumps the epoch and
@@ -501,9 +510,15 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 	defer m.mu.Unlock()
 	if m.startEpoch != epoch {
 		// Stop ran during our probe/RPC: tear down and refuse to
-		// commit a stale running state.
+		// commit a stale running state. The core already loaded the
+		// config, so ask it to close its Box (TUN teardown) before killing
+		// the process, then wait for it to exit before returning.
 		trans.Close()
+		requestCoreStop(addr)
 		killCmd(cmd)
+		if !m.waitChildExit(cmd, childDone, coreStopExitTimeout) {
+			m.log("warn", "aborted nekogo_core did not exit after terminate")
+		}
 		return fmt.Errorf("sing-box start aborted (concurrent stop)")
 	}
 	m.cmd = cmd
@@ -511,6 +526,7 @@ func (m *SingBoxManager) Start(profile *Profile, settings Settings) error {
 	m.trans = trans
 	m.addr = addr
 	m.running = true
+	m.childDone = childDone
 	// A new core session starts a new traffic ledger: the counters of
 	// the previous session are gone with the previous process.
 	m.traffic.reset()
@@ -538,6 +554,7 @@ func (m *SingBoxManager) watchChild(cmd *exec.Cmd, exited chan<- error) {
 	if m.cmd == cmd {
 		m.cmd = nil
 		m.running = false
+		m.childDone = nil
 	}
 	m.stopRequested = false
 	handler := m.exitHandler
@@ -565,6 +582,72 @@ func (m *SingBoxManager) watchChild(cmd *exec.Cmd, exited chan<- error) {
 // It bumps startEpoch first so an in-flight Start probe aborts instead
 // of committing behind us (BUG-004); Stop itself never blocks on the
 // probe because Start no longer holds the lock while probing.
+const (
+	// coreStopRPCTimeout must exceed the core's complete close path: the
+	// Stop RPC only returns after Box.Close has removed the TUN adapter
+	// and flushed its routes. A short timeout would make the GUI kill the
+	// core mid-teardown, leaving stale TUN state that breaks the next
+	// connect. Any final hang is still covered by killing the process
+	// below.
+	coreStopRPCTimeout = 25 * time.Second
+	// coreStopExitTimeout bounds how long Stop waits for watchChild to reap
+	// the core after it has been terminated.
+	coreStopExitTimeout = 5 * time.Second
+)
+
+// requestCoreStop asks the core at addr to unload its config and waits for
+// its complete teardown to finish. It uses a THROWAWAY transport: m.client's
+// socket is shared with the 1s stats poll, and two concurrent Thrift calls
+// on one TSocket corrupt both streams (see nettools.go). Failures are
+// ignored; the caller still terminates the core process afterwards.
+func requestCoreStop(addr string) {
+	if addr == "" {
+		return
+	}
+	t, c, err := dialRPCAddr(addr)
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), coreStopRPCTimeout)
+	_, _ = c.Stop(ctx, &gen.EmptyReq{})
+	cancel()
+	_ = t.Close()
+}
+
+// coreCmdStarted reports whether cmd represents a spawned process (directly
+// or through the elevated helper identity token). An unstarted exec.Cmd has
+// nil Process and no helper registration.
+func coreCmdStarted(cmd *exec.Cmd) bool {
+	return cmd != nil && (cmd.Process != nil || helperProcFor(cmd) != nil)
+}
+
+// waitChildExit waits for watchChild to reap the child. When no childDone
+// channel exists (managers built directly in tests), it falls back to polling
+// the running flag.
+func (m *SingBoxManager) waitChildExit(cmd *exec.Cmd, done <-chan struct{}, timeout time.Duration) bool {
+	if done != nil {
+		t := time.NewTimer(timeout)
+		defer t.Stop()
+		select {
+		case <-done:
+			return true
+		case <-t.C:
+			return false
+		}
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		m.mu.Lock()
+		running := m.running
+		m.mu.Unlock()
+		if !running {
+			return true
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	return false
+}
+
 func (m *SingBoxManager) Stop() error {
 	m.mu.Lock()
 	m.startEpoch++
@@ -572,19 +655,13 @@ func (m *SingBoxManager) Stop() error {
 	cmd := m.cmd
 	trans := m.trans
 	addr := m.addr
+	done := m.childDone
 	m.mu.Unlock()
-	// The unload RPC goes over a THROWAWAY transport: m.client's socket is
-	// shared with the 1s stats poll, and two concurrent Thrift calls on one
-	// TSocket corrupt both streams (see nettools.go). A failed unload is
-	// harmless — the Kill below ends the core anyway.
-	if addr != "" {
-		if t, c, err := dialRPCAddr(addr); err == nil {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			_, _ = c.Stop(ctx, &gen.EmptyReq{})
-			cancel()
-			_ = t.Close()
-		}
-	}
+	// Unload first and wait for the core's reply. The core only replies
+	// after Box.Close completes (TUN adapter removed, routes flushed), so
+	// killing or restarting before this returns is what broke Reconnect in
+	// TUN mode.
+	requestCoreStop(addr)
 	if trans != nil {
 		trans.Close()
 		m.mu.Lock()
@@ -592,28 +669,40 @@ func (m *SingBoxManager) Stop() error {
 		m.trans = nil
 		m.mu.Unlock()
 	}
-	if !cmdAlive(cmd) {
+	if !coreCmdStarted(cmd) {
 		m.mu.Lock()
-		m.running = false
-		m.cmd = nil
-		m.stopRequested = false
+		if m.cmd == cmd {
+			m.running = false
+			m.cmd = nil
+			m.childDone = nil
+			m.stopRequested = false
+		}
 		m.mu.Unlock()
 		return nil
 	}
-	killCmd(cmd)
-	// Give watchChild up to 2s to observe the exit.
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		m.mu.Lock()
-		running := m.running
-		m.mu.Unlock()
-		if !running {
-			break
+	// If watchChild already reaped the child, there is nothing left to
+	// signal or wait for.
+	reaped := false
+	if done != nil {
+		select {
+		case <-done:
+			reaped = true
+		default:
 		}
-		time.Sleep(50 * time.Millisecond)
+	}
+	if !reaped {
+		killCmd(cmd)
+		if !m.waitChildExit(cmd, done, coreStopExitTimeout) {
+			m.log("warn", "nekogo_core did not exit after terminate")
+		}
 	}
 	m.mu.Lock()
-	m.running = false
+	if m.cmd == cmd {
+		m.cmd = nil
+		m.running = false
+		m.childDone = nil
+	}
+	m.stopRequested = false
 	m.mu.Unlock()
 	m.log("info", "nekogo_core stopped")
 	return nil
@@ -1027,6 +1116,7 @@ func BuildSingBoxConfig(profile *Profile, settings Settings) (string, error) {
 	// render-time copy, stored profile untouched.
 	profile = applyGlobalTransportOverrides(profile, settings)
 	outbound := map[string]any{"tag": "proxy", "type": "direct"}
+	var wgEndpoint map[string]any
 	if profile.RawOutbound != "" {
 		var raw map[string]any
 		if err := json.Unmarshal([]byte(profile.RawOutbound), &raw); err != nil {
@@ -1044,6 +1134,16 @@ func BuildSingBoxConfig(profile *Profile, settings Settings) (string, error) {
 		// rewrites look the tag up by name too.
 		raw["tag"] = "proxy"
 		outbound = raw
+	} else if isWireGuardProfile(profile) {
+		// Native WireGuard must render as a top-level endpoint: both
+		// shipped sing-box builds reject the legacy wireguard outbound
+		// fields, which made generated WireGuard profiles fail at Connect.
+		ep, err := singBoxWireGuardEndpoint(profile)
+		if err != nil {
+			return "", err
+		}
+		wgEndpoint = ep
+		outbound = ep
 	} else if profile.Protocol != "" && profile.Protocol != "direct" {
 		mapped, err := mapProfileToSingBoxOutbound(profile)
 		if err != nil {
@@ -1125,13 +1225,19 @@ func BuildSingBoxConfig(profile *Profile, settings Settings) (string, error) {
 				"listen": listen, "listen_port": mixedPort,
 			},
 		},
-		"outbounds": chainSingBoxProxy(outbound),
-		"route":     route,
+		"route": route,
+	}
+	if wgEndpoint != nil {
+		outbounds, endpoints := chainSingBoxEndpoint(wgEndpoint)
+		cfg["outbounds"] = outbounds
+		cfg["endpoints"] = endpoints
+	} else {
+		cfg["outbounds"] = chainSingBoxProxy(outbound)
 	}
 	// SNI-spoof front (sni_front.go): CoreSpoof always rides the
 	// local engine listener; other cores only when loopback-addressed
 	// while an engine runs. server_name/Host are never touched.
-	if spoofPort, ok := spoofPortForProfile(profile, settings); ok {
+	if spoofPort, ok := spoofPortForProfile(profile, settings); ok && wgEndpoint == nil {
 		applySNIFrontSingBox(cfg, spoofPort)
 	}
 	// SNI spoof → exit chain: the chain's outbound, the loopback inbound
@@ -1677,6 +1783,39 @@ func chainSingBoxProxy(outbound map[string]any) []any {
 	return out
 }
 
+// chainSingBoxEndpoint is the endpoint variant of chainSingBoxProxy:
+// sing-box endpoints live in the top-level "endpoints" array rather than
+// "outbounds", but their tags are still valid detour/route targets. Only
+// the chain SOCKS links stay in outbounds; the endpoint itself is retagged
+// "proxy-origin" and returned in the endpoints slice.
+func chainSingBoxEndpoint(endpoint map[string]any) (outbounds []any, endpoints []any) {
+	direct := map[string]any{"tag": "direct", "type": "direct"}
+	block := map[string]any{"tag": "block", "type": "block"}
+	chains := chainsForTag("proxy")
+	if len(chains) == 0 {
+		return []any{direct, block}, []any{endpoint}
+	}
+	endpoint["tag"] = "proxy-origin"
+	out := make([]any, 0, len(chains)+2)
+	for i, c := range chains {
+		tag := "proxy"
+		if i > 0 {
+			tag = fmt.Sprintf("proxy-chain-%d", i)
+		}
+		next := "proxy-origin"
+		if i+1 < len(chains) {
+			next = fmt.Sprintf("proxy-chain-%d", i+1)
+		}
+		out = append(out, map[string]any{
+			"tag": tag, "type": "socks",
+			"server": "127.0.0.1", "server_port": c.port,
+			"version": "5", "detour": next,
+		})
+	}
+	out = append(out, direct, block)
+	return out, []any{endpoint}
+}
+
 // profileFingerprint resolves the effective uTLS fingerprint: the new
 // TLSFingerprint preset wins; empty/"none" keeps the legacy
 // Fingerprint field (default chrome). Normalized to lowercase — both
@@ -1739,21 +1878,10 @@ func mapProfileToSingBoxOutbound(p *Profile) (map[string]any, error) {
 		base["type"] = "http"
 		addProxyAuth(base, p.IDOrPassword)
 	case "wireguard":
-		wg, err := effectiveWireGuard(p)
-		if err != nil {
-			return nil, err
-		}
-		base["type"] = "wireguard"
-		base["private_key"] = wg.PrivateKey
-		base["peer_public_key"] = wg.PeerPublicKey
-		base["local_address"] = wg.Addresses
-		base["mtu"] = wg.MTU
-		if len(wg.Reserved) > 0 {
-			base["reserved"] = wg.Reserved
-		}
-		// WireGuard carries its own tunnel settings; TLS, transport and
-		// mux blocks below do not apply.
-		return base, nil
+		// Native WireGuard profiles render through BuildSingBoxConfig's
+		// endpoint path (singBoxWireGuardEndpoint); the legacy outbound
+		// schema was removed from current sing-box builds.
+		return nil, fmt.Errorf("wireguard profiles render as sing-box endpoints")
 	case "aether":
 		// Aether engine (PattNG parity): the profile's outbound is a
 		// SOCKS connection to the engine's dialed listener. A throwaway
@@ -1815,14 +1943,14 @@ func mapProfileToSingBoxOutbound(p *Profile) (map[string]any, error) {
 		t := map[string]any{"type": p.Network}
 		switch p.Network {
 		case "ws":
-			t["path"] = valueOr(p.Path, "/")
+			t["path"] = valueOr(normalizeTransportPath("ws", p.Path), "/")
 			if p.Host != "" {
 				t["headers"] = map[string]any{"Host": p.Host}
 			}
 		case "grpc":
 			t["service_name"] = valueOr(p.Path, "TunService")
 		case "xhttp":
-			t["path"] = valueOr(p.Path, "/")
+			t["path"] = valueOr(normalizeTransportPath("xhttp", p.Path), "/")
 			if p.Host != "" {
 				t["host"] = p.Host
 			}
@@ -1835,7 +1963,7 @@ func mapProfileToSingBoxOutbound(p *Profile) (map[string]any, error) {
 		case "http", "httpupgrade":
 			// Both carry the vhost path/host; the renderer used to drop
 			// them, so the handshake went to "/" without a Host header.
-			t["path"] = valueOr(p.Path, "/")
+			t["path"] = valueOr(normalizeTransportPath(p.Network, p.Path), "/")
 			if p.Host != "" {
 				t["host"] = p.Host
 			}

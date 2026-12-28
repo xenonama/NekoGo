@@ -2,11 +2,12 @@ package main
 
 // Contracts for Settings -> Tools and the shared Cloudflare TLS scanner:
 // the Tools tab must exist in both modes (no advanced-only gate), Console
-// must be a pure log viewer, the old WireGuard keygen card must be gone
-// from SystemTools, and the WireGuard / SNI / profile editors must all use
-// the same shared scanner instead of separate key generators or probes.
+// must be a pure log viewer, the old WireGuard keygen card and the
+// WireGuard config generator must be gone, and the SNI / profile editors
+// must all use the same shared scanner instead of separate probes.
 
 import (
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -40,14 +41,17 @@ func TestToolsTabExistsInBothModesAndMovesToolsOutOfConsole(t *testing.T) {
 
 	tools := readFrontendSrc(t, filepath.Join("components", "ToolsPanel.vue"))
 	for _, want := range []string{
-		"<WireGuardGenerator",
 		"<CloudflareScanner",
 		"<NetworkTools",
 		"<SystemTools",
-		"@navigate",
 	} {
 		if !strings.Contains(tools, want) {
 			t.Errorf("ToolsPanel.vue lacks %q", want)
+		}
+	}
+	for _, gone := range []string{"WireGuardGenerator", "WireGuard Config Generator"} {
+		if strings.Contains(tools, gone) {
+			t.Errorf("ToolsPanel.vue still renders the removed WireGuard generator (%q)", gone)
 		}
 	}
 
@@ -89,40 +93,44 @@ func TestToolsTabExistsInBothModesAndMovesToolsOutOfConsole(t *testing.T) {
 	}
 }
 
-func TestWireGuardGeneratorUsesSharedScannerAndSavesProxies(t *testing.T) {
-	gen := readFrontendSrc(t, filepath.Join("components", "WireGuardGenerator.vue"))
-	for _, want := range []string{
-		"<CloudflarePicker",
-		"initial-sni=\"www.cloudflare.com\"",
-		"backend.genWgKeyPair()",
-		"backend.deriveWgPublicKey(",
-		"wireGuardPrivateKey",
-		"wireGuardPeerPublicKey",
-		"wireGuardAddress",
-		"wireGuardMtu",
-		"wireGuardReserved",
-		"wireGuardKeepalive",
-		"172.16.0.2/32",
-		"1420",
-		"25",
-		"backend.previewProfileConfig(p, '')",
-		"profiles.save(p)",
-		"protocol: 'wireguard'",
-		"emit('navigate', 'proxies')",
-		"Open Proxies",
+func TestWireGuardConfigGeneratorRemoved(t *testing.T) {
+	// The WireGuard config generator (component, WARP registration backend
+	// and its keypair/preview helpers) was removed entirely.
+	for _, file := range []string{
+		filepath.Join("frontend", "src", "components", "WireGuardGenerator.vue"),
+		"warp_register.go",
+		"warp_register_test.go",
 	} {
-		if !strings.Contains(gen, want) {
-			t.Errorf("WireGuardGenerator.vue lacks %q", want)
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Errorf("%s must be deleted (stat err: %v)", file, err)
 		}
 	}
-	// The generator must not hand-author a raw outbound JSON box: it saves
-	// a native typed profile so Preview and Proxies use the core builders.
-	if strings.Contains(gen, "rawOutbound") {
-		t.Error("WireGuardGenerator.vue builds rawOutbound instead of native typed fields")
+	for _, file := range []string{"app.go", "wireguard.go", "systools.go", "types.go"} {
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatalf("reading %s: %v", file, err)
+		}
+		for _, gone := range []string{"RegisterWarp", "GenWgKeyPair", "DeriveWgPublicKey", "WarpRegistration", "WgKeyPair"} {
+			if strings.Contains(string(raw), gone) {
+				t.Errorf("%s still references removed generator symbol %q", file, gone)
+			}
+		}
 	}
+
+	tools := readFrontendSrc(t, filepath.Join("components", "ToolsPanel.vue"))
+	if strings.Contains(tools, "WireGuardGenerator") {
+		t.Error("ToolsPanel.vue still imports/renders the WireGuard config generator")
+	}
+	settings := readFrontendSrc(t, filepath.Join("components", "SettingsPanel.vue"))
+	if strings.Contains(settings, "WireGuard config generator") {
+		t.Error("SettingsPanel.vue still advertises the WireGuard config generator")
+	}
+	if !strings.Contains(settings, "Cloudflare TLS scanner, network and system tools") {
+		t.Error("SettingsPanel.vue does not carry the updated Tools subtitle")
+	}
+
 	api := readFrontendSrc(t, "api.ts")
 	for _, want := range []string{
-		"deriveWgPublicKey",
 		"scanCloudflare",
 		"cancelCloudflareScan",
 		"cloudflareScanStatus",
@@ -134,7 +142,15 @@ func TestWireGuardGeneratorUsesSharedScannerAndSavesProxies(t *testing.T) {
 		"previewProfileConfig",
 	} {
 		if !strings.Contains(api, want) {
-			t.Errorf("api.ts lacks shared scanner/WG wrapper %q", want)
+			t.Errorf("api.ts lacks shared scanner wrapper %q", want)
+		}
+	}
+	for _, gone := range []string{
+		"registerWarp", "App.RegisterWarp", "genWgKeyPair", "App.GenWgKeyPair",
+		"deriveWgPublicKey", "App.DeriveWgPublicKey", "WarpRegistration", "WgKeyPair",
+	} {
+		if strings.Contains(api, gone) {
+			t.Errorf("api.ts still exposes removed generator API %q", gone)
 		}
 	}
 	types := readFrontendSrc(t, filepath.Join("types", "index.ts"))
@@ -150,6 +166,30 @@ func TestWireGuardGeneratorUsesSharedScannerAndSavesProxies(t *testing.T) {
 	} {
 		if !strings.Contains(types, want) {
 			t.Errorf("types/index.ts lacks %q", want)
+		}
+	}
+	for _, gone := range []string{"WarpRegistration", "WgKeyPair", "peerPublicKey", "endpointHost"} {
+		if strings.Contains(types, gone) {
+			t.Errorf("types/index.ts still carries removed generator type %q", gone)
+		}
+	}
+
+	bindings, err := os.ReadFile(filepath.Join("frontend", "bindings", "nekogo", "app.ts"))
+	if err != nil {
+		t.Fatalf("reading generated bindings: %v", err)
+	}
+	for _, gone := range []string{"RegisterWarp", "GenWgKeyPair", "DeriveWgPublicKey"} {
+		if strings.Contains(string(bindings), gone) {
+			t.Errorf("generated bindings still expose removed method %q", gone)
+		}
+	}
+	models, err := os.ReadFile(filepath.Join("frontend", "bindings", "nekogo", "models.ts"))
+	if err != nil {
+		t.Fatalf("reading generated models: %v", err)
+	}
+	for _, gone := range []string{"WarpRegistration", "WgKeyPair"} {
+		if strings.Contains(string(models), gone) {
+			t.Errorf("generated models still expose removed type %q", gone)
 		}
 	}
 }
@@ -214,27 +254,61 @@ func TestCloudflareScannerIsSharedBySNIAndProfileForms(t *testing.T) {
 		"v-model=\"model.wireGuardReserved\"",
 		"v-model.number=\"model.wireGuardKeepalive\"",
 		"function onWgPick(",
+		"readText",
+		"pasteWgKey('private')",
+		"pasteWgKey('peer')",
+		"Paste private key",
+		"Paste server public key",
 	} {
 		if !strings.Contains(form, want) {
 			t.Errorf("ProfileForm.vue lacks WireGuard field/picker wiring %q", want)
+		}
+	}
+	clip := readFrontendSrc(t, "clipboard.ts")
+	for _, want := range []string{
+		"export async function copyText",
+		"export async function readText",
+		"Clipboard.SetText(",
+		"Clipboard.Text()",
+		"navigator.clipboard.readText()",
+		"execCommand('copy')",
+	} {
+		if !strings.Contains(clip, want) {
+			t.Errorf("clipboard.ts lacks %q", want)
 		}
 	}
 
 	fa := readFrontendLocale(t, "fa.ts")
 	for _, key := range []string{
 		`"Tools":`,
-		`"WireGuard Key Generator":`,
+		`"Cloudflare TLS scanner, network and system tools":`,
 		`"Cloudflare TLS Scanner":`,
 		`"WireGuard Private Key":`,
-		`"Preview Config":`,
-		`"Add Config → Proxies":`,
 		`"Application logs.":`,
 		`"Hysteria 2 and TUIC need a Raw outbound JSON entry below; the form fields above do not configure them.":`,
 		`"Download JSON":`,
 		`"Download IP:port":`,
+		`"Paste private key":`,
+		`"Paste server public key":`,
+		`"Paste failed: clipboard is empty or unavailable.":`,
 	} {
 		if !strings.Contains(fa, key) {
 			t.Errorf("fa.ts lacks Tools translation key %q", key)
+		}
+	}
+	for _, old := range []string{
+		`"WireGuard Key Generator":`,
+		`"WireGuard key generator, Cloudflare TLS scanner, network and system tools":`,
+		`"Server Public Key (WARP key filled automatically)":`,
+		`"WARP's server public key is used automatically. Replace it only for a custom WireGuard server.":`,
+		`"WireGuard Config Generator":`,
+		`"WireGuard config generator, Cloudflare TLS scanner, network and system tools":`,
+		`"Server Public Key (automatic from Cloudflare WARP)":`,
+		`"Filled automatically from Cloudflare WARP registration for the generated key. Replace it only for a custom WireGuard server.":`,
+		`"Use proxy for Cloudflare WARP registration":`,
+	} {
+		if strings.Contains(fa, old) {
+			t.Errorf("fa.ts still carries an obsolete generator/WARP string %s", old)
 		}
 	}
 	for _, dynamic := range []string{

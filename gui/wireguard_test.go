@@ -3,6 +3,9 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -27,28 +30,6 @@ func testWireGuardProfile(core CoreType) Profile {
 		Address: "162.159.192.1", Port: 2408,
 		WireGuardPrivateKey:    testWgPrivateKey,
 		WireGuardPeerPublicKey: testWgPeerPublicKey,
-	}
-}
-
-func TestWireGuardPublicKeyDerivation(t *testing.T) {
-	priv, err := genWgKeyPairLocal()
-	if err != nil {
-		t.Fatalf("genWgKeyPairLocal: %v", err)
-	}
-	derived, err := wireGuardPublicKey(priv.PrivateKey)
-	if err != nil {
-		t.Fatalf("wireGuardPublicKey: %v", err)
-	}
-	if derived != priv.PublicKey {
-		t.Fatalf("derived public key %q != generated %q", derived, priv.PublicKey)
-	}
-	a := newGeoTestApp(t)
-	viaRPC, err := a.DeriveWgPublicKey(priv.PrivateKey)
-	if err != nil || viaRPC != priv.PublicKey {
-		t.Fatalf("DeriveWgPublicKey = %q, %v; want %q", viaRPC, err, priv.PublicKey)
-	}
-	if _, err := wireGuardPublicKey("not-base64"); err == nil {
-		t.Fatal("invalid key accepted")
 	}
 }
 
@@ -117,33 +98,99 @@ func TestBuildSingBoxWireGuardOutbound(t *testing.T) {
 	if err := json.Unmarshal([]byte(cfg), &doc); err != nil {
 		t.Fatalf("config not JSON: %v", err)
 	}
-	outbounds, _ := doc["outbounds"].([]any)
+	// Current sing-box removed the legacy wireguard outbound fields
+	// (local_address/peer_public_key); the profile must be a top-level
+	// endpoint, with no wireguard outbound left behind.
+	if outbounds, _ := doc["outbounds"].([]any); len(outbounds) > 0 {
+		for _, raw := range outbounds {
+			ob, _ := raw.(map[string]any)
+			if ob["type"] == "wireguard" {
+				t.Fatalf("legacy wireguard outbound still present:\n%s", cfg)
+			}
+		}
+	}
+	endpoints, _ := doc["endpoints"].([]any)
 	var wg map[string]any
-	for _, raw := range outbounds {
-		ob, _ := raw.(map[string]any)
-		if ob["type"] == "wireguard" {
-			wg = ob
+	for _, raw := range endpoints {
+		ep, _ := raw.(map[string]any)
+		if ep["type"] == "wireguard" {
+			wg = ep
 		}
 	}
 	if wg == nil {
-		t.Fatalf("no wireguard outbound in:\n%s", cfg)
+		t.Fatalf("no wireguard endpoint in:\n%s", cfg)
 	}
-	if wg["server"] != p.Address || wg["server_port"] != float64(p.Port) {
-		t.Errorf("endpoint wrong: %v:%v", wg["server"], wg["server_port"])
+	if wg["tag"] != "proxy" {
+		t.Errorf("endpoint tag = %v, want proxy", wg["tag"])
 	}
-	if wg["private_key"] != testWgPrivateKey || wg["peer_public_key"] != testWgPeerPublicKey {
-		t.Errorf("keys wrong: %v / %v", wg["private_key"], wg["peer_public_key"])
+	if wg["private_key"] != testWgPrivateKey {
+		t.Errorf("private_key = %v", wg["private_key"])
 	}
 	if wg["mtu"] != float64(wgDefaultMTU) {
 		t.Errorf("mtu = %v", wg["mtu"])
 	}
-	addrs, _ := wg["local_address"].([]any)
+	addrs, _ := wg["address"].([]any)
 	if len(addrs) != 1 || addrs[0] != wgDefaultLocalAddress {
-		t.Errorf("local_address = %v", wg["local_address"])
+		t.Errorf("address = %v", wg["address"])
 	}
-	res, _ := wg["reserved"].([]any)
+	peers, _ := wg["peers"].([]any)
+	if len(peers) != 1 {
+		t.Fatalf("peers = %v", wg["peers"])
+	}
+	peer, _ := peers[0].(map[string]any)
+	if peer["address"] != p.Address || peer["port"] != float64(p.Port) {
+		t.Errorf("peer endpoint wrong: %v:%v", peer["address"], peer["port"])
+	}
+	if peer["public_key"] != testWgPeerPublicKey {
+		t.Errorf("peer public_key = %v", peer["public_key"])
+	}
+	if peer["persistent_keepalive_interval"] != float64(wgDefaultKeepalive) {
+		t.Errorf("keepalive = %v", peer["persistent_keepalive_interval"])
+	}
+	allowed, _ := peer["allowed_ips"].([]any)
+	if len(allowed) != 2 || allowed[0] != "0.0.0.0/0" || allowed[1] != "::/0" {
+		t.Errorf("allowed_ips = %v", peer["allowed_ips"])
+	}
+	res, _ := peer["reserved"].([]any)
 	if len(res) != 3 || res[0] != float64(1) || res[2] != float64(3) {
-		t.Errorf("reserved = %v", wg["reserved"])
+		t.Errorf("reserved = %v", peer["reserved"])
+	}
+	route, _ := doc["route"].(map[string]any)
+	if route["final"] != "proxy" {
+		t.Errorf("route.final = %v, want proxy (the endpoint tag)", route["final"])
+	}
+}
+
+// TestBuildSingBoxWireGuardPassesCoreCheck verifies the rendered endpoint
+// config against the shipped cores when their binaries exist. This is the
+// regression guard for generated WireGuard profiles failing at Connect.
+func TestBuildSingBoxWireGuardPassesCoreCheck(t *testing.T) {
+	s := DefaultSettings()
+	p := testWireGuardProfile(CoreSingBox)
+	p.WireGuardReserved = "1,2,3"
+	raw, err := BuildSingBoxConfig(&p, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "wireguard.json")
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, core := range []string{
+		filepath.Join("build", "bin", "nekogo_core.exe"),
+		filepath.Join("build", "bin", "sing-box.exe"),
+	} {
+		if _, err := os.Stat(core); err != nil {
+			continue
+		}
+		checked++
+		if out, err := exec.Command(core, "check", "-c", path).CombinedOutput(); err != nil {
+			t.Errorf("%s rejected WireGuard config: %v\n%s\nconfig:\n%s", core, err, out, raw)
+		}
+	}
+	if checked == 0 {
+		t.Skip("no sing-box core binaries in build/bin")
 	}
 }
 
@@ -194,6 +241,7 @@ func TestBuildMihomoWireGuardProxy(t *testing.T) {
 	s := DefaultSettings()
 	p := testWireGuardProfile(CoreMihomo)
 	p.WireGuardReserved = "0,0,0"
+	p.WireGuardAddress = "172.16.0.2/32, 2606:4700:110::2/128"
 	cfg, err := BuildMihomoConfig(&p, s, 19090, "x")
 	if err != nil {
 		t.Fatalf("BuildMihomoConfig: %v", err)
@@ -211,8 +259,11 @@ func TestBuildMihomoWireGuardProxy(t *testing.T) {
 	if got["private-key"] != testWgPrivateKey || got["public-key"] != testWgPeerPublicKey {
 		t.Errorf("keys wrong: %v / %v", got["private-key"], got["public-key"])
 	}
-	if got["ip"] != wgDefaultLocalAddress {
-		t.Errorf("ip = %v", got["ip"])
+	if got["ip"] != "172.16.0.2/32" {
+		t.Errorf("ip = %v, want only the IPv4 prefix", got["ip"])
+	}
+	if got["ipv6"] != "2606:4700:110::2/128" {
+		t.Errorf("ipv6 = %v, want the IPv6 prefix in mihomo's ipv6 field", got["ipv6"])
 	}
 	if got["mtu"] != float64(wgDefaultMTU) || got["persistent-keepalive"] != float64(wgDefaultKeepalive) {
 		t.Errorf("mtu/keepalive = %v/%v", got["mtu"], got["persistent-keepalive"])

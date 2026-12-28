@@ -102,6 +102,18 @@ func isLoopbackAddress(addr string) bool {
 	return s == "127.0.0.1" || strings.HasPrefix(s, "127.")
 }
 
+// isLocalPlaceholderAddress reports whether addr is a local chain
+// placeholder: loopback (127.x, ::1, localhost) or the unspecified
+// address (0.0.0.0 / ::) some SNI-spoofing links use. In both shapes
+// Port is the local listener port, never the remote endpoint port.
+func isLocalPlaceholderAddress(addr string) bool {
+	if isLoopbackAddress(addr) {
+		return true
+	}
+	ip := net.ParseIP(strings.TrimSpace(strings.ToLower(addr)))
+	return ip != nil && ip.IsUnspecified()
+}
+
 // shouldApplySNIFront reports whether the profile's Address is a
 // loopback address. Only then does NekoGo substitute
 // profile.Address/Port with the local spoof port for non-spoof cores.
@@ -204,6 +216,9 @@ func spoofProbeProfile(p *Profile, settings Settings) *Profile {
 	}
 	clone := *p
 	clone.Core = CoreSpoof
+	if strings.TrimSpace(clone.RawOutbound) == "" {
+		clone = sanitizeSpoofProfile(clone)
+	}
 	return &clone
 }
 
@@ -225,7 +240,7 @@ func resolveSNITarget(p *Profile, settings Settings) (ip, sni string, port int, 
 	if p == nil {
 		return "", "", 0, fmt.Errorf("nil profile")
 	}
-	if isLoopbackAddress(p.Address) {
+	if isLocalPlaceholderAddress(p.Address) {
 		// SNI: checked-entry pin wins, else the profile's own SNI
 		// (the link already carries sni=...&host=...).
 		sni = spoofPinSNI(&settings)
@@ -337,9 +352,10 @@ func applySNIFrontSingBox(cfg map[string]any, spoofPort int) {
 }
 
 // applySNIFrontXray rewrites the outbound "proxy" in the xray config
-// map to point at 127.0.0.1:<spoofPort>: vnext[0] for vless/vmess,
-// servers[0] for trojan/shadowsocks (and whichever shape a raw
-// outbound carries). Stream/security settings are untouched.
+// map to point at 127.0.0.1:<spoofPort>: flat settings (address/port,
+// the shape our renderer emits and Xray 26.12+ requires), or the legacy
+// vnext[0]/servers[0] shape a raw outbound may carry. Stream/security
+// settings are untouched.
 func applySNIFrontXray(cfg map[string]any, spoofPort int) {
 	obs, ok := cfg["outbounds"].([]any)
 	if !ok {
@@ -356,6 +372,10 @@ func applySNIFrontXray(cfg map[string]any, spoofPort int) {
 		st, ok := ob["settings"].(map[string]any)
 		if !ok {
 			continue
+		}
+		if _, ok := st["address"]; ok {
+			st["address"] = "127.0.0.1"
+			st["port"] = spoofPort
 		}
 		rewriteAddrPort := func(listKey string) {
 			arr, ok := st[listKey].([]any)

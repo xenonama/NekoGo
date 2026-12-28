@@ -41,10 +41,11 @@ const (
 	// fakeAetherDelayEnv delays the listener, in milliseconds.
 	fakeAetherDelayEnv = "NEKOGO_FAKE_AETHER_DELAY_MS"
 
-	fakeAetherModeDeadPeer = "deadpeer"
-	fakeAetherModeChainEnd = "chainend"
-	fakeAetherModeNoEchKey = "noech"
-	fakeAetherModeFatal    = "fatal"
+	fakeAetherModeDeadPeer    = "deadpeer"
+	fakeAetherModeChainEnd    = "chainend"
+	fakeAetherModeNoEchKey    = "noech"
+	fakeAetherModeFatal       = "fatal"
+	fakeAetherModeConnectInfo = "connectinfo"
 
 	fakeAetherArgvMark = "FAKE-ARGV"
 )
@@ -134,6 +135,15 @@ func fakeAetherMain(args []string) {
 		if d, err := strconv.Atoi(ms); err == nil {
 			time.Sleep(time.Duration(d) * time.Millisecond)
 		}
+	}
+	if mode == fakeAetherModeConnectInfo {
+		// The real core's startup lines: the endpoint it settled on and
+		// the settings that run actually uses, which differ from what
+		// the command line pinned/requested.
+		fmt.Println("[2026-11-16T21:24:20.000Z INFO  aether::modes::masque] [+] using forced peer 162.159.192.10:443 (probe skipped)")
+		fmt.Println("[2026-11-16T21:24:20.100Z INFO  aether::modes::masque] [+] using cloudflare edge 162.159.192.10:443")
+		fmt.Println("[2026-11-16T21:24:20.200Z INFO  aether::modes] [+] obfuscation profile: light")
+		fmt.Println("[2026-11-16T21:24:20.300Z INFO  aether::modes::masque] [*] scan mode=ironclad ip=ipv4 candidates=1 ports=[443] concurrency=1 per_probe=1ms budget=1s sni=www.chatgpt.com opener=auto")
 	}
 	ln, err := net.Listen("tcp", bind)
 	if err != nil {

@@ -1,8 +1,9 @@
 package main
 
-// The xray row must resolve against XTLS/Xray-core, the repo that
-// publishes xray.exe, exactly like the singbox row follows SagerNet and
-// the mihomo row follows MetaCubeX. It used to read the NekoGo app
+// The xray row must resolve against patterniha/Xray-core (the PattN fork
+// that implements dialMode/Decoy222), the repo that publishes the
+// xray.exe NekoGo ships, exactly like the singbox row follows SagerNet
+// and the mihomo row follows MetaCubeX. It used to read the NekoGo app
 // releases (forkOwnerRepo), which compared "Xray 25.9.11" against a
 // NekoGo tag such as "1.0.0-beta.4" — and installed an xray.exe shipped
 // inside the app's own release.
@@ -20,9 +21,9 @@ import (
 	"testing"
 )
 
-// xrayAssetName mirrors the archive XTLS publishes for this platform
-// (measured in the v26.11.9 release: Xray-windows-32/-64/
-// -arm64-v8a.zip).
+// xrayAssetName mirrors the archive patterniha/Xray-core publishes for
+// this platform (same naming as upstream: Xray-windows-32/-64/
+// -arm64-v8a.zip; measured in v26.12.22).
 func xrayAssetName() string {
 	suffix := ""
 	switch runtime.GOARCH {
@@ -49,7 +50,7 @@ type fakeRelease struct {
 
 // fakeXrayServer answers BOTH repos the updater reads from one server
 // (updateBaseURL holds a single API root):
-//   - /repos/XTLS/Xray-core/releases/latest -> the xray release
+//   - /repos/patterniha/Xray-core/releases/latest -> the xray release
 //   - /repos/xenonama/NekoGo/releases -> the NekoGo app release, which
 //     carries nekogo.exe
 //
@@ -79,7 +80,7 @@ func fakeXrayServer(t *testing.T, xray, fork fakeRelease) *httptest.Server {
 		return strings.Join(parts, ",")
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/repos/XTLS/Xray-core/releases/latest", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/repos/patterniha/Xray-core/releases/latest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"tag_name":` + strconv.Quote(xray.tag) +
 			`,"name":"xray","assets":[` + assetJSON(xray) + `]}`))
@@ -152,7 +153,7 @@ func installedXrayVersion(t *testing.T, a *App, path, line string) {
 }
 
 // TestCheckXrayResolvesTheUpstreamRelease — the xray row follows
-// XTLS/Xray-core. The local banner (25.9.11) is OLDER than the Xray
+// patterniha/Xray-core. The local banner (25.9.11) is OLDER than the Xray
 // release served here (26.11.9) and NEWER than the NekoGo app tag,
 // so the row can only report an update by reading the right repo. The
 // nekogo row keeps following the app repo, which is the point of the
@@ -216,7 +217,7 @@ func TestCheckXrayResolvesTheUpstreamRelease(t *testing.T) {
 		t.Fatalf("Current = %q, want the installed banner", xr.Current)
 	}
 	if xr.Latest != "v26.11.9" {
-		t.Fatalf("Latest = %q, want the XTLS tag; %q is the NekoGo app tag", xr.Latest, appTag)
+		t.Fatalf("Latest = %q, want the patterniha fork tag; %q is the NekoGo app tag", xr.Latest, appTag)
 	}
 	if !xr.UpdateAvail {
 		t.Fatalf("row = %+v, want UpdateAvail=true (25.9.11 is older than 26.11.9)", *xr)
@@ -292,7 +293,7 @@ func TestUpdateXrayRollbackKeepsPrevious(t *testing.T) {
 		t.Skip("no Xray Windows asset for " + runtime.GOARCH)
 	}
 	// Real probe (no stub): junk bytes cannot execute, so verify fails.
-	// No digest published: XTLS ships .dgst files, and the installer
+	// No digest published: the fork ships .dgst sidecars, and the installer
 	// must still run on the bytes it got.
 	srv := fakeXrayServer(t,
 		fakeRelease{tag: "v26.11.9", assets: map[string][]byte{
@@ -380,7 +381,7 @@ func TestUpdateXrayRefusesAnotherRowsBinary(t *testing.T) {
 }
 
 // TestUpdateXrayFromZip — updating xray downloads the Xray Windows
-// archive from XTLS/Xray-core and installs its xray.exe at the resolved
+// archive from patterniha/Xray-core and installs its xray.exe at the resolved
 // path (the XrayPath override, updated in place). The app's own release
 // carries nekogo.exe instead and must never supply the core binary.
 func TestUpdateXrayFromZip(t *testing.T) {

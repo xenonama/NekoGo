@@ -465,18 +465,47 @@ func TestGetSystemProxyStateReportsOwnership(t *testing.T) {
 	}
 }
 
-// TestEnableSystemProxyGUINeedsCore — the manual toggle is a live
-// control: with no core running there is no port to point the OS at, so
-// it must refuse rather than return nil and let the tile claim "On".
-func TestEnableSystemProxyGUINeedsCore(t *testing.T) {
+// TestEnableSystemProxyGUIOfflineUsesConfiguredPort – the manual toggle
+// works regardless of connection state: with no core running it points
+// the OS proxy at the configured mixed port and remembers SystemProxy=true
+// so the next Connect keeps it on.
+func TestEnableSystemProxyGUIOfflineUsesConfiguredPort(t *testing.T) {
 	s := DefaultSettings()
 	s.SystemProxy = false
+	s.MixedPort = 2288
 	app, _ := testProxyApp(t, s, CoreSingBox)
-	app.sysProxyHook = func(bool) error { return nil }
-	if err := app.EnableSystemProxyGUI(); err == nil {
-		t.Fatal("EnableSystemProxyGUI with no core = nil, want an error")
+	var enables, disables int
+	app.sysProxyHook = func(enable bool) error {
+		if enable {
+			enables++
+		} else {
+			disables++
+		}
+		return nil
 	}
-	if app.store.GetSettings().SystemProxy {
+	if err := app.EnableSystemProxyGUI(); err != nil {
+		t.Fatalf("EnableSystemProxyGUI with no core = %v, want nil (configured mixed port)", err)
+	}
+	if enables != 1 || disables != 0 {
+		t.Fatalf("proxy hook calls = enables %d / disables %d, want 1/0", enables, disables)
+	}
+	if !app.store.GetSettings().SystemProxy {
+		t.Fatal("enabled proxy did not persist SystemProxy=true")
+	}
+
+	// A zero MixedPort is not a usable port: refuse rather than point the
+	// OS proxy at "127.0.0.1:0". SaveSettings validates MixedPort, so
+	// force the in-memory copy.
+	badApp, _ := testProxyApp(t, DefaultSettings(), CoreSingBox)
+	badApp.store.mu.Lock()
+	badApp.store.settings.MixedPort = 0
+	badApp.store.settings.SystemProxy = false
+	badApp.store.mu.Unlock()
+	badApp.sysProxyHook = func(bool) error { return nil }
+	if err := badApp.EnableSystemProxyGUI(); err == nil {
+		t.Fatal("EnableSystemProxyGUI with zero mixed port = nil, want an error")
+	}
+	if badApp.store.GetSettings().SystemProxy {
 		t.Fatal("refused enable still persisted SystemProxy=true")
 	}
 }

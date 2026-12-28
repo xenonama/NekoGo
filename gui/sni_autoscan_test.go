@@ -343,8 +343,22 @@ func TestConnectAutoScanEnabledSelectsBestAndRefreshesSnapshot(t *testing.T) {
 	app.coreStarter = func(p *Profile, got Settings) error {
 		started = true
 		startedSettings = got
+		// Mimic SpoofManager.Start publishing the resolved target the
+		// core was started with.
+		app.spoofMgr.mu.Lock()
+		app.spoofMgr.running = true
+		app.spoofMgr.endpointIP = got.SNISelectedIP
+		app.spoofMgr.endpointSNI = got.SNISelectedSNI
+		app.spoofMgr.mu.Unlock()
 		return nil
 	}
+	t.Cleanup(func() {
+		app.spoofMgr.mu.Lock()
+		app.spoofMgr.running = false
+		app.spoofMgr.endpointIP = ""
+		app.spoofMgr.endpointSNI = ""
+		app.spoofMgr.mu.Unlock()
+	})
 	if err := app.Connect(prof.ID); err != nil {
 		t.Fatalf("Connect: %v", err)
 	}
@@ -387,11 +401,17 @@ func TestConnectAutoScanEnabledSelectsBestAndRefreshesSnapshot(t *testing.T) {
 	}
 	found := false
 	spoofSource := false
+	connectedFound := false
+	connectedInfo := false
 	app.logMu.RLock()
 	for _, e := range app.logBuf {
 		if strings.Contains(e.Message, "SNI auto-scan selected 127.0.0.1 / example.com") {
 			found = true
 			spoofSource = e.Source == "spoof"
+		}
+		if e.Message == "SNI spoofing connected with sni: example.com ip: 127.0.0.1" {
+			connectedFound = true
+			connectedInfo = e.Source == "spoof" && e.Level == "info"
 		}
 	}
 	app.logMu.RUnlock()
@@ -400,6 +420,12 @@ func TestConnectAutoScanEnabledSelectsBestAndRefreshesSnapshot(t *testing.T) {
 	}
 	if !spoofSource {
 		t.Fatal("auto-scan selection log is not on the spoof source the SNI tab Logs shows")
+	}
+	if !connectedFound {
+		t.Fatal("connect log has no colored SNI spoofing connected line with the selected sni/ip")
+	}
+	if !connectedInfo {
+		t.Fatal("SNI spoofing connected line is not an info log on the spoof source")
 	}
 }
 
@@ -677,6 +703,9 @@ func TestConnectAutoScanDisabledLeavesPinsAndStampsAlone(t *testing.T) {
 }
 
 func TestConnectAutoScanFailureKeepsPinsAndContinues(t *testing.T) {
+	// Keep the cross-pool fallback pool empty so this test focuses on the
+	// checked-pool failure path and exact probe counts.
+	withPrebuiltOverrides(t, []string{}, []string{})
 	// Reserve then release a port so every probe is refused immediately.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -727,6 +756,102 @@ func TestConnectAutoScanFailureKeepsPinsAndContinues(t *testing.T) {
 	}
 	if len(hist) != 1 || hist[0].Trigger != "connect" || hist[0].OK || hist[0].Probed != 1 || hist[0].Passed != 0 {
 		t.Fatalf("failed-scan history = %+v, want one failed connect run 0/1", hist)
+	}
+}
+
+// When every checked IP/SNI pair fails, the connect-time scan widens to
+// the cross-pool fallback (checked + pre-built pools), pins the passing
+// fallback pair and leaves the user's checked lists untouched.
+func TestConnectAutoScanFallsBackToPrebuiltPool(t *testing.T) {
+	withLocalTLSManyNames(t, []string{"good.example.com"})
+	withPrebuiltOverrides(t, []string{"127.0.0.1"}, []string{"good.example.com"})
+	if runtime.GOOS == "windows" {
+		withElevated(t, true)
+	}
+
+	s := DefaultSettings()
+	s.SystemProxy = false
+	s.SNIAutoScanOnConnect = true
+	s.SNIIPs = []SNIIP{{IP: "127.0.0.2", Source: "checked-dead-ip"}}
+	s.SNISNIs = []SNISNI{{Host: "bad.example.com", Source: "checked-dead-sni"}}
+	s.SNISelectedIP = "127.0.0.2"
+	s.SNISelectedSNI = "bad.example.com"
+
+	store, prof := newAutoScanStore(t, s)
+	app := NewApp(store, make(chan LogEntry, 128))
+	var got Settings
+	started := false
+	app.coreStarter = func(p *Profile, g Settings) error { started = true; got = g; return nil }
+	if err := app.Connect(prof.ID); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	if !started {
+		t.Fatal("core starter was not called after fallback auto-scan")
+	}
+	if got.SNISelectedIP != "127.0.0.1" || got.SNISelectedSNI != "good.example.com" {
+		t.Fatalf("connect pins = %q / %q, want fallback-selected 127.0.0.1 / good.example.com",
+			got.SNISelectedIP, got.SNISelectedSNI)
+	}
+	stored := store.GetSettings()
+	if len(stored.SNIIPs) != 1 || len(stored.SNISNIs) != 1 {
+		t.Fatalf("fallback changed checked list sizes: %d IPs / %d SNIs", len(stored.SNIIPs), len(stored.SNISNIs))
+	}
+	if stored.SNIIPs[0].IP != "127.0.0.2" || stored.SNISNIs[0].Host != "bad.example.com" {
+		t.Fatalf("fallback rewrote checked lists: %+v %+v", stored.SNIIPs, stored.SNISNIs)
+	}
+	if stored.SNIIPs[0].LastOK || stored.SNISNIs[0].LastOK {
+		t.Fatalf("failed checked rows stamped OK: %+v %+v", stored.SNIIPs[0], stored.SNISNIs[0])
+	}
+	if stored.SNISelectedIP != "127.0.0.1" || stored.SNISelectedSNI != "good.example.com" {
+		t.Fatalf("persisted pins = %q / %q, want fallback pin", stored.SNISelectedIP, stored.SNISelectedSNI)
+	}
+	hist, err := app.SNIAutoScanHistory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hist) != 1 || hist[0].Trigger != "connect" || !hist[0].OK ||
+		hist[0].IP != "127.0.0.1" || hist[0].SNI != "good.example.com" ||
+		hist[0].Passed < 1 || hist[0].Probed <= hist[0].Passed {
+		t.Fatalf("fallback history = %+v, want ok connect run selecting 127.0.0.1/good.example.com", hist)
+	}
+	foundWiden := false
+	app.logMu.RLock()
+	for _, e := range app.logBuf {
+		if e.Source == "spoof" && strings.Contains(e.Message, "across checked and pre-built pools") {
+			foundWiden = true
+		}
+	}
+	app.logMu.RUnlock()
+	if !foundWiden {
+		t.Fatal("fallback log did not report widening across checked and pre-built pools")
+	}
+}
+
+func TestAutoScanRetryableFailures(t *testing.T) {
+	for _, kind := range []string{"timeout", "reset", "network"} {
+		if !autoScanRetryableErrorKind(kind) {
+			t.Errorf("error kind %q should be retryable", kind)
+		}
+	}
+	for _, kind := range []string{"", "refused", "cert", "alert", "record-header", "dns"} {
+		if autoScanRetryableErrorKind(kind) {
+			t.Errorf("error kind %q should not be retryable", kind)
+		}
+	}
+	results := []autoScanPairResult{
+		{Result: SNIPairResult{IP: "192.0.2.1", SNI: "a.example.com", OK: false, ErrorKind: "timeout"}, ipOrder: 0, sniOrder: 0},
+		{Result: SNIPairResult{IP: "192.0.2.2", SNI: "b.example.com", OK: false, ErrorKind: "cert"}, ipOrder: 1, sniOrder: 1},
+		{Result: SNIPairResult{IP: "192.0.2.3", SNI: "c.example.com", OK: true}, ipOrder: 2, sniOrder: 2},
+		{Result: SNIPairResult{IP: "192.0.2.1", SNI: "a.example.com", OK: false, ErrorKind: "timeout"}, ipOrder: 0, sniOrder: 0},
+		{Result: SNIPairResult{IP: "192.0.2.4", SNI: "d.example.com", OK: false, ErrorKind: "reset"}, ipOrder: 3, sniOrder: 3},
+	}
+	retry := retryableAutoScanPairs(results)
+	if len(retry) != 2 || retry[0].IP != "192.0.2.1" || retry[0].SNI != "a.example.com" ||
+		retry[1].IP != "192.0.2.4" || retry[1].SNI != "d.example.com" {
+		t.Fatalf("retryable pairs = %+v, want deduped timeout/reset failures", retry)
+	}
+	if retry[1].ipOrder != 3 || retry[1].sniOrder != 3 {
+		t.Fatalf("retry kept wrong candidate order: %+v", retry[1])
 	}
 }
 

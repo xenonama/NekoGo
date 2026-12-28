@@ -1,7 +1,6 @@
 <!-- Modal endpoint picker backed by the shared Cloudflare TLS scanner.
-     Used by the WireGuard generator ("Scan ▾"), SNI Spoofing and the
-     WireGuard profile fields so every surface picks from the same
-     ranked, persisted list. -->
+     Used by SNI Spoofing and the WireGuard profile fields so both
+     surfaces pick from the same ranked, persisted list. -->
 <template>
   <div v-if="show" class="nb-modal-overlay cfp-overlay" @click.self="emit('close')">
     <div class="nb-modal cfp-modal" role="dialog" aria-modal="true" aria-label="Cloudflare endpoint scanner">

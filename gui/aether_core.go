@@ -8,8 +8,11 @@ package main
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 )
 
 // aetherSettingValue reads a setting value as an option value of the
@@ -235,6 +238,486 @@ func buildAetherArguments(p *Profile, port int) []string {
 		args = append(args, psiphonBundledArgs(cfg.PsiphonBundledList)...)
 	}
 	return args
+}
+
+// aetherConnectSnapshot is what the engine itself reported on its way to
+// readiness: the listener it bound, the endpoint(s) it actually selected
+// and the settings it logged as effective. Empty fields mean the engine
+// said nothing (a fake or quiet run), so the summary falls back to the
+// command line and the core's own defaults.
+type aetherConnectSnapshot struct {
+	Bind     string
+	Endpoint string
+	Inner    string
+	SNI      string
+	Scan     string
+	Obf      string
+	IP       string
+}
+
+// aetherConnectFacts collects those facts line by line from the engine's
+// stdout/stderr. One instance belongs to one spawn, so an older child
+// still draining its pipe cannot write into the newer run's summary.
+type aetherConnectFacts struct {
+	mu  sync.Mutex
+	cur aetherConnectSnapshot
+}
+
+var (
+	aetherConnectBindRe         = regexp.MustCompile(`socks5 server listening on (\S+)`)
+	aetherConnectMasqueRe       = regexp.MustCompile(`selected MASQUE gateway (\S+)`)
+	aetherConnectWGRe           = regexp.MustCompile(`selected WireGuard endpoint (\S+)`)
+	aetherConnectForcedRe       = regexp.MustCompile(`using forced peer (\S+)`)
+	aetherConnectEdgeRe         = regexp.MustCompile(`using cloudflare edge (\S+)(?: \(outer\) and (\S+) \(inner\))?`)
+	aetherConnectMimRe          = regexp.MustCompile(`masque-in-masque ready: (\S+) \(outer\) and (\S+) \(inner\)`)
+	aetherConnectGoolRe         = regexp.MustCompile(`gool ready: masque (\S+) carries wireguard (\S+)`)
+	aetherConnectGoolRememberRe = regexp.MustCompile(`gool remembers (\S+) as its wireguard endpoint`)
+	aetherConnectInnerRe        = regexp.MustCompile(`inner endpoint (\S+) tunneled through outer warp via (\S+)`)
+	aetherConnectAssignedRe     = regexp.MustCompile(`(?:the )?assigned endpoint (\S+) works`)
+	aetherConnectCachedGwRe     = regexp.MustCompile(`cached gateway (\S+) still works`)
+	aetherConnectCachedEpRe     = regexp.MustCompile(`cached endpoint (\S+) still works`)
+	aetherConnectBestRe         = regexp.MustCompile(`best gateway (\S+) rtt=`)
+	aetherConnectScanRe         = regexp.MustCompile(`\[\*\] (?:wireguard )?scan mode=(\S+) ip=(\S+)`)
+	aetherConnectScanSNIRe      = regexp.MustCompile(`\bsni=(\S+)`)
+	aetherConnectObfRe          = regexp.MustCompile(`\[\+\] (?:obfuscation profile|aethernoize primary profile|aethernoize profile): (\S+)`)
+)
+
+// aetherConnectEndpointToken validates an endpoint token printed by the
+// core and returns its canonical form, empty when it is not host:port.
+func aetherConnectEndpointToken(raw string) string {
+	raw = strings.TrimRight(strings.TrimSpace(raw), ".,;)")
+	ep, ok := aetherEndpointParse(raw)
+	if !ok {
+		return ""
+	}
+	return aetherEndpointString(ep)
+}
+
+func (f *aetherConnectFacts) observe(line string) {
+	if f == nil || line == "" {
+		return
+	}
+	var bind, endpoint, inner, sni, scan, obf, ip string
+	if m := aetherConnectBindRe.FindStringSubmatch(line); m != nil {
+		bind = aetherConnectEndpointToken(m[1])
+	}
+	if m := aetherConnectMasqueRe.FindStringSubmatch(line); m != nil {
+		endpoint = aetherConnectEndpointToken(m[1])
+	}
+	if m := aetherConnectWGRe.FindStringSubmatch(line); m != nil {
+		endpoint = aetherConnectEndpointToken(m[1])
+	}
+	if m := aetherConnectForcedRe.FindStringSubmatch(line); m != nil {
+		endpoint = aetherConnectEndpointToken(m[1])
+	}
+	if m := aetherConnectEdgeRe.FindStringSubmatch(line); m != nil {
+		endpoint = aetherConnectEndpointToken(m[1])
+		if len(m) > 2 && m[2] != "" {
+			inner = aetherConnectEndpointToken(m[2])
+		}
+	}
+	if m := aetherConnectMimRe.FindStringSubmatch(line); m != nil {
+		endpoint = aetherConnectEndpointToken(m[1])
+		inner = aetherConnectEndpointToken(m[2])
+	}
+	if m := aetherConnectGoolRe.FindStringSubmatch(line); m != nil {
+		endpoint = aetherConnectEndpointToken(m[1])
+		inner = aetherConnectEndpointToken(m[2])
+	}
+	if m := aetherConnectGoolRememberRe.FindStringSubmatch(line); m != nil {
+		inner = aetherConnectEndpointToken(m[1])
+	}
+	if m := aetherConnectInnerRe.FindStringSubmatch(line); m != nil {
+		inner = aetherConnectEndpointToken(m[1])
+		endpoint = aetherConnectEndpointToken(m[2])
+	}
+	if m := aetherConnectAssignedRe.FindStringSubmatch(line); m != nil {
+		endpoint = aetherConnectEndpointToken(m[1])
+	}
+	if m := aetherConnectCachedGwRe.FindStringSubmatch(line); m != nil {
+		endpoint = aetherConnectEndpointToken(m[1])
+	}
+	if m := aetherConnectCachedEpRe.FindStringSubmatch(line); m != nil {
+		endpoint = aetherConnectEndpointToken(m[1])
+	}
+	if m := aetherConnectBestRe.FindStringSubmatch(line); m != nil {
+		endpoint = aetherConnectEndpointToken(m[1])
+	}
+	if m := aetherConnectScanRe.FindStringSubmatch(line); m != nil {
+		scan = aetherConnectScanWord(m[1])
+		ip = aetherConnectIPWord(m[2])
+		if s := aetherConnectScanSNIRe.FindStringSubmatch(line); s != nil {
+			sni = aetherConnectSNIValue(s[1])
+		}
+	}
+	if m := aetherConnectObfRe.FindStringSubmatch(line); m != nil {
+		obf = aetherConnectObfWord(m[1])
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if bind != "" {
+		f.cur.Bind = bind
+	}
+	if endpoint != "" {
+		f.cur.Endpoint = endpoint
+	}
+	if inner != "" {
+		f.cur.Inner = inner
+	}
+	if sni != "" {
+		f.cur.SNI = sni
+	}
+	if scan != "" {
+		f.cur.Scan = scan
+	}
+	if obf != "" {
+		f.cur.Obf = obf
+	}
+	if ip != "" {
+		f.cur.IP = ip
+	}
+}
+
+func (f *aetherConnectFacts) snapshot() aetherConnectSnapshot {
+	if f == nil {
+		return aetherConnectSnapshot{}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.cur
+}
+
+// waitBind gives the pipe reader a moment to deliver the engine's last
+// startup lines after its listener already answers. The core prints its
+// selected endpoint and "socks5 server listening on <addr>" just before
+// serving, so without this the summary could race ahead of them.
+func (f *aetherConnectFacts) waitBind(timeout time.Duration) {
+	if f == nil {
+		return
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		if f.snapshot().Bind != "" || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func aetherConnectScanWord(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "stealth" {
+		return "verified"
+	}
+	return aetherEnumDefault(aetherScanModes, v, "")
+}
+
+func aetherConnectObfWord(v string) string {
+	v = strings.TrimSpace(v)
+	if v == "" || v == "auto" {
+		return ""
+	}
+	return aetherEnumDefault(aetherObfuscations, v, "")
+}
+
+func aetherConnectIPWord(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "v4", "ipv4", "4":
+		return "v4"
+	case "v6", "ipv6", "6":
+		return "v6"
+	case "both", "dual":
+		return "both"
+	}
+	return ""
+}
+
+func aetherConnectSNIValue(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.EqualFold(raw, "auto") {
+		return ""
+	}
+	names, err := aetherMasqueSNINames(raw)
+	if err != nil || len(names) == 0 {
+		return ""
+	}
+	return strings.Join(names, ",")
+}
+
+// aetherConnectProtocol reads the protocol word the core runs from the
+// argv: --protocol or its shortcut flags, last one wins, core default
+// MASQUE.
+func aetherConnectProtocol(args []string) string {
+	proto := "masque"
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--protocol":
+			if i+1 < len(args) {
+				i++
+				proto = aetherEnumDefault([]string{"masque", "wg", "gool", "mim"}, args[i], "masque")
+			}
+		case "--masque":
+			proto = "masque"
+		case "--wg":
+			proto = "wg"
+		case "--gool", "--wiw":
+			proto = "gool"
+		case "--mim", "--masque-in-masque":
+			proto = "mim"
+		}
+	}
+	return proto
+}
+
+func aetherConnectFlag(args []string, flags ...string) bool {
+	for _, a := range args {
+		for _, f := range flags {
+			if a == f {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// aetherConnectClassicGool reports whether a gool run is the older
+// WireGuard-in-WireGuard shape instead of WireGuard over MASQUE.
+func aetherConnectClassicGool(args []string, proto string) bool {
+	if proto != "gool" {
+		return false
+	}
+	return aetherConnectFlag(args, "--gool-classic") ||
+		aetherConnectFlag(args, "--wiw-outer", "--wiw-inner", "--wiw-peers", "--wiw-scan")
+}
+
+// aetherConnectLabel names the running protocol the way the profile UI
+// does, adding /h2 where MASQUE rides HTTP/2.
+func aetherConnectLabel(args []string, proto string) (label string, overMasque bool) {
+	h2 := aetherConnectFlag(args, "--h2", "--http2")
+	switch proto {
+	case "gool":
+		if aetherConnectClassicGool(args, proto) {
+			return "gool", false
+		}
+		if h2 {
+			return "wg-over-masque/h2", true
+		}
+		return "wg-over-masque", true
+	case "mim":
+		if h2 {
+			return "mim/h2", true
+		}
+		return "mim", true
+	case "masque":
+		if h2 {
+			return "masque/h2", true
+		}
+		return "masque", true
+	default:
+		return "wg", false
+	}
+}
+
+func aetherConnectBind(args []string, listen int, captured string) string {
+	bind := ""
+	if v, ok := aetherValueAfter(args, aetherListenerFlagOf(args)); ok {
+		bind = strings.TrimSpace(v)
+	}
+	if bind == "" || (strings.HasSuffix(bind, ":0") && captured != "") {
+		if captured != "" {
+			bind = captured
+		}
+	}
+	if (bind == "" || strings.HasSuffix(bind, ":0")) && listen > 0 {
+		bind = fmt.Sprintf("%s:%d", aetherLoopback, listen)
+	}
+	if bind == "" {
+		return "-"
+	}
+	return bind
+}
+
+func aetherConnectPeerPair(args []string, flag string) (outer, inner string) {
+	v, ok := aetherValueAfter(args, flag)
+	if !ok {
+		return "", ""
+	}
+	parts := strings.SplitN(v, ",", 2)
+	outer = aetherConnectEndpointToken(parts[0])
+	if len(parts) > 1 {
+		inner = aetherConnectEndpointToken(parts[1])
+	}
+	return outer, inner
+}
+
+// aetherConnectFallbackEndpoints reads endpoints the command line pins,
+// used only when the engine has not named one itself (a fake or quiet
+// run). Scan-started runs return empty and the summary reports "-"
+// rather than inventing an endpoint.
+func aetherConnectFallbackEndpoints(args []string, proto string) (outer, inner string) {
+	first := func(names ...string) string {
+		for _, n := range names {
+			if v, ok := aetherValueAfter(args, n); ok {
+				if ep := aetherConnectEndpointToken(v); ep != "" {
+					return ep
+				}
+			}
+		}
+		return ""
+	}
+	switch proto {
+	case "mim":
+		outer, inner = aetherConnectPeerPair(args, "--mim-peers")
+		if outer == "" {
+			outer = first("--mim-outer")
+		}
+		if inner == "" {
+			inner = first("--mim-inner")
+		}
+	case "gool":
+		if aetherConnectClassicGool(args, proto) {
+			outer, inner = aetherConnectPeerPair(args, "--wiw-peers")
+			if outer == "" {
+				outer = first("--wiw-outer", "--wg-peer")
+			}
+			if inner == "" {
+				inner = first("--wiw-inner", "--gool-peer")
+			}
+		} else {
+			outer = first("--peer", "--h2-peer")
+			inner = first("--gool-peer")
+		}
+	case "masque":
+		outer = first("--peer", "--h2-peer")
+	case "wg":
+		outer = first("--peer", "--wg-peer")
+	}
+	return outer, inner
+}
+
+// aetherRunEndpoint returns the canonical outer endpoint an engine run
+// actually dials: what the core reported when it named one, otherwise the
+// endpoint the command line pins. Empty for scan-started runs that named
+// neither. The connect log and the country stamp both read this value so
+// they agree with the process carrying traffic.
+func aetherRunEndpoint(args []string, facts aetherConnectSnapshot) string {
+	if ep := aetherConnectEndpointToken(facts.Endpoint); ep != "" {
+		return ep
+	}
+	outer, _ := aetherConnectFallbackEndpoints(args, aetherConnectProtocol(args))
+	return outer
+}
+
+// aetherConnectSummary renders the one-line report of an engine run made
+// from an Aether profile: the bind endpoint the app dials, the remote
+// endpoint(s) the engine actually selected, the protocol it runs and the
+// effective MASQUE SNI, scan mode, obfuscation and IP version.
+//
+// Values come from the engine's own output when it named them, otherwise
+// from the argv handed to the core and the core's real defaults (not the
+// UI's "auto" placeholder). The line can therefore never disagree with
+// the process that is serving traffic.
+func aetherConnectSummary(args []string, listen int, facts aetherConnectSnapshot) string {
+	proto := aetherConnectProtocol(args)
+	label, overMasque := aetherConnectLabel(args, proto)
+	bind := aetherConnectBind(args, listen, facts.Bind)
+
+	_, fbInner := aetherConnectFallbackEndpoints(args, proto)
+	outer := aetherRunEndpoint(args, facts)
+	if outer == "" {
+		outer = "-"
+	}
+	path := bind + " -> " + outer
+	if proto == "gool" || proto == "mim" {
+		inner := facts.Inner
+		if inner == "" {
+			inner = fbInner
+		}
+		if inner == "" {
+			inner = "-"
+		}
+		path += " -> " + inner
+	}
+
+	sni := "-"
+	if overMasque {
+		sni = aetherConnectSNIValue(facts.SNI)
+		if sni == "" {
+			if raw, ok := aetherValueAfter(args, "--masque-sni"); ok {
+				sni = aetherConnectSNIValue(raw)
+			}
+		}
+		if sni == "" {
+			sni = aetherMasqueSNI
+		}
+	}
+
+	scan := aetherConnectScanWord(facts.Scan)
+	if scan == "" {
+		scan = "balanced"
+		for i := 0; i < len(args); i++ {
+			switch args[i] {
+			case "--scan":
+				if i+1 < len(args) {
+					i++
+					if v := aetherConnectScanWord(args[i]); v != "" {
+						scan = v
+					}
+				}
+			case "--turbo":
+				scan = "turbo"
+			case "--balanced":
+				scan = "balanced"
+			case "--thorough":
+				scan = "thorough"
+			case "--verified", "--stealth":
+				scan = "verified"
+			case "--ironclad":
+				scan = "ironclad"
+			}
+		}
+	}
+
+	obf := aetherConnectObfWord(facts.Obf)
+	if obf == "" {
+		if raw, ok := aetherValueAfter(args, "--noize"); ok {
+			obf = aetherConnectObfWord(raw)
+		}
+	}
+	if obf == "" {
+		if proto == "masque" || proto == "mim" {
+			obf = "firewall"
+		} else {
+			obf = "balanced"
+		}
+	}
+
+	ip := aetherConnectIPWord(facts.IP)
+	if ip == "" {
+		for i := 0; i < len(args); i++ {
+			switch args[i] {
+			case "--ip":
+				if i+1 < len(args) {
+					i++
+					if v := aetherConnectIPWord(args[i]); v != "" {
+						ip = v
+					}
+				}
+			case "-4":
+				ip = "v4"
+			case "-6":
+				ip = "v6"
+			case "--dual":
+				ip = "both"
+			}
+		}
+		if ip == "" {
+			ip = "v4"
+		}
+	}
+
+	return fmt.Sprintf("%s (%s) sni=%s scan=%s obf=%s ip=%s", path, label, sni, scan, obf, ip)
 }
 
 // psiphonOptionArgs renders the Psiphon shape flags both Psiphon paths

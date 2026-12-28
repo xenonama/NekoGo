@@ -1,7 +1,6 @@
 package main
 
 import (
-	"crypto/ecdh"
 	"encoding/base64"
 	"fmt"
 	"net"
@@ -17,8 +16,10 @@ import (
 // interface knobs live in the typed WireGuard fields on Profile. Each
 // core builder maps those fields to its own WireGuard schema:
 //
-//   sing-box outbound: type=wireguard, server, server_port, local_address,
-//     private_key, peer_public_key, reserved, mtu
+//   sing-box endpoint: type=wireguard, address (local CIDRs), private_key,
+//     mtu, peers[{address, port, public_key, allowed_ips,
+//     persistent_keepalive_interval, reserved}] (sing-box 1.13+ removed
+//     the legacy wireguard outbound schema)
 //   Xray outbound: protocol=wireguard, settings.secretKey, settings.address,
 //     settings.peers[{publicKey, endpoint, keepAlive, allowedIPs}],
 //     settings.mtu, settings.reserved
@@ -67,27 +68,6 @@ func decodeWireGuardKey(label, raw string) ([]byte, error) {
 		return nil, fmt.Errorf("%s must decode to 32 bytes (got %d)", label, len(b))
 	}
 	return b, nil
-}
-
-// wireGuardPublicKey derives the base64 public key for a base64 private
-// key (X25519 against the Curve25519 basepoint). Used by the generator's
-// readonly Public Key field and GenWgKeyPair consumers.
-func wireGuardPublicKey(privateKey string) (string, error) {
-	raw, err := decodeWireGuardKey("privateKey", privateKey)
-	if err != nil {
-		return "", err
-	}
-	priv, err := ecdh.X25519().NewPrivateKey(raw)
-	if err != nil {
-		return "", fmt.Errorf("invalid WireGuard private key: %w", err)
-	}
-	return base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()), nil
-}
-
-// DeriveWgPublicKey derives a WireGuard public key from a private key
-// without contacting any core (works offline and with every engine).
-func (a *App) DeriveWgPublicKey(privateKey string) (string, error) {
-	return wireGuardPublicKey(privateKey)
 }
 
 // parseWireGuardAddresses validates and canonicalizes the local address
@@ -248,4 +228,36 @@ func effectiveWireGuard(p *Profile) (wireGuardConfig, error) {
 // wireGuardEndpoint renders the peer endpoint safely for IPv4 and IPv6.
 func wireGuardEndpoint(address string, port int) string {
 	return net.JoinHostPort(strings.Trim(address, "[]"), strconv.Itoa(port))
+}
+
+// singBoxWireGuardEndpoint maps a native WireGuard profile to the sing-box
+// endpoint schema. Current sing-box (1.13+) and nekogo_core both reject the
+// legacy outbound fields (local_address, peer_public_key, ...), so the
+// profile must render as a top-level endpoint; its tag still routes like
+// an outbound ("proxy").
+func singBoxWireGuardEndpoint(p *Profile) (map[string]any, error) {
+	wg, err := effectiveWireGuard(p)
+	if err != nil {
+		return nil, err
+	}
+	peer := map[string]any{
+		"address":     strings.Trim(strings.TrimSpace(p.Address), "[]"),
+		"port":        p.Port,
+		"public_key":  wg.PeerPublicKey,
+		"allowed_ips": []string{"0.0.0.0/0", "::/0"},
+	}
+	if wg.Keepalive > 0 {
+		peer["persistent_keepalive_interval"] = wg.Keepalive
+	}
+	if len(wg.Reserved) > 0 {
+		peer["reserved"] = wg.Reserved
+	}
+	return map[string]any{
+		"type":        "wireguard",
+		"tag":         "proxy",
+		"address":     wg.Addresses,
+		"private_key": wg.PrivateKey,
+		"mtu":         wg.MTU,
+		"peers":       []any{peer},
+	}, nil
 }

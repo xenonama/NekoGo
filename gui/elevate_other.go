@@ -21,3 +21,6 @@ var guiElevated = func() (bool, error) {
 
 // elevateExiter off Windows: same contract as the Windows one.
 var elevateExiter = func(code int) {}
+
+// autoElevateAtStartup off Windows: there is no UAC elevation to request.
+func autoElevateAtStartup(args []string) bool { return false }

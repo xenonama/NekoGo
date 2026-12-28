@@ -1,8 +1,7 @@
 <!-- Shared Cloudflare TLS scanner: probes the official IPv4/IPv6 ranges
      with real TLS handshakes (never ICMP), discards failures, ranks the
-     passing endpoints by latency and persists them in Settings so the
-     WireGuard generator, SNI spoofing and profile editors reuse the same
-     list. -->
+     passing endpoints by latency and persists them in Settings so
+     SNI spoofing and profile editors reuse the same list. -->
 <template>
   <div class="cf-scan" :class="{ 'cf-scan--compact': compact }">
     <div class="stg-head">

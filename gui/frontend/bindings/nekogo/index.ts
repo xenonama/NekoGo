@@ -64,6 +64,5 @@ export {
     TorBridgeRefreshResult,
     TorBridgeSourceResult,
     URLTestResult,
-    UpdatableComponent,
-    WgKeyPair
+    UpdatableComponent
 } from "./models.js";

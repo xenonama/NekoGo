@@ -2,9 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/ecdh"
-	"crypto/rand"
-	"encoding/base64"
 	"fmt"
 	"net"
 	"strings"
@@ -16,17 +13,17 @@ import (
 // Advanced Mode Phase D: system tools (Console -> System sub-tab).
 //
 // Wired RPCs: EnableSystemProxy, DisableSystemProxy, SetSystemDNS,
-// IsPrivileged, IsSupported, GenWgKeyPair, CacheHTTP — all previously
-// without GUI callers. Same transport rule as Phase C (nettools.go):
-// dedicated throwaway transports per call, never the shared client.
-// These are all quick ops, so the default 30s socket conf suffices.
+// IsPrivileged, IsSupported, CacheHTTP — all previously without GUI
+// callers. Same transport rule as Phase C (nettools.go): dedicated
+// throwaway transports per call, never the shared client. These are all
+// quick ops, so the default 30s socket conf suffices.
 //
 // xray/mihomo gaps: upstream Xray-core has no system-proxy/DNS/cache
 // RPCs and mihomo exposes only its Clash REST controller. Those three
 // legs return a clear "sing-box only" error and the UI disables their
-// controls on both. IsPrivileged, IsSupported and GenWgKeyPair have local
-// client-side legs (documented below), so they work with any core — and
-// even with no core running.
+// controls on both. IsPrivileged and IsSupported have local client-side
+// legs (documented below), so they work with any core — and even with no
+// core running.
 
 // errSingBoxOnly is returned for legs that need the nekogo_core RPCs.
 var errSingBoxOnly = fmt.Errorf("only available with the sing-box core")
@@ -182,25 +179,6 @@ func (m *SingBoxManager) IsSupported(kind string) (bool, error) {
 	return resp.GetOk(), nil
 }
 
-// GenWgKeyPair generates a WireGuard keypair server-side.
-func (m *SingBoxManager) GenWgKeyPair() (*WgKeyPair, error) {
-	client, done, err := m.sbTestDial(false)
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	resp, err := client.GenWgKeyPair(ctx, &gen.EmptyReq{})
-	if err != nil {
-		return nil, err
-	}
-	if resp.GetError() != "" {
-		return nil, fmt.Errorf("%s", resp.GetError())
-	}
-	return &WgKeyPair{PrivateKey: resp.GetPrivateKey(), PublicKey: resp.GetPublicKey()}, nil
-}
-
 // CacheHTTP fetches url into the core's ruleset cache, returning the
 // local path. use_default_outbound=false routes the fetch THROUGH the
 // active core proxy (note: the server log labels this flag the other
@@ -233,28 +211,6 @@ func (m *SingBoxManager) CacheHTTP(url string) (string, error) {
 // --- local client-side legs (either core, or none) ---
 // isGuiElevated is platform-specific: systools_windows.go on Windows
 // (process token check), systools_other.go elsewhere (always false).
-
-// genWgKeyPairLocal generates a WireGuard keypair without any core:
-// 32 random bytes with WG clamping, base64; public is X25519 against
-// the basepoint. This mirrors the server's wg.GeneratePrivateKey
-// semantics using only the standard library (no new module deps).
-func genWgKeyPairLocal() (*WgKeyPair, error) {
-	var sk [32]byte
-	if _, err := rand.Read(sk[:]); err != nil {
-		return nil, fmt.Errorf("random key: %w", err)
-	}
-	sk[0] &= 248
-	sk[31] &= 127
-	sk[31] |= 64
-	priv, err := ecdh.X25519().NewPrivateKey(sk[:])
-	if err != nil {
-		return nil, fmt.Errorf("curve key: %w", err)
-	}
-	return &WgKeyPair{
-		PrivateKey: base64.StdEncoding.EncodeToString(sk[:]),
-		PublicKey:  base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()),
-	}, nil
-}
 
 // isSupportedLocal mirrors the server's IsSupported logic
 // (core/server/server.go): only "naive" is a real check, and
@@ -343,19 +299,6 @@ func (m *CoreManager) IsSupported(kind string) (bool, error) {
 		return m.singboxMgr.IsSupported(kind)
 	}
 	return isSupportedLocal(kind), nil
-}
-
-// GenWgKeyPair generates a WireGuard pair: server-side when sing-box
-// is active, otherwise locally (identical semantics).
-func (m *CoreManager) GenWgKeyPair() (*WgKeyPair, error) {
-	core, running, err := m.sysTarget()
-	if err != nil {
-		return nil, err
-	}
-	if running && !noCoreRPCs(core) {
-		return m.singboxMgr.GenWgKeyPair()
-	}
-	return genWgKeyPairLocal()
 }
 
 // CacheHTTP fetches url into the core ruleset cache. Sing-box only.

@@ -545,10 +545,8 @@ func TestSpoofXrayConfigPreviewUsesXrayTransport(t *testing.T) {
 		Outbounds []struct {
 			Protocol string `json:"protocol"`
 			Settings struct {
-				VNext []struct {
-					Address string `json:"address"`
-					Port    int    `json:"port"`
-				} `json:"vnext"`
+				Address string `json:"address"`
+				Port    int    `json:"port"`
 			} `json:"settings"`
 		} `json:"outbounds"`
 	}
@@ -559,8 +557,8 @@ func TestSpoofXrayConfigPreviewUsesXrayTransport(t *testing.T) {
 		if out.Protocol != "vless" {
 			continue
 		}
-		if len(out.Settings.VNext) != 1 || out.Settings.VNext[0].Address != "127.0.0.1" || out.Settings.VNext[0].Port != spoofPort {
-			t.Fatalf("spoof outbound = %+v, want the local spoof front", out.Settings.VNext)
+		if out.Settings.Address != "127.0.0.1" || out.Settings.Port != spoofPort {
+			t.Fatalf("spoof outbound = %+v, want the local spoof front", out.Settings)
 		}
 		return
 	}
@@ -578,5 +576,74 @@ func TestCoreEngineSelectorOffersFourChoices(t *testing.T) {
 		if !strings.Contains(src, option) {
 			t.Errorf("Core Engine selector is missing %s", option)
 		}
+	}
+}
+
+// TestConnectCoreLabelNamesActualEngines: CoreType.String() calls both
+// sing-box binaries "sing-box", so the Connect log said "via sing-box"
+// even when Settings.CoreEngine was custom (NekoGo Core) - most visibly
+// on Aether profiles, where the engine runs next to a transport core.
+// The label must name the binary the core preference selects, and both
+// legs of an Aether connect.
+func TestConnectCoreLabelNamesActualEngines(t *testing.T) {
+	cases := []struct {
+		name    string
+		profile Profile
+		engine  string
+		tweak   func(*Settings)
+		want    string
+	}{
+		{"plain custom", Profile{Protocol: "vless"}, "custom", nil, "NekoGo Core"},
+		{"plain upstream", Profile{Protocol: "vless"}, "upstream", nil, "upstream sing-box"},
+		{"plain xray", Profile{Protocol: "vless"}, "xray", nil, "xray"},
+		{"plain mihomo", Profile{Protocol: "vless"}, "mihomo", nil, "mihomo"},
+		{"aether custom", Profile{Protocol: "aether"}, "custom", nil, "aether + NekoGo Core"},
+		{"aether upstream", Profile{Protocol: "aether"}, "upstream", nil, "aether + upstream sing-box"},
+		{"aether xray", Profile{Protocol: "aether"}, "xray", nil, "aether + xray"},
+		{"aether mihomo", Profile{Protocol: "aether"}, "mihomo", nil, "aether + mihomo"},
+		{"aether with spoof core still runs aether", Profile{Core: CoreSpoof, Protocol: "aether"}, "custom", nil, "aether + NekoGo Core"},
+		{"spoof custom", Profile{Core: CoreSpoof, Protocol: "trojan"}, "custom", nil, "SNI spoof + NekoGo Core"},
+		{"spoof upstream", Profile{Core: CoreSpoof, Protocol: "trojan"}, "upstream", nil, "SNI spoof + upstream sing-box"},
+		{"spoof xray setting", Profile{Core: CoreSpoof, Protocol: "trojan"}, "custom", func(s *Settings) { s.SpoofXray = true }, "SNI spoof + xray"},
+		{"spoof tor chain custom", Profile{Core: CoreSpoof, Protocol: "trojan"}, "custom", func(s *Settings) { s.SpoofTor = true }, "SNI spoof + tor + NekoGo Core"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := DefaultSettings()
+			s.SpoofEnabled = nil
+			s.CoreEngine = tc.engine
+			if tc.tweak != nil {
+				tc.tweak(&s)
+			}
+			p := tc.profile
+			if p.ID == "" {
+				p.ID = "c1"
+				p.Name = "c1"
+			}
+			if p.Address == "" {
+				p.Address = "example.com"
+				p.Port = 443
+			}
+			choice, err := resolveProfileCore(&p, s)
+			if err != nil {
+				t.Fatalf("resolveProfileCore: %v", err)
+			}
+			if got := connectCoreLabel(choice.Profile, s, choice); got != tc.want {
+				t.Fatalf("connectCoreLabel = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestConnectLogUsesCoreLabel keeps App.Connect wired to the label
+// helper; using p.Core.String() again would report NekoGo Core as
+// plain "sing-box".
+func TestConnectLogUsesCoreLabel(t *testing.T) {
+	src := readGuiFile(t, "app.go")
+	if !strings.Contains(src, `connectCoreLabel(p, settings, choice)`) {
+		t.Error("App.Connect no longer logs the resolved connect core label")
+	}
+	if strings.Contains(src, `fmt.Sprintf("Connect: starting %q via %s", p.Name, p.Core.String())`) {
+		t.Error("App.Connect still labels every sing-box binary as sing-box")
 	}
 }

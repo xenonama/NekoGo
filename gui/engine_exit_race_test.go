@@ -18,6 +18,7 @@ import (
 	"errors"
 	"os/exec"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -105,6 +106,54 @@ func TestEngineFaultRacingANewerStartKeepsTheLiveAetherPort(t *testing.T) {
 	m.mu.Unlock()
 	if !running || id != "p2" {
 		t.Fatalf("the stale fault tore down the newer group: running=%v id=%q", running, id)
+	}
+}
+
+// A Start that lands in the fault window (running already false, sibling
+// teardown not started yet) must tear the dead group down itself before
+// raising the new connection, and throwaway spoof/Aether probes must stay
+// locked out until that teardown is complete. Without that, the Start saw
+// running=false, skipped stopLocked, bumped the epoch so the late
+// teardownFaultedGroup refused, and left the old transport running beside
+// the new group.
+func TestFaultRacingANewerStartTearsDownDeadGroupFirst(t *testing.T) {
+	xr := NewXrayManager("", "", make(chan LogEntry, 32))
+	xr.mu.Lock()
+	xr.running = true
+	xr.mu.Unlock()
+	m := NewCoreManager(NewSingBoxManager("", nil), xr)
+	m.mu.Lock()
+	m.running = true
+	m.activeCore = CoreXray
+	m.activeID = "p1"
+	m.mu.Unlock()
+
+	var startErr, gateErr error
+	m.faultRaceHook = func() {
+		_, gateErr = m.tryHoldThrowawayEngine()
+		// The new connect fails immediately in core resolution (bad raw
+		// outbound JSON) after it has disposed of the dead group.
+		startErr = m.Start(&Profile{ID: "p2", Name: "p2", Core: CoreSingBox,
+			Protocol: "vless", RawOutbound: "{not-json}"}, DefaultSettings())
+	}
+	defer func() { m.faultRaceHook = nil }()
+
+	m.handleEngineExit(newEngineExit("xray", nil, errors.New("engine died"), time.Now().Add(-time.Minute), nil))
+
+	if !errors.Is(gateErr, errLiveProbeBusy) {
+		t.Fatalf("throwaway probe gate during fault teardown = %v, want errLiveProbeBusy", gateErr)
+	}
+	if xr.IsRunning() {
+		t.Fatal("the dead group's xray leg kept running beside the new connect")
+	}
+	m.mu.Lock()
+	faultPending, running := m.faultPending, m.running
+	m.mu.Unlock()
+	if faultPending || running {
+		t.Fatalf("state after racing Start: faultPending=%v running=%v, want both false", faultPending, running)
+	}
+	if startErr == nil || !strings.Contains(startErr.Error(), "rawOutbound") {
+		t.Fatalf("racing Start err = %v, want the new profile's rawOutbound validation error", startErr)
 	}
 }
 

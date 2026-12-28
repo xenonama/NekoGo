@@ -46,6 +46,18 @@
   --qa-pink-fg: #db2777;
   --logbox-bg: #1f2937;
   --logbox-fg: #e5e7eb;
+  /* Aether connect log fields: pastel tones readable on the dark log
+     panel in both themes. */
+  --log-connect-label: #93c5fd;
+  --log-connect-bind: #fcd34d;
+  --log-connect-arrow: #94a3b8;
+  --log-connect-endpoint: #6ee7b7;
+  --log-connect-proto: #c4b5fd;
+  --log-connect-key: #94a3b8;
+  --log-connect-sni: #f9a8d4;
+  --log-connect-scan: #7dd3fc;
+  --log-connect-obf: #fdba74;
+  --log-connect-ip: #86efac;
   --shadow: 0 1px 3px rgba(16, 24, 40, 0.08), 0 4px 12px rgba(16, 24, 40, 0.06);
   --shadow-lg: 0 2px 6px rgba(16, 24, 40, 0.1), 0 10px 28px rgba(99, 102, 241, 0.18);
   --radius: 14px;
@@ -128,6 +140,17 @@
   --qa-pink-fg: #f9a8d4;
   --logbox-bg: #0b0d11;
   --logbox-fg: #d1d5db;
+  /* Aether connect log fields (dark log panel). */
+  --log-connect-label: #93c5fd;
+  --log-connect-bind: #fcd34d;
+  --log-connect-arrow: #94a3b8;
+  --log-connect-endpoint: #6ee7b7;
+  --log-connect-proto: #c4b5fd;
+  --log-connect-key: #94a3b8;
+  --log-connect-sni: #f9a8d4;
+  --log-connect-scan: #7dd3fc;
+  --log-connect-obf: #fdba74;
+  --log-connect-ip: #86efac;
   --shadow: 0 1px 3px rgba(0, 0, 0, 0.4), 0 4px 12px rgba(0, 0, 0, 0.35);
   --shadow-lg: 0 2px 6px rgba(0, 0, 0, 0.45), 0 10px 28px rgba(129, 140, 248, 0.25);
   /* Connection-state semantics (dark). */

@@ -129,14 +129,17 @@ func TestAetherEngineWarmupWaitsForATorBootstrap(t *testing.T) {
 		t.Errorf("warmup with no tor = %s, want %s", got, aetherWarmup)
 	}
 
-	// Start must spend the budget it computes.
+	// Start must spend the budget it computes. StartWithToken (and the
+	// cancellable throwaway-probe path) delegate to startWithTokenCtx, so
+	// that shared body is where the budget and the run meet.
 	src := readGuiFile(t, "aether_manager.go")
-	body := goFuncBody(t, src, "func (m *AetherManager) StartWithToken(")
+	body := goFuncBody(t, src, "func (m *AetherManager) startWithTokenCtx(")
 	if !strings.Contains(body, "aetherEngineWarmup(args)") {
-		t.Error("StartWithToken never asks what a run of these arguments is worth")
+		t.Error("startWithTokenCtx never asks what a run of these arguments is worth")
 	}
-	if !strings.Contains(body, "runProcess(exe, args, listen, warmup,") {
-		t.Error("StartWithToken still probes readiness on a fixed budget")
+	if !strings.Contains(body, "runProcessCtx(ctx, exe, args, listen, warmup,") &&
+		!strings.Contains(body, "runProcess(exe, args, listen, warmup,") {
+		t.Error("startWithTokenCtx still probes readiness on a fixed budget")
 	}
 }
 
@@ -332,10 +335,11 @@ func TestIdleBridgeLinesAreWarnedAtConnect(t *testing.T) {
 		}
 	}
 
-	// Both legs ask, from what they are about to run.
+	// Both legs ask, from what they are about to run. StartWithToken goes
+	// through startWithTokenCtx, the shared run body.
 	src := readGuiFile(t, "aether_manager.go")
 	for _, sig := range []string{
-		"func (m *AetherManager) StartWithToken(",
+		"func (m *AetherManager) startWithTokenCtx(",
 		"func (m *AetherManager) StartTorOnly(",
 	} {
 		body := goFuncBody(t, src, sig)

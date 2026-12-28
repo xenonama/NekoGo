@@ -1,7 +1,7 @@
 package main
 
-// Cloudflare TLS scanner shared by Settings -> Tools, the WireGuard
-// generator, SNI Spoofing and profile endpoint pickers.
+// Cloudflare TLS scanner shared by Settings -> Tools, SNI Spoofing and
+// profile endpoint pickers.
 //
 // Unlike an ICMP ping or a bare TCP connect, every candidate is probed
 // with a real TLS ClientHello/ServerHello handshake against the

@@ -130,6 +130,12 @@ func profileValidation(p Profile) ProfileValidation {
 	if (network == "ws" || network == "xhttp" || network == "httpupgrade" || network == "grpc") && !p.TLS && !p.RealityEnabled {
 		add(issueWarning, "tls", fmt.Sprintf("%s is usually carried inside TLS; turn TLS on if the server requires it", network))
 	}
+	if dialModeHasDecoy222(p.DialMode) {
+		frag := strings.ToLower(strings.TrimSpace(p.TLSFragment))
+		if (frag != "" && frag != "off") || strings.TrimSpace(p.FinalMask) != "" {
+			add(issueWarning, "dialMode", "Decoy222 needs the ClientHello intact; disable TLS fragmentation/finalmask for this profile")
+		}
+	}
 	ok := true
 	for _, issue := range issues {
 		if issue.Severity == issueError {

@@ -257,6 +257,8 @@ export interface Profile {
   tlsFragmentInt?: number
   /** Raw Xray finalmask JSON (PattNG `fm=` links); Xray renders it verbatim. */
   finalMask?: string
+  /** Xray streamSettings.sockopt.dialMode (PattN by Patterniha: oob/ttl/Decoy222). */
+  dialMode?: string
   /** WireGuard typed settings (protocol === 'wireguard' without rawOutbound).
    *  The endpoint stays address/port so endpoint pickers keep working. */
   wireGuardPrivateKey?: string
@@ -485,6 +487,9 @@ export interface Settings {
    *  scan the checked IP x decoy-SNI matrix and pin the fastest passing
    *  pair, plus the scheduler flags. Opt-in, default off. */
   sniAutoScanOnConnect?: boolean
+  /** Auto-scan strategy: 'all' scans every candidate then pins the fastest
+   *  passing pair (default); 'first' stops at the first responding pair. */
+  sniAutoScanStrategy?: 'all' | 'first'
   /** Scheduler flags for the checked-list SNI auto scan (mirrors gui
    *  Settings; startup / network change / daily). */
   sniAutoScanOnStartup?: boolean
@@ -711,6 +716,7 @@ export const defaultSettings: Settings = {
   spoofXray: false,
   spoofEnabled: true,
   sniAutoScanOnConnect: false,
+  sniAutoScanStrategy: 'all',
   sniAutoScanOnStartup: false,
   sniAutoScanOnNetworkChange: false,
   sniAutoScanDaily: false,
@@ -737,6 +743,8 @@ export interface LogEntry {
   source: string
   message: string
   time: string
+  /** Connection summary kept across Clear, line limits and buffer trims. */
+  pinned?: boolean
 }
 
 export interface ConnStatus {
@@ -877,12 +885,6 @@ export interface LastNetworkResults {
   country?: SpeedTestResult[]
 }
 
-// Advanced Mode Phase D: system tools (Console -> System).
-export interface WgKeyPair {
-  privateKey: string
-  publicKey: string
-}
-
 /** One passing endpoint of the shared Cloudflare TLS scanner. */
 export interface CloudflareScanResult {
   ip: string
@@ -948,6 +950,9 @@ export interface SNIIP {
    *  = active (legacy configs); explicit false = the user unchecked
    *  it. null mirrors the Go *bool binding. */
   selected?: boolean | null
+  /** True when appended by the both-lists-empty pre-built list
+   *  auto-scan (rendered with a yellow star beside the row name). */
+  autoAdded?: boolean
 }
 
 export interface SNISNI {
@@ -965,6 +970,9 @@ export interface SNISNI {
    *  = active (legacy configs); explicit false = the user unchecked
    *  it. null mirrors the Go *bool binding. */
   selected?: boolean | null
+  /** True when appended by the both-lists-empty pre-built list
+   *  auto-scan (rendered with a yellow star beside the row name). */
+  autoAdded?: boolean
 }
 
 /** One row of the SNI tab's IP / decoy-SNI list card (SniListCard.vue).
@@ -984,6 +992,7 @@ export interface SniListRow {
   at: string
   checked: boolean
   primary: boolean
+  autoAdded: boolean
   tls: string
   issuer: string
   subject: string

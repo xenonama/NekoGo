@@ -1,11 +1,9 @@
 <!-- Settings -> Tools: the shared network/system toolbox, available in
      both Simple and Advanced modes. Console is a pure log viewer now;
      its old Network tools and System tools moved here, joined by the
-     WireGuard key generator and the shared Cloudflare TLS scanner. -->
+     shared Cloudflare TLS scanner. -->
 <template>
   <div class="net-stack tools-panel">
-    <WireGuardGenerator @navigate="(v) => emit('navigate', v)" />
-
     <div class="tool-section" id="tool-cf-scanner">
       <CloudflareScanner />
     </div>
@@ -23,7 +21,6 @@
 
 <script setup lang="ts">
 import { useConnectionStore } from '../stores/connection'
-import WireGuardGenerator from './WireGuardGenerator.vue'
 import CloudflareScanner from './CloudflareScanner.vue'
 import NetworkTools from './adv/NetworkTools.vue'
 import SystemTools from './adv/SystemTools.vue'

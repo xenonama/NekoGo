@@ -2,8 +2,13 @@ package main
 
 import (
 	"bytes"
+	"encoding/binary"
 	"encoding/json"
+	"fmt"
+	"image"
+	"image/color"
 	"image/png"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,7 +18,6 @@ import (
 	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/w32"
 )
 
 // TestTrayIconEmbedded verifies the tray/window icon embed: non-empty PNG
@@ -144,45 +148,250 @@ func TestTrayCancelIsPublishedDuringConnectStartup(t *testing.T) {
 	}
 }
 
-// TestTrayIconConvertsToHICON runs the exact Windows conversion the tray
-// uses (PNG bytes -> HICON via CreateIconFromResourceEx). A failure here
-// means a blank/missing icon in the notification area.
-func TestTrayIconConvertsToHICON(t *testing.T) {
-	if len(appIconPNG) == 0 {
-		t.Fatal("appIconPNG is empty")
+// TestTrayIconICODirectoryMatchesPayloads guards against the crooked
+// Windows taskbar icon: every ICO directory entry must advertise the
+// same square size as its DIB/PNG payload, only the clean 16..256 size
+// set may be embedded, and no entry may be a mislabelled (e.g. 512px
+// PNG under a 256 header) or rotated image.
+func TestTrayIconICODirectoryMatchesPayloads(t *testing.T) {
+	raw := appIconICO
+	if len(raw) < 6 {
+		t.Fatal("appIconICO too short")
 	}
-	h, err := w32.CreateSmallHIconFromImage(appIconPNG)
-	if err != nil {
-		t.Fatalf("CreateSmallHIconFromImage: %v", err)
+	count := int(binary.LittleEndian.Uint16(raw[4:6]))
+	wantSizes := []int{16, 24, 32, 48, 64, 72, 96, 128, 256}
+	if count != len(wantSizes) {
+		t.Fatalf("ICO has %d entries, want %d (%v)", count, len(wantSizes), wantSizes)
 	}
-	if h == 0 {
-		t.Fatal("CreateSmallHIconFromImage returned a null handle")
+	if len(raw) < 6+16*count {
+		t.Fatal("ICO directory truncated")
 	}
-	defer w32.DestroyIcon(h)
+	for i, want := range wantSizes {
+		e := raw[6+16*i : 6+16*(i+1)]
+		w, h := int(e[0]), int(e[1])
+		if w == 0 {
+			w = 256
+		}
+		if h == 0 {
+			h = 256
+		}
+		if w != want || h != want {
+			t.Fatalf("entry %d directory size = %dx%d, want %dx%d", i, w, h, want, want)
+		}
+		size := int(binary.LittleEndian.Uint32(e[8:12]))
+		off := int(binary.LittleEndian.Uint32(e[12:16]))
+		if size <= 0 || off < 0 || off+size > len(raw) {
+			t.Fatalf("entry %d payload range %d+%d outside %d-byte ICO", i, off, size, len(raw))
+		}
+		payload := raw[off : off+size]
+		if bytes.HasPrefix(payload, []byte("\x89PNG\r\n\x1a\n")) {
+			cfg, err := png.DecodeConfig(bytes.NewReader(payload))
+			if err != nil {
+				t.Fatalf("entry %d PNG payload invalid: %v", i, err)
+			}
+			if cfg.Width != want || cfg.Height != want {
+				t.Fatalf("entry %d PNG payload is %dx%d but labelled %dx%d", i, cfg.Width, cfg.Height, want, want)
+			}
+			continue
+		}
+		if len(payload) < 40 {
+			t.Fatalf("entry %d DIB payload too short", i)
+		}
+		biW := int(int32(binary.LittleEndian.Uint32(payload[4:8])))
+		biH := int(int32(binary.LittleEndian.Uint32(payload[8:12]))) / 2
+		if biW != want || biH != want {
+			t.Fatalf("entry %d DIB payload is %dx%d but labelled %dx%d", i, biW, biH, want, want)
+		}
+	}
 }
 
-// TestTrayIconICO is the Windows tray source: a valid multi-image ICO
-// that converts to a real HICON (native 16x16 entry, no PNG scaling).
-func TestTrayIconICO(t *testing.T) {
-	if len(appIconICO) == 0 {
-		t.Fatal("appIconICO is empty: gui/app.ico missing or embed broken (rebuild it: go run ./script/png2ico.go -in gui/frontend/src/assets/app.png -out gui/app.ico)")
+// testResizeArea mirrors script/png2ico.go's premultiplied area-average
+// downscaler, providing an independent upright reference for ICO pixels.
+func testResizeArea(src image.Image, size int) *image.NRGBA {
+	sb := src.Bounds()
+	sw, sh := sb.Dx(), sb.Dy()
+	type px struct{ r, g, b, a float64 }
+	srcPix := make([]px, sw*sh)
+	for y := 0; y < sh; y++ {
+		for x := 0; x < sw; x++ {
+			c := color.NRGBAModel.Convert(src.At(sb.Min.X+x, sb.Min.Y+y)).(color.NRGBA)
+			srcPix[y*sw+x] = px{float64(c.R) / 0xff, float64(c.G) / 0xff, float64(c.B) / 0xff, float64(c.A) / 0xff}
+		}
 	}
-	// ICO header: reserved(0,0), type(1=ICO), image count.
-	if len(appIconICO) < 6 || appIconICO[0] != 0 || appIconICO[1] != 0 || appIconICO[2] != 1 || appIconICO[3] != 0 {
-		t.Fatal("appIconICO is not a valid ICO file")
+	scaleX := float64(sw) / float64(size)
+	scaleY := float64(sh) / float64(size)
+	out := image.NewNRGBA(image.Rect(0, 0, size, size))
+	for dy := 0; dy < size; dy++ {
+		fy0 := float64(dy) * scaleY
+		fy1 := float64(dy+1) * scaleY
+		for dx := 0; dx < size; dx++ {
+			fx0 := float64(dx) * scaleX
+			fx1 := float64(dx+1) * scaleX
+			var r, g, b, a, wsum float64
+			for sy := int(math.Floor(fy0)); sy < int(math.Ceil(fy1)) && sy < sh; sy++ {
+				wy := math.Min(fy1, float64(sy+1)) - math.Max(fy0, float64(sy))
+				if wy <= 0 {
+					continue
+				}
+				for sx := int(math.Floor(fx0)); sx < int(math.Ceil(fx1)) && sx < sw; sx++ {
+					wx := math.Min(fx1, float64(sx+1)) - math.Max(fx0, float64(sx))
+					if wx <= 0 {
+						continue
+					}
+					w := wx * wy
+					p := srcPix[sy*sw+sx]
+					r += p.r * p.a * w
+					g += p.g * p.a * w
+					b += p.b * p.a * w
+					a += p.a * w
+					wsum += w
+				}
+			}
+			var nr, ng, nb, na uint8
+			if wsum > 0 && a > 0 {
+				nr = testClamp8(r / a)
+				ng = testClamp8(g / a)
+				nb = testClamp8(b / a)
+				na = testClamp8(a / wsum)
+			}
+			out.SetNRGBA(dx, dy, color.NRGBA{R: nr, G: ng, B: nb, A: na})
+		}
 	}
-	if n := int(appIconICO[4]) | int(appIconICO[5])<<8; n < 1 {
-		t.Fatal("appIconICO contains no images")
+	return out
+}
+
+func testClamp8(v float64) uint8 {
+	v = math.Round(v * 255)
+	if v < 0 {
+		return 0
 	}
-	h, err := w32.CreateSmallHIconFromImage(appIconICO)
+	if v > 255 {
+		return 255
+	}
+	return uint8(v)
+}
+
+// decodeICOEntry decodes one ICO payload (PNG-compressed or 32-bit DIB with
+// AND mask) into a top-down NRGBA image.
+func decodeICOEntry(payload []byte) (*image.NRGBA, error) {
+	if bytes.HasPrefix(payload, []byte("\x89PNG\r\n\x1a\n")) {
+		img, err := png.Decode(bytes.NewReader(payload))
+		if err != nil {
+			return nil, err
+		}
+		b := img.Bounds()
+		out := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+		for y := 0; y < b.Dy(); y++ {
+			for x := 0; x < b.Dx(); x++ {
+				out.SetNRGBA(x, y, color.NRGBAModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.NRGBA))
+			}
+		}
+		return out, nil
+	}
+	if len(payload) < 40 {
+		return nil, fmt.Errorf("DIB payload too short: %d bytes", len(payload))
+	}
+	biSize := binary.LittleEndian.Uint32(payload[0:4])
+	biW := int(int32(binary.LittleEndian.Uint32(payload[4:8])))
+	biH := int(int32(binary.LittleEndian.Uint32(payload[8:12])))
+	planes := binary.LittleEndian.Uint16(payload[12:14])
+	bpp := binary.LittleEndian.Uint16(payload[14:16])
+	comp := binary.LittleEndian.Uint32(payload[16:20])
+	if biSize != 40 || biW <= 0 || biH != biW*2 || planes != 1 || bpp != 32 || comp != 0 {
+		return nil, fmt.Errorf("unsupported DIB header: size=%d w=%d h=%d planes=%d bpp=%d comp=%d", biSize, biW, biH, planes, bpp, comp)
+	}
+	n := biW
+	maskStride := ((n + 31) / 32) * 4
+	xorSize := n * n * 4
+	maskSize := maskStride * n
+	if len(payload) < 40+xorSize+maskSize {
+		return nil, fmt.Errorf("DIB payload truncated: %d bytes, want at least %d", len(payload), 40+xorSize+maskSize)
+	}
+	out := image.NewNRGBA(image.Rect(0, 0, n, n))
+	for row := 0; row < n; row++ {
+		srcRow := 40 + (n-1-row)*n*4 // stored bottom-up
+		maskRow := 40 + xorSize + (n-1-row)*maskStride
+		for x := 0; x < n; x++ {
+			p := payload[srcRow+x*4:]
+			a := p[3]
+			out.SetNRGBA(x, row, color.NRGBA{R: p[2], G: p[1], B: p[0], A: a})
+			// The AND mask must be clear wherever the 32bpp alpha is visible
+			// and set for fully transparent pixels.
+			bitSet := payload[maskRow+x/8]&(1<<uint(7-x%8)) != 0
+			if (a == 0) != bitSet {
+				return nil, fmt.Errorf("DIB AND mask mismatch at (%d,%d): alpha=%d bitSet=%v", x, row, a, bitSet)
+			}
+		}
+	}
+	return out, nil
+}
+
+// TestTrayIconICOPixelsValid guards the icon regression that made the exe
+// and tray icon invisible: every embedded entry must actually contain
+// visible pixels and decode upright (matching the source PNG / scaled
+// reference). A near-transparent or rotated payload fails here even when
+// the ICO directory itself looks valid.
+func TestTrayIconICOPixelsValid(t *testing.T) {
+	src, err := png.Decode(bytes.NewReader(appIconPNG))
 	if err != nil {
-		t.Fatalf("CreateSmallHIconFromImage(ico): %v", err)
+		t.Fatalf("decode appIconPNG: %v", err)
 	}
-	if h == 0 {
-		t.Fatal("CreateSmallHIconFromImage(ico) returned a null handle")
+	raw := appIconICO
+	count := int(binary.LittleEndian.Uint16(raw[4:6]))
+	for i := 0; i < count; i++ {
+		e := raw[6+16*i : 6+16*(i+1)]
+		w := int(e[0])
+		if w == 0 {
+			w = 256
+		}
+		size := int(binary.LittleEndian.Uint32(e[8:12]))
+		off := int(binary.LittleEndian.Uint32(e[12:16]))
+		img, err := decodeICOEntry(raw[off : off+size])
+		if err != nil {
+			t.Fatalf("entry %d (%dpx): %v", i, w, err)
+		}
+		if b := img.Bounds(); b.Dx() != w || b.Dy() != w {
+			t.Fatalf("entry %d decoded as %dx%d, want %dx%d", i, b.Dx(), b.Dy(), w, w)
+		}
+		// Visibility: the earlier broken generator divided 8-bit channels by
+		// 65535, leaving every pixel almost fully transparent/black.
+		var opaque, visible, sumA, sumLum int
+		for y := 0; y < w; y++ {
+			for x := 0; x < w; x++ {
+				c := img.NRGBAAt(x, y)
+				sumA += int(c.A)
+				if c.A > 8 {
+					opaque++
+					if c.A > 128 {
+						visible++
+						sumLum += (299*int(c.R) + 587*int(c.G) + 114*int(c.B)) / 1000
+					}
+				}
+			}
+		}
+		total := w * w
+		if opaque*10 < total*2 || visible*10 < total*2 {
+			t.Fatalf("entry %d (%dpx) is effectively blank: opaque=%d visible=%d of %d", i, w, opaque, visible, total)
+		}
+		if avgA := float64(sumA) / float64(total); avgA < 60 {
+			t.Fatalf("entry %d (%dpx) average alpha = %.1f, want >= 60", i, w, avgA)
+		}
+		if avgLum := float64(sumLum) / float64(visible); avgLum < 60 {
+			t.Fatalf("entry %d (%dpx) average luminance = %.1f, want >= 60", i, w, avgLum)
+		}
+		// Orientation/encoding: every entry must match the source downscaled
+		// to that size. This catches upside-down DIB rows or rotated payloads.
+		want := testResizeArea(src, w)
+		for y := 0; y < w; y++ {
+			for x := 0; x < w; x++ {
+				got := img.NRGBAAt(x, y)
+				exp := want.NRGBAAt(x, y)
+				if got != exp {
+					t.Fatalf("entry %d (%dpx) pixel (%d,%d) = %v, want %v", i, w, x, y, got, exp)
+				}
+			}
+		}
 	}
-	defer w32.DestroyIcon(h)
-	t.Logf("tray ico: %d bytes", len(appIconICO))
 }
 
 // TestSetupTrayLogs builds the tray pre-Run (headless-safe: creation is

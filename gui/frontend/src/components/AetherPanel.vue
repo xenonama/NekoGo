@@ -150,7 +150,7 @@
         <div v-for="l in aether.scanLogs" :key="l.id" class="sni-log-line">
           <span class="sni-log-time">{{ fmtTime(l.time) }}</span>
           <span class="sni-chip" :class="chipClass(l.level)">{{ l.level }}</span>
-          <span class="sni-log-msg">{{ l.message }}</span>
+          <span class="sni-log-msg"><LogMessage :message="l.message" /></span>
         </div>
       </div>
     </div>
@@ -168,6 +168,7 @@ import { useConnectionStore } from '../stores/connection'
 import AetherFields from './AetherFields.vue'
 import AetherKeys from './AetherKeys.vue'
 import Icon from './Icon.vue'
+import LogMessage from './LogMessage.vue'
 import PickSelect from './PickSelect.vue'
 import type { AetherScanResult, AetherSettings, Profile } from '../types'
 

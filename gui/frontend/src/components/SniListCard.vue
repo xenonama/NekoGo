@@ -18,7 +18,10 @@
      subset the same way — there is no IP x SNI matrix scan. Each row
      also has "Ping & use": it runs a real TLS probe and, when it
      passes, selects the row as primary (an SNI row resolves its A
-     record over DoH first and adds/selects that IP). -->
+     record over DoH first and adds/selects that IP). Entries appended
+     by the both-lists-empty pre-built list auto-scan carry a separate
+     yellow star beside their name (.sni-auto-star), distinct from the
+     manual primary star button and the green primary badge. -->
 <template>
   <div class="nb-card nb-page">
     <h3>{{ title }} <span class="sni-count">{{ countText }} · {{ activeText }}</span></h3>
@@ -48,7 +51,7 @@
         <div class="stg-row" :class="{ checked: r.checked, primary: r.primary }" @click="onRowClick($event, r)">
           <input type="checkbox" :checked="r.checked" :disabled="busy || scanning || pinging" :title="checkTitle" @click.stop @change="$emit('toggle', r.key)" />
           <span class="stg-meta">
-            <span class="stg-title">{{ r.label }}<span v-if="r.primary" class="sni-primary-badge" title="Primary: the pinned entry the engine dials">primary</span></span>
+            <span class="stg-title">{{ r.label }}<span v-if="r.primary" class="sni-primary-badge" title="Primary: the pinned entry the engine dials">primary</span><span v-if="r.autoAdded" class="sni-auto-star" title="Auto-added by the pre-built list scan" aria-label="Auto-added by the pre-built list scan"><Icon name="star" :size="12" /></span></span>
             <span class="stg-sub" :class="r.cls">{{ r.sub }}</span>
           </span>
           <span class="stg-ctl">

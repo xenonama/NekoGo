@@ -167,6 +167,9 @@ function bindBackendEvents() {
   bind('nekogo:window-state')
   bind('nekogo:memory-trimmed')
   bind('nekogo:connect-stages')
+  bind('nekogo:profiles-changed', () => {
+    void profiles.load()
+  })
 }
 
 onUnmounted(() => {

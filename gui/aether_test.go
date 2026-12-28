@@ -563,11 +563,10 @@ func TestOutboundRendersAetherSocks(t *testing.T) {
 	if xr["protocol"] != "socks" {
 		t.Fatalf("xray protocol = %v", xr["protocol"])
 	}
-	servers, ok := xr["settings"].(map[string]any)["servers"].([]any)
-	if !ok || len(servers) != 1 {
-		t.Fatalf("xray socks servers = %v", xr["settings"])
+	s, ok := xr["settings"].(map[string]any)
+	if !ok {
+		t.Fatalf("xray socks settings = %v", xr["settings"])
 	}
-	s := servers[0].(map[string]any)
 	if s["address"] != aetherLoopback || s["port"] != 20001 {
 		t.Fatalf("xray socks server = %v", s)
 	}

@@ -79,19 +79,33 @@ func (a *App) updaterProxy(req *http.Request) (*url.URL, error) {
 	if req == nil || req.URL == nil || proxyBypassHost(req.URL.Hostname()) {
 		return nil, nil
 	}
-	target := req.URL
-	if !a.UpdaterProxyEnabled() {
+	if a == nil || !a.UpdaterProxyEnabled() {
 		return nil, nil
 	}
-	if a.cores != nil {
+	return a.activeProxy(req)
+}
+
+// activeProxy picks the proxy the app can use for its own HTTP requests:
+// the running NekoGo core's local inbound first, then the enabled OS
+// proxy, then the environment. Loopback targets stay direct so a local
+// helper or test server is never sent through a proxy. Nil or empty
+// selection means connect directly.
+func (a *App) activeProxy(req *http.Request) (*url.URL, error) {
+	if req == nil || req.URL == nil || proxyBypassHost(req.URL.Hostname()) {
+		return nil, nil
+	}
+	target := req.URL
+	if a != nil && a.cores != nil {
 		ports := a.ActiveProxyPorts()
 		if ports.HTTP > 0 || ports.SOCKS > 0 {
 			return &url.URL{Scheme: "http", Host: proxyServerValue(ports)}, nil
 		}
 	}
-	if on, server, err := a.proxyStateRead()(); err == nil && on {
-		if proxy, ok := parseSystemProxyServer(server, target.Scheme); ok {
-			return proxy, nil
+	if a != nil {
+		if on, server, err := a.proxyStateRead()(); err == nil && on {
+			if proxy, ok := parseSystemProxyServer(server, target.Scheme); ok {
+				return proxy, nil
+			}
 		}
 	}
 	return http.ProxyFromEnvironment(req)
@@ -852,10 +866,10 @@ func (a *App) githubLatest(ownerRepo string) (*ghRelease, error) {
 //	| Component | Source repo           | Asset pattern                        | Install path |
 //	| singbox   | SagerNet/sing-box     | sing-box-<ver>-windows-<arch>.zip    | resolveUpstreamCore path, else exe dir |
 //	| nekogo    | xenonama/NekoGo       | nekogo.exe                            | running executable, applied after exit |
-//	| xray      | XTLS/Xray-core        | Xray-windows-64.zip                  | resolved xray path, else exe dir |
+//	| xray      | patterniha/Xray-core  | Xray-windows-64.zip                  | resolved xray path, else exe dir |
 //	| mihomo    | MetaCubeX/mihomo      | mihomo-windows-<arch>[-v1]-v<ver>.zip | resolved mihomo path, else exe dir\bin\mihomo.exe |
 //	| psiphon   | CluvexStudio/Aether   | aether-windows-x86_64.zip            | resolved aether path, else exe dir |
-//	| geoip     | Loyalsoldier/geoip    | Country.mmdb (@release)              | gui/assets/GeoLite2-Country.mmdb |
+//	| geoip     | P3TERX/GeoLite.mmdb   | GeoLite2-Country.mmdb (@download)    | gui/assets/GeoLite2-Country.mmdb |
 //	| geosite   | Loyalsoldier/v2ray-rules-dat | geosite.dat                     | gui/assets/geosite.dat |
 //	| psiphon-servers | Psiphon (signed list) | psiphon_servers.dat (the list Psiphon publishes) | embedded in the app (gui/psiphon_servers.dat), unpacked into the aether work dir as psiphon-servers.txt |
 const forkOwnerRepo = "xenonama/NekoGo"
@@ -874,7 +888,10 @@ const mihomoOwnerRepo = "MetaCubeX/mihomo"
 // xrayOwnerRepo publishes xray.exe itself. The row used to read the app
 // repo (forkOwnerRepo), which compared an Xray banner against a NekoGo
 // release tag and installed the xray.exe bundled with the app release.
-const xrayOwnerRepo = "XTLS/Xray-core"
+// Patterniha's Xray-core fork (branch decoy222, the engine PattN ships)
+// adds streamSettings.sockopt.dialMode and Decoy222, which PattN/F&F
+// configs rely on; official XTLS builds silently ignore dialMode.
+const xrayOwnerRepo = "patterniha/Xray-core"
 
 // aetherOwnerRepo publishes aether.exe — the engine that carries Tor
 // (arti is linked into it) and Psiphon, and so the only binary either
@@ -927,14 +944,14 @@ func mihomoAsset(assets []ghAsset, tag string) *ghAsset {
 	return nil
 }
 
-// xrayAsset picks the Windows archive for this arch from an XTLS
-// release. The names are fixed and arch-suffixed, not versioned:
-// Xray-windows-32.zip, Xray-windows-64.zip and
-// Xray-windows-arm64-v8a.zip (measured in v26.11.9). Every archive also
-// ships as a "<name>.dgst" sidecar whose name contains it, so the match
-// is anchored exactly; a substring match would hand back a checksum
-// text file to unpack. XTLS versions nothing but the platform in the
-// name, so the tag is not part of the match. Other platforms ship zips
+// xrayAsset picks the Windows archive for this arch from a
+// patterniha/Xray-core release (same asset naming as upstream XTLS). The
+// names are fixed and arch-suffixed, not versioned: Xray-windows-32.zip,
+// Xray-windows-64.zip and Xray-windows-arm64-v8a.zip (measured in
+// v26.12.22). Every archive also ships as a "<name>.dgst" sidecar whose
+// name contains it, so the match is anchored exactly; a substring match
+// would hand back a checksum text file to unpack. The tag is not part of
+// the name, so it is not part of the match. Other platforms ship zips
 // too, but the shipped layout is the Windows one, so they stay on the
 // manual note like the sing-box and mihomo rows.
 func xrayAsset(assets []ghAsset) *ghAsset {
@@ -1010,6 +1027,9 @@ func pickAssetExact(assets []ghAsset, name string) *ghAsset {
 }
 
 func pickNekoGoAsset(assets []ghAsset) *ghAsset {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
 	return pickAssetExact(assets, "nekogo.exe")
 }
 
@@ -1023,6 +1043,9 @@ var forkCoreAssetNames = []string{"nekogo_core.exe", "nekobox_core.exe"}
 // and falling back to the legacy one. Asset names are matched exactly and
 // case-insensitively, like the other binary assets.
 func pickForkCoreAsset(assets []ghAsset) *ghAsset {
+	if runtime.GOOS != "windows" {
+		return nil
+	}
 	for _, name := range forkCoreAssetNames {
 		if a := pickAssetExact(assets, name); a != nil {
 			return a
@@ -1282,8 +1305,17 @@ func comparePreIdent(a, b string) int {
 
 // --- per-component checks (each fills Latest/UpdateAvail/Notes) ---
 
+// geoIPDownloadURL points at a genuine MaxMind GeoLite2-Country mirror.
+// Loyalsoldier/geoip's Country.mmdb is a routing database that overwrites
+// Cloudflare/Google/etc. ranges with vendor category codes ("CLOUDFLARE",
+// "GOOGLE", ...) instead of ISO country codes, leaving most CDN-backed
+// configs without a flag.
+func geoIPDownloadURL() string {
+	return updateBase("jsdelivr", "https://cdn.jsdelivr.net") + "/gh/P3TERX/GeoLite.mmdb@download/GeoLite2-Country.mmdb"
+}
+
 func (a *App) checkGeoIP(c *UpdatableComponent) {
-	url := updateBase("jsdelivr", "https://cdn.jsdelivr.net") + "/gh/Loyalsoldier/geoip@release/Country.mmdb"
+	url := geoIPDownloadURL()
 	req, err := http.NewRequest("HEAD", url, nil)
 	if err != nil {
 		c.LastError = err.Error()
@@ -1298,7 +1330,7 @@ func (a *App) checkGeoIP(c *UpdatableComponent) {
 	resp.Body.Close()
 	etag := normRemoteRev(resp.Header.Get("ETag"), resp.Header.Get("Last-Modified"))
 	c.Latest = etag
-	a.updateLog(c.ID, "info", "[update:geoip] source=Loyalsoldier/geoip latest="+etag)
+	a.updateLog(c.ID, "info", "[update:geoip] source=P3TERX/GeoLite.mmdb latest="+etag)
 	if c.Current == "" {
 		c.UpdateAvail = true
 		c.Notes = "Not installed"
@@ -1533,9 +1565,10 @@ func (a *App) psiphonServersPublished(rawURL string) (time.Time, error) {
 	return time.Time{}, nil
 }
 
-// checkXray resolves the xray row against XTLS/Xray-core's own
-// releases — the repo that publishes xray.exe — the same way the
-// singbox row follows SagerNet and the mihomo row follows MetaCubeX.
+// checkXray resolves the xray row against patterniha/Xray-core's own
+// releases (the PattN fork that implements dialMode/Decoy222) — the repo
+// that publishes the xray.exe NekoGo ships — the same way the singbox
+// row follows SagerNet and the mihomo row follows MetaCubeX.
 // The app release (forkOwnerRepo) ships an xray.exe too, and reading
 // that row compared an Xray banner against a NekoGo tag such as
 // "1.0.0-beta.3" and installed the binary bundled with the app.
@@ -1574,7 +1607,11 @@ func (a *App) checkNekoGo(c *UpdatableComponent) {
 	c.Latest = rel.TagName
 	if pickNekoGoAsset(rel.Assets) == nil {
 		c.UpdateAvail = false
-		c.Notes = "nekogo.exe is not published in this release"
+		if runtime.GOOS != "windows" {
+			c.Notes = fmt.Sprintf("No automatic install for %s/%s — download the NekoGo archive manually.", runtime.GOOS, runtime.GOARCH)
+		} else {
+			c.Notes = "nekogo.exe is not published in this release"
+		}
 		return
 	}
 	if updateNeeded(appVersionValue(), rel.TagName) {
@@ -1608,7 +1645,11 @@ func (a *App) checkNekoGoCore(c *UpdatableComponent) {
 	asset := pickForkCoreAsset(rel.Assets)
 	if asset == nil {
 		c.UpdateAvail = false
-		c.Notes = "nekogo_core.exe is not published in this release"
+		if runtime.GOOS != "windows" {
+			c.Notes = fmt.Sprintf("No automatic install for %s/%s — update the NekoGo archive manually.", runtime.GOOS, runtime.GOARCH)
+		} else {
+			c.Notes = "nekogo_core.exe is not published in this release"
+		}
 		return
 	}
 	if coreUpdateNeeded(c.Current, rel.TagName, asset) {
@@ -2529,6 +2570,9 @@ func coreImageOwner(path string) string {
 // updateOfficialSingBox installs the official CLI from SagerNet's
 // stable release into the path resolveUpstreamCore reads.
 func (a *App) updateOfficialSingBox() (*UpdatableComponent, error) {
+	if runtime.GOOS != "windows" {
+		return nil, fmt.Errorf("automatic sing-box updates are not available on %s; update the NekoGo archive manually", runtime.GOOS)
+	}
 	rel, err := a.githubLatest(officialSingBoxOwnerRepo)
 	if err != nil {
 		return nil, err
@@ -2617,6 +2661,9 @@ func (a *App) mihomoInstallPath() (string, error) {
 // the resolved path — mihomo.exe in the shipped layout, the name the
 // resolver prefers and build.bat stages.
 func (a *App) updateMihomo() (*UpdatableComponent, error) {
+	if runtime.GOOS != "windows" {
+		return nil, fmt.Errorf("automatic mihomo updates are not available on %s; update the NekoGo archive manually", runtime.GOOS)
+	}
 	rel, err := a.githubLatest(mihomoOwnerRepo)
 	if err != nil {
 		return nil, err
@@ -2706,11 +2753,15 @@ func (a *App) xrayInstallPath() (string, error) {
 	return filepath.Join(coreExeDir(), coreExeName("xray")), nil
 }
 
-// updateXray installs the Xray engine from XTLS/Xray-core's own
-// release. The archive holds wintun.dll, geoip.dat and README.md beside
-// the binary (measured in v26.11.9), so only xray.exe is extracted, and
-// it goes to the path resolveXray reads.
+// updateXray installs the Xray engine from patterniha/Xray-core's own
+// release (PattN fork: dialMode/Decoy222 support). The archive holds
+// wintun.dll, geoip.dat and README.md beside the binary (same layout as
+// upstream XTLS), so only xray.exe is extracted, and it goes to the path
+// resolveXray reads.
 func (a *App) updateXray() (*UpdatableComponent, error) {
+	if runtime.GOOS != "windows" {
+		return nil, fmt.Errorf("automatic xray updates are not available on %s; update the NekoGo archive manually", runtime.GOOS)
+	}
 	rel, err := a.githubLatest(xrayOwnerRepo)
 	if err != nil {
 		return nil, err
@@ -2803,6 +2854,9 @@ func (a *App) aetherInstallPath() (string, error) {
 // fails to spawn a transport for every bridge line, which reads as a
 // bootstrap stall with nothing on screen naming the missing file.
 func (a *App) updatePsiphon() (*UpdatableComponent, error) {
+	if runtime.GOOS != "windows" {
+		return nil, fmt.Errorf("automatic aether updates are not available on %s; update the NekoGo archive manually", runtime.GOOS)
+	}
 	rel, err := a.githubLatest(aetherOwnerRepo)
 	if err != nil {
 		return nil, err
@@ -2921,6 +2975,9 @@ func selfUpdateUnusedPath(dir, pattern string) (string, error) {
 // + rollback as the other engine rows. A connected profile that runs the
 // bundled core is disconnected first and reconnected afterwards.
 func (a *App) updateNekoGoCore() (*UpdatableComponent, error) {
+	if runtime.GOOS != "windows" {
+		return nil, fmt.Errorf("automatic NekoGo core updates are not available on %s; update the NekoGo archive manually", runtime.GOOS)
+	}
 	rel, err := a.githubFirstRelease(forkOwnerRepo)
 	if err != nil {
 		return nil, err
@@ -2974,6 +3031,9 @@ func (a *App) updateNekoGoCore() (*UpdatableComponent, error) {
 }
 
 func (a *App) updateNekoGo() (*UpdatableComponent, error) {
+	if runtime.GOOS != "windows" {
+		return nil, fmt.Errorf("NekoGo self-update is not available on %s; download the new release archive manually", runtime.GOOS)
+	}
 	rel, err := a.githubFirstRelease(forkOwnerRepo)
 	if err != nil {
 		return nil, err
@@ -3234,8 +3294,7 @@ func (a *App) UpdateComponent(id string) (row *UpdatableComponent, err error) {
 	defer func() { a.finishUpdaterDownload(id, row, err) }()
 	switch id {
 	case "geoip":
-		url := updateBase("jsdelivr", "https://cdn.jsdelivr.net") + "/gh/Loyalsoldier/geoip@release/Country.mmdb"
-		return a.updateDataFile(id, url, "GeoLite2-Country.mmdb", "")
+		return a.updateDataFile(id, geoIPDownloadURL(), "GeoLite2-Country.mmdb", "")
 	case "geosite":
 		rel, err := a.githubLatest("Loyalsoldier/v2ray-rules-dat")
 		if err != nil {

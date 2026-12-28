@@ -14,10 +14,11 @@ import (
 )
 
 // skipUnlessStockGeoDB skips when path is absent or is not a stock MaxMind
-// GeoLite2-Country DB. A hand-"Customized" DB carries unknown mappings
-// (the one shipped here maps 8.8.8.8 -> "GOOGLE"), so it is not a valid
-// fixture for asserting the canonical 8.8.8.8 -> US result. Against a
-// genuine DB the assertion still runs, so this never masks a reader bug.
+// GeoLite2-Country DB. A hand-"Customized" routing DB carries unknown
+// mappings (Loyalsoldier's Country.mmdb mapped 8.8.8.8 -> "GOOGLE" and
+// Cloudflare ranges -> "CLOUDFLARE"), so it is not a valid fixture for
+// asserting the canonical 8.8.8.8 -> US result. Against a genuine DB the
+// assertion still runs, so this never masks a reader bug.
 func skipUnlessStockGeoDB(t *testing.T, path string) {
 	t.Helper()
 	if _, err := os.Stat(path); err != nil {
@@ -37,10 +38,10 @@ func skipUnlessStockGeoDB(t *testing.T, path string) {
 // All tests run WITHOUT a real .mmdb (the user places it later), except
 // TestGeoIPRealDB which skips when absent.
 
-// TestSplitRecordRejectsMalformedCode — a corrupt/customized DB can
-// return a non-ISO string (the shipped one maps 8.8.8.8 -> "GOOGLE").
-// splitRecord must accept only two-letter alpha-2 codes and degrade
-// everything else to empty so garbage never reaches the UI.
+// TestSplitRecordRejectsMalformedCode — a corrupt/customized routing DB
+// can return a non-ISO string (e.g. "GOOGLE" or "CLOUDFLARE"). splitRecord
+// must accept only two-letter alpha-2 codes and degrade everything else to
+// empty so garbage never reaches the UI.
 func TestSplitRecordRejectsMalformedCode(t *testing.T) {
 	cases := []struct {
 		raw      string
@@ -71,6 +72,42 @@ func TestSplitRecordRejectsMalformedCode(t *testing.T) {
 		if code == "" && name != "" {
 			t.Fatalf("splitRecord(%q) dropped code but kept name %q", c.raw, name)
 		}
+	}
+}
+
+// TestSplitRecordFallsBackToRegisteredCountry — stock GeoLite2-Country
+// stores anycast/registration-only ranges (Cloudflare IPv4/IPv6) in
+// registered_country with no country object. splitRecord must use that
+// fallback, while a valid country still wins and malformed values stay
+// rejected.
+func TestSplitRecordFallsBackToRegisteredCountry(t *testing.T) {
+	rec := geoCountryRecord{}
+	rec.RegisteredCountry.ISOCode = "US"
+	rec.RegisteredCountry.Names = map[string]string{"en": "United States"}
+	code, name, err := splitRecord(rec)
+	if err != nil || code != "US" || name != "United States" {
+		t.Fatalf("registered-only record = (%q, %q, %v), want US/United States", code, name, err)
+	}
+
+	rec.Country.ISOCode = "CLOUDFLARE"
+	code, name, err = splitRecord(rec)
+	if err != nil || code != "US" || name != "United States" {
+		t.Fatalf("vendor country + registered = (%q, %q, %v), want US/United States", code, name, err)
+	}
+
+	rec.Country = geoCountryInfo{ISOCode: "DE", Names: map[string]string{"en": "Germany"}}
+	code, name, err = splitRecord(rec)
+	if err != nil || code != "DE" || name != "Germany" {
+		t.Fatalf("physical country must win = (%q, %q, %v), want DE/Germany", code, name, err)
+	}
+
+	bad := geoCountryRecord{
+		Country:           geoCountryInfo{ISOCode: "GOOGLE"},
+		RegisteredCountry: geoCountryInfo{ISOCode: "NOT_ISO"},
+	}
+	code, name, err = splitRecord(bad)
+	if err != nil || code != "" || name != "" {
+		t.Fatalf("malformed record = (%q, %q, %v), want empty", code, name, err)
 	}
 }
 
@@ -198,6 +235,50 @@ func TestGeoIPRealDB(t *testing.T) {
 	}
 	if code != "US" {
 		t.Fatalf("Lookup(8.8.8.8) = %q, want US", code)
+	}
+}
+
+// TestGeoIPShippedDBResolvesCDNEndpoints guards the shipped asset itself:
+// it must be a genuine GeoLite2-Country database (not a routing DB with
+// vendor category codes), and it must resolve Cloudflare ranges used by
+// Decoy222 / IPv6 oob / SNI-spoofing / Aether / F&F configs through the
+// registered_country fallback so those profiles get a flag.
+func TestGeoIPShippedDBResolvesCDNEndpoints(t *testing.T) {
+	path := "assets/GeoLite2-Country.mmdb"
+	if _, err := os.Stat(path); err != nil {
+		t.Skip("no GeoLite2 DB present")
+	}
+	db, err := maxminddb.Open(path)
+	if err != nil {
+		t.Fatalf("open %s: %v", path, err)
+	}
+	md := db.Metadata
+	desc := md.Description["en"]
+	db.Close()
+	if md.DatabaseType != "GeoLite2-Country" || strings.Contains(strings.ToLower(desc), "custom") {
+		t.Fatalf("shipped %s is not a genuine GeoLite2-Country DB (type=%q desc=%q); a customized routing DB labels CDN ranges with vendor codes instead of ISO countries", path, md.DatabaseType, desc)
+	}
+
+	g := NewGeoIP(path)
+	cases := []struct {
+		host, wantCode, wantName string
+	}{
+		{"188.114.98.0", "US", "United States"},              // Cloudflare IPv4 (F&F)
+		{"162.159.192.4", "US", "United States"},             // Cloudflare WARP/Aether two-hop outer hop
+		{"2606:4700:4408::ac40:9bd1", "US", "United States"}, // Cloudflare IPv6 (IPv6 oob)
+		{"104.16.124.96", "US", "United States"},             // Cloudflare IPv4 (Decoy222/SNI spoof)
+		{"8.8.8.8", "US", "United States"},                   // Google
+		{"5.9.1.1", "DE", "Germany"},                         // ordinary host
+	}
+	for _, c := range cases {
+		code, name, err := g.Lookup(c.host)
+		if err != nil {
+			t.Errorf("Lookup(%s) err = %v", c.host, err)
+			continue
+		}
+		if code != c.wantCode || name != c.wantName {
+			t.Errorf("Lookup(%s) = (%q, %q), want (%q, %q)", c.host, code, name, c.wantCode, c.wantName)
+		}
 	}
 }
 
@@ -508,5 +589,170 @@ func TestValidateMMDBBytes(t *testing.T) {
 		if err := validateMMDBBytes(bad.data); err == nil {
 			t.Errorf("%s accepted as a database, want refusal", bad.name)
 		}
+	}
+}
+
+// TestSaveProfileDetectsCountryImmediately — adding a config resolves and
+// stamps its country before SaveProfile returns, so the caller/UI receives
+// the flag right away. Re-saving the same address must not re-query DNS;
+// changing the address must invalidate and re-detect the country.
+func TestSaveProfileDetectsCountryImmediately(t *testing.T) {
+	old := countryLookup
+	defer func() { countryLookup = old }()
+	calls := 0
+	countryLookup = func(a *App, p *Profile) (bool, error) {
+		calls++
+		switch p.Address {
+		case "185.51.200.2":
+			p.CountryCode, p.CountryName = "IR", "Iran"
+			return true, nil
+		case "77.88.0.1":
+			p.CountryCode, p.CountryName = "RU", "Russia"
+			return true, nil
+		}
+		return false, nil
+	}
+	a := newGeoTestApp(t)
+	saved, err := a.SaveProfile(Profile{
+		Name: "country-add", Core: CoreSingBox, Protocol: "vless",
+		Address: "185.51.200.2", Port: 443,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.CountryCode != "IR" || saved.CountryName != "Iran" || saved.CountryAt == nil {
+		t.Fatalf("new profile country = (%q, %q, %v), want IR/Iran with timestamp",
+			saved.CountryCode, saved.CountryName, saved.CountryAt)
+	}
+	if calls != 1 {
+		t.Fatalf("lookup calls after add = %d, want 1", calls)
+	}
+
+	// Editing an unrelated field on the same address keeps the cached flag
+	// and must not pay for another DNS lookup.
+	saved.Name = "country-add-renamed"
+	edited, err := a.SaveProfile(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if edited.CountryCode != "IR" || calls != 1 {
+		t.Fatalf("same-address edit: country=%q calls=%d, want IR/1", edited.CountryCode, calls)
+	}
+
+	// Changing the address clears the stale flag and resolves the new one.
+	edited.Address = "77.88.0.1"
+	changed, err := a.SaveProfile(edited)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed.CountryCode != "RU" || changed.CountryName != "Russia" || calls != 2 {
+		t.Fatalf("address change: country=(%q,%q) calls=%d, want RU/Russia/2",
+			changed.CountryCode, changed.CountryName, calls)
+	}
+	got, ok := a.store.GetProfile(changed.ID)
+	if !ok || got.CountryCode != "RU" || got.CountryName != "Russia" || got.CountryAt == nil {
+		t.Fatalf("stored profile country not updated: %+v", got)
+	}
+}
+
+// TestSaveProfileCountryAutoDetectOff — with the GeoIP auto-detect setting
+// off, adding a config must not run a country lookup.
+func TestSaveProfileCountryAutoDetectOff(t *testing.T) {
+	old := countryLookup
+	defer func() { countryLookup = old }()
+	calls := 0
+	countryLookup = func(a *App, p *Profile) (bool, error) {
+		calls++
+		p.CountryCode, p.CountryName = "DE", "Germany"
+		return true, nil
+	}
+	a := newGeoTestApp(t)
+	s := a.store.GetSettings()
+	s.GeoIPAutoDetect = false
+	if err := a.store.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := a.SaveProfile(Profile{
+		Name: "no-auto", Core: CoreSingBox, Protocol: "vless",
+		Address: "185.51.200.2", Port: 443,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 0 || saved.CountryCode != "" {
+		t.Fatalf("auto-detect off: calls=%d country=%q, want 0/empty", calls, saved.CountryCode)
+	}
+}
+
+// TestImportLinksDetectsCountryImmediately — imported configs get their
+// country stamped before the import returns instead of waiting for a later
+// background refresh, so the Proxies tab immediately shows flags.
+func TestImportLinksDetectsCountryImmediately(t *testing.T) {
+	old := countryLookup
+	defer func() { countryLookup = old }()
+	countryLookup = func(a *App, p *Profile) (bool, error) {
+		if p.Address == "185.51.200.2" {
+			p.CountryCode, p.CountryName = "IR", "Iran"
+			return true, nil
+		}
+		return false, nil
+	}
+	a := newGeoTestApp(t)
+	res, err := a.ImportLinks("vless://aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee@185.51.200.2:443?security=tls&type=ws&path=%2F#CountryImport")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Profiles) != 1 || res.Invalid != 0 {
+		t.Fatalf("import = %d profiles, %d invalid; want 1/0", len(res.Profiles), res.Invalid)
+	}
+	got := res.Profiles[0]
+	if got.CountryCode != "IR" || got.CountryName != "Iran" || got.CountryAt == nil {
+		t.Fatalf("imported country = (%q, %q, %v), want IR/Iran with timestamp",
+			got.CountryCode, got.CountryName, got.CountryAt)
+	}
+	stored, ok := a.store.GetProfile(got.ID)
+	if !ok || stored.CountryCode != "IR" || stored.CountryName != "Iran" || stored.CountryAt == nil {
+		t.Fatalf("stored imported country not set: %+v", stored)
+	}
+}
+
+// TestImportCountryLookupTimeoutDoesNotBlock — a slow/unreachable address
+// must not hang the import: after importCountryTimeout the profile is still
+// saved (unflagged) and the caller returns.
+func TestImportCountryLookupTimeoutDoesNotBlock(t *testing.T) {
+	old := countryLookup
+	defer func() { countryLookup = old }()
+	oldTimeout := importCountryTimeout
+	importCountryTimeout = 50 * time.Millisecond
+	defer func() { importCountryTimeout = oldTimeout }()
+
+	release := make(chan struct{})
+	finished := make(chan struct{})
+	countryLookup = func(a *App, p *Profile) (bool, error) {
+		defer close(finished)
+		<-release
+		p.CountryCode, p.CountryName = "IR", "Iran"
+		return true, nil
+	}
+	a := newGeoTestApp(t)
+	start := time.Now()
+	saved, bad, failed, issues := a.saveImportedProfiles([]Profile{{
+		Name: "slow-country", Core: CoreSingBox, Protocol: "vless",
+		Address: "185.51.200.2", Port: 443,
+	}}, map[string]bool{})
+	elapsed := time.Since(start)
+	close(release)
+	<-finished
+	if elapsed > 2*time.Second {
+		t.Fatalf("import waited %v, want it capped near 50ms", elapsed)
+	}
+	if len(saved) != 1 || bad != 0 || failed || len(issues) != 0 {
+		t.Fatalf("import result: saved=%d bad=%d failed=%v issues=%v", len(saved), bad, failed, issues)
+	}
+	if saved[0].CountryCode != "" {
+		t.Fatalf("timed-out profile country = %q, want empty", saved[0].CountryCode)
+	}
+	if got, ok := a.store.GetProfile(saved[0].ID); !ok || got.CountryCode != "" {
+		t.Fatalf("timed-out stored profile = %+v (ok=%v)", got, ok)
 	}
 }

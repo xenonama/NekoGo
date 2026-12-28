@@ -12,7 +12,7 @@
 //!   sni-spoof.exe help           -> usage on stdout, exit 0
 //!
 //! Logging: plain text to stdout, `[INFO]/[WARN]/[ERROR]/[STATS]` prefixes.
-//! Stats: `[STATS] {snapshot JSON}` every 5s from the shared `Stats`.
+//! Stats: `[STATS] {snapshot JSON}` every 200ms from the shared `Stats`.
 //! Shutdown: the host's `stop` line on stdin (the channel a Windows Go
 //! parent actually has), or SIGINT/SIGTERM (Windows: Ctrl+C/Close/Shutdown/
 //! Break for a human at a terminal) -> `EngineHandle::shutdown`.
@@ -149,6 +149,14 @@ fn usage_stderr() {
 /// Process-wide stop flag. Set by the OS signal/console handler, polled by
 /// `run()` and the stats thread. Plain static: one run per process.
 static STOP: AtomicBool = AtomicBool::new(false);
+
+/// Stats emission cadence for the host's live-traffic readout. The GUI polls
+/// the scraped snapshot at 4 Hz, so emitting slightly faster (5 Hz here) keeps
+/// every poll on fresh cumulative counters while still waking in 100ms slices
+/// so shutdown stays under 100ms late.
+const STATS_TICK_MS: u64 = 100;
+const STATS_INTERVAL_MS: u64 = 200;
+const STATS_TICKS_PER_EMIT: u32 = (STATS_INTERVAL_MS / STATS_TICK_MS) as u32;
 
 /// Recognize the host's clean-exit command. Case- and whitespace-insensitive;
 /// unrelated lines must not tear down a working tunnel.
@@ -346,7 +354,7 @@ fn run(config_path: &str) {
     // when the process is exec'd can never cut a startup short.
     spawn_stop_listener(Arc::clone(&stats));
 
-    // Stats line for the host (no RPC): `[STATS] {...}` every 5s.
+    // Stats line for the host (no RPC): `[STATS] {...}` every 200ms.
     // Sleeps in 100ms slices so shutdown stays snappy (<100ms late).
     let ticker = std::thread::Builder::new()
         .name("stats-ticker".into())
@@ -355,12 +363,12 @@ fn run(config_path: &str) {
             move || {
                 let mut slices: u32 = 0;
                 while !STOP.load(Ordering::Relaxed) {
-                    std::thread::sleep(Duration::from_millis(100));
+                    std::thread::sleep(Duration::from_millis(STATS_TICK_MS));
                     if STOP.load(Ordering::Relaxed) {
                         break;
                     }
                     slices += 1;
-                    if slices >= 50 {
+                    if slices >= STATS_TICKS_PER_EMIT {
                         slices = 0;
                         match serde_json::to_string(&stats.snapshot()) {
                             Ok(js) => out_line("[STATS]", &js),
@@ -393,9 +401,34 @@ fn run(config_path: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{handle_stdin_line, is_reset_stats_request, is_stop_request};
+    use super::{
+        handle_stdin_line, is_reset_stats_request, is_stop_request, STATS_INTERVAL_MS,
+        STATS_TICKS_PER_EMIT, STATS_TICK_MS,
+    };
     use sni_core::stats::Stats;
     use std::sync::Arc;
+
+    #[test]
+    fn stats_cadence_is_fast_enough_for_live_traffic() {
+        // The host samples GetStats at 4 Hz (250ms). Emitting slower than that
+        // makes the live sparkline jump between snapshots; emitting a little
+        // faster guarantees every poll sees fresh cumulative counters.
+        // black_box keeps the runtime test from tripping clippy's
+        // assertions_on_constants lint.
+        let interval = std::hint::black_box(STATS_INTERVAL_MS);
+        let tick = std::hint::black_box(STATS_TICK_MS);
+        let ticks = std::hint::black_box(STATS_TICKS_PER_EMIT);
+        assert!(
+            interval <= 250,
+            "stats cadence is slower than the host poll"
+        );
+        assert_eq!(
+            interval % tick,
+            0,
+            "cadence must align with the shutdown-friendly sleep slices"
+        );
+        assert_eq!(ticks * tick as u32, interval as u32);
+    }
 
     #[test]
     fn stop_request_accepts_the_hosts_word_only() {

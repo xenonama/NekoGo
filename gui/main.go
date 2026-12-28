@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -58,6 +60,17 @@ func run() error {
 		return nil
 	}
 	defer instance.Close()
+
+	// Windows administrator accounts normally start with a UAC-filtered
+	// token, so WinDivert (SNI spoofing) and Wintun (TUN) would be refused
+	// even though the user is an administrator. Request elevation once at
+	// startup before touching config or engines; the elevated child waits for
+	// this process to exit via --wait-for-parent and then takes over. A
+	// declined UAC prompt keeps the app running unelevated (Connect still
+	// offers RelaunchAsAdmin).
+	if autoElevateAtStartup(os.Args[1:]) {
+		return nil
+	}
 
 	// The self-update helper cannot delete its own running image. Now that
 	// this instance owns startup, sweep the copy it left beside the exe.
@@ -159,6 +172,7 @@ func run() error {
 	appSvc.AttachWailsApp(app)
 	appSvc.StartAetherScheduler()
 	appSvc.StartSNIScheduler()
+	appSvc.StartCountryMeasurementWorker()
 	// Feature 49: authenticated local control pipe (nekogo-cli / --cli).
 	ctrlServer := appSvc.startControlServer()
 	defer ctrlServer.Close()
@@ -180,6 +194,7 @@ func run() error {
 		Frameless: true,
 	})
 
+	installWindowIcons(window)
 	instance.watchWindow(window)
 	// An older self-update helper starts the new build with SW_HIDE, which
 	// Win32 applies to the first ShowWindow and leaves the window invisible.
@@ -206,8 +221,16 @@ func run() error {
 	window.RegisterHook(events.Common.WindowRestore, func(event *application.WindowEvent) {
 		appSvc.NoteWindowMinimized(false)
 	})
+	// startupShown closes the first time the window is actually shown so the
+	// startup --connect / auto-connect waits for the window: relaunch, show,
+	// then connect. Without this the connect goroutine could race ahead of
+	// the show and leave an elevated relaunch with no visible window while a
+	// slow connect runs.
+	startupShown := make(chan struct{})
+	var startupShownOnce sync.Once
 	window.RegisterHook(events.Common.WindowShow, func(event *application.WindowEvent) {
 		appSvc.NoteWindowMinimized(false)
+		startupShownOnce.Do(func() { close(startupShown) })
 	})
 
 	window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
@@ -297,12 +320,45 @@ func run() error {
 	// in sync on every connect/disconnect afterwards).
 	appSvc.refreshTray()
 
-	// Elevated-child resume: the unelevated parent relaunched us with
-	// `--connect <id>` (see ensureElevatedForConnect/RelaunchAsAdmin)
-	// so the pending connect continues here, elevated. Takes
-	// precedence over the AutoConnect setting below; an unknown id
-	// is logged, never fatal to startup.
-	if connectID := parseConnectArg(os.Args[1:]); connectID != "" {
+	// Elevated-child resume / auto-connect: wait until the window runtime
+	// is ready and the window has been shown before attempting the
+	// connect. An elevated relaunch (Aether/TUN setup can take many
+	// seconds) used to run Connect synchronously before app.Run, so the
+	// user sat with no window at all until the connect finished or failed.
+	// `--connect <id>` (see ensureElevatedForConnect/RelaunchAsAdmin) takes
+	// precedence over the AutoConnect setting; an unknown id is logged,
+	// never fatal to startup.
+	startupArgs := os.Args[1:]
+	var startupConnectOnce sync.Once
+	window.RegisterHook(events.Common.WindowRuntimeReady, func(*application.WindowEvent) {
+		startupConnectOnce.Do(func() {
+			application.InvokeAsync(func() {
+				window.Show()
+				go func() {
+					// Wait for the window to actually be shown first, with a
+					// short fallback so a platform that never fires the show
+					// event still resumes the connect.
+					select {
+					case <-startupShown:
+					case <-time.After(3 * time.Second):
+					}
+					runStartupConnect(appSvc, store, startupArgs)
+				}()
+			})
+		})
+	})
+
+	return app.Run()
+}
+
+// runStartupConnect performs the startup --connect resume or AutoConnect
+// once the window is visible. Runs off the UI thread so a slow connect
+// never blocks the window event loop.
+func runStartupConnect(appSvc *App, store *ConfigStore, args []string) {
+	if appSvc == nil || store == nil {
+		return
+	}
+	if connectID := parseConnectArg(args); connectID != "" {
 		if _, ok := store.GetProfile(connectID); !ok {
 			appSvc.emitLog("gui", "error", fmt.Sprintf("[startup] ERROR elevated resume: profile %q not found", connectID))
 		} else if err := appSvc.Connect(connectID); err != nil {
@@ -310,13 +366,11 @@ func run() error {
 			appSvc.emitLog("gui", "error", msg)
 			appSvc.noteError(msg)
 		}
-	} else if settings := store.GetSettings(); settings.AutoConnect && settings.ActiveProfileID != "" && !hasNoAutoConnectArg(os.Args[1:]) {
+	} else if settings := store.GetSettings(); settings.AutoConnect && settings.ActiveProfileID != "" && !hasNoAutoConnectArg(args) {
 		if err := appSvc.Connect(settings.ActiveProfileID); err != nil {
 			msg := fmt.Sprintf("[startup] ERROR auto-connect: %v", err)
 			appSvc.emitLog("gui", "error", msg)
 			appSvc.noteError(msg)
 		}
 	}
-
-	return app.Run()
 }

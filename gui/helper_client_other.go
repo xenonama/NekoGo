@@ -6,9 +6,18 @@ import (
 	"errors"
 	"io"
 	"os/exec"
+	"sync"
 )
 
-// Non-Windows builds have no privilege split/elevated helper.
+// Non-Windows builds have no privilege split/elevated helper. The shared
+// kill-switch/status code still reads the helper globals, so they exist here
+// as empty state.
+
+var (
+	helperMu     sync.Mutex
+	activeHelper *helperClient
+	helperClosed bool
+)
 
 type helperProc struct {
 	pid int
@@ -24,7 +33,9 @@ func (s *helperStdin) Write(p []byte) (int, error) {
 }
 func (s *helperStdin) Close() error { return nil }
 
-type helperClient struct{}
+type helperClient struct {
+	pid int
+}
 
 func currentHelper() *helperClient { return nil }
 func helperAvailable() bool        { return false }

@@ -13,13 +13,17 @@ package main
 // and pins the fastest passing pair as the primary SNISelectedIP/
 // SNISelectedSNI so CoreManager/SpoofManager render their pools from the
 // fresh selection and health ranks. A failed manual "Ping & use" row uses
-// the same checked-matrix fallback scan.
+// the same checked-matrix fallback scan. When Auto-Scan is on and BOTH the
+// IP and SNI lists are empty, the scanner instead scans NekoGo's complete
+// pre-built list (sni_autoscan_prebuilt.go) and appends every passing
+// entry marked AutoAdded (a yellow star in the SNI tab).
 //
-// The scanner is bounded (candidate caps + per-probe and overall budgets),
-// shares the manual scanner's single-run slot and progress state, and
-// treats every failure as non-fatal: when nothing passes, the scan is
-// cancelled, or the budget expires without a success, the previous
-// selection stays in force. It never adds or removes list entries.
+// The checked-entry scanner is bounded (candidate caps + per-probe and
+// overall budgets), shares the manual scanner's single-run slot and
+// progress state, and treats every failure as non-fatal: when nothing
+// passes, the scan is cancelled, or the budget expires without a success,
+// the previous selection stays in force. For configured lists it never
+// adds or removes list entries.
 
 import (
 	"context"
@@ -32,15 +36,36 @@ import (
 )
 
 const (
-	sniAutoScanWorkers  = 16
-	sniAutoScanMaxIPs   = 32
-	sniAutoScanMaxSNIs  = 32
-	sniAutoScanPairTime = 3 * time.Second
+	// 32 workers and the 64-IP / 200-SNI candidate caps match the engine's
+	// endpoint/decoy pool limits, so the checked auto-scan can try the whole
+	// configured pool instead of truncating it at 32 entries.
+	sniAutoScanWorkers  = 32
+	sniAutoScanMaxIPs   = 64
+	sniAutoScanMaxSNIs  = 200
+	sniAutoScanPairTime = 4 * time.Second
 )
 
 // sniAutoScanBudget bounds how long one scan stage may run. It is a var
 // so tests can shorten a timeout case without sleeping.
-var sniAutoScanBudget = 15 * time.Second
+var sniAutoScanBudget = 45 * time.Second
+
+// sniAutoScanFallbackBudget bounds the cross-pool fallback (retry of
+// transient failures, then the union of checked and pre-built pools).
+var sniAutoScanFallbackBudget = 90 * time.Second
+
+// SNI auto-scan strategies. The default (empty or "all") probes every
+// candidate and pins the fastest passing pair; "first" stops as soon as a
+// pair passes and pins that one.
+const (
+	sniAutoScanStrategyAll   = "all"
+	sniAutoScanStrategyFirst = "first"
+)
+
+// sniAutoScanPickFirst reports whether the configured strategy is
+// "pick first responding" rather than "scan everything then pick best".
+func sniAutoScanPickFirst(settings Settings) bool {
+	return settings.SNIAutoScanStrategy == sniAutoScanStrategyFirst
+}
 
 // errSNIAutoScanBusy reports that the shared SNI scanner slot is already
 // occupied (a manual scan or another probe is draining).
@@ -156,6 +181,13 @@ func autoScanHealthRank(ok bool, ms int, at string) (rank, sortMs int) {
 }
 
 func autoScanCheckedIPs(list []SNIIP) []string {
+	return autoScanCheckedIPsCap(list, sniAutoScanMaxIPs)
+}
+
+// autoScanCheckedIPsCap is autoScanCheckedIPs with an explicit cap
+// (capN <= 0 means every checked entry). The cross-pool fallback uses
+// capN=0 so user entries beyond the engine pool limit are still tried.
+func autoScanCheckedIPsCap(list []SNIIP, capN int) []string {
 	type cand struct {
 		value string
 		rank  int
@@ -181,8 +213,8 @@ func autoScanCheckedIPs(list []SNIIP) []string {
 		}
 		return out[i].ms < out[j].ms
 	})
-	if len(out) > sniAutoScanMaxIPs {
-		out = out[:sniAutoScanMaxIPs]
+	if capN > 0 && len(out) > capN {
+		out = out[:capN]
 	}
 	values := make([]string, len(out))
 	for i, c := range out {
@@ -192,6 +224,12 @@ func autoScanCheckedIPs(list []SNIIP) []string {
 }
 
 func autoScanCheckedSNIs(list []SNISNI) []string {
+	return autoScanCheckedSNIsCap(list, sniAutoScanMaxSNIs)
+}
+
+// autoScanCheckedSNIsCap is autoScanCheckedSNIs with an explicit cap
+// (capN <= 0 means every checked entry).
+func autoScanCheckedSNIsCap(list []SNISNI, capN int) []string {
 	type cand struct {
 		value string
 		rank  int
@@ -217,8 +255,8 @@ func autoScanCheckedSNIs(list []SNISNI) []string {
 		}
 		return out[i].ms < out[j].ms
 	})
-	if len(out) > sniAutoScanMaxSNIs {
-		out = out[:sniAutoScanMaxSNIs]
+	if capN > 0 && len(out) > capN {
+		out = out[:capN]
 	}
 	values := make([]string, len(out))
 	for i, c := range out {
@@ -326,10 +364,10 @@ func autoScanMatrixPairs(ips, snis []string, skip map[string]bool) []autoScanPro
 // runAutoScanStage probes one bounded stage through the shared scanner
 // state. aborted=true means the owning Connect was invalidated (Disconnect
 // / Reconnect / shutdown), not a manual scan cancel.
-func (a *App) runAutoScanStage(parent context.Context, epoch uint64, pairs []autoScanProbePair) (results []autoScanPairResult, scanErr error, aborted bool) {
+func (a *App) runAutoScanStage(parent context.Context, epoch uint64, pairs []autoScanProbePair, stopOnFirst bool) (results []autoScanPairResult, scanErr error, aborted bool) {
 	stageCtx, cancel := context.WithTimeout(parent, sniAutoScanBudget)
 	defer cancel()
-	results, scanErr = a.runSNIAutoScanProbePairs(stageCtx, pairs)
+	results, scanErr = a.runSNIAutoScanProbePairsMode(stageCtx, pairs, stopOnFirst)
 	if parent.Err() != nil || !a.connectCurrent(epoch) {
 		return nil, nil, true
 	}
@@ -345,6 +383,9 @@ func (a *App) runAutoScanStage(parent context.Context, epoch uint64, pairs []aut
 // failure/cancel/timeout is logged and the connect continues with the
 // prior selection.
 func (a *App) autoScanSNIOnConnect(p *Profile, settings Settings, epoch uint64) error {
+	if sniAutoScanPrebuiltPending(settings) {
+		return a.autoScanPrebuiltOnConnect(p, settings, epoch)
+	}
 	ctx, release, ok := a.beginConnectAutoScan(epoch)
 	if !ok {
 		return errConnectAborted
@@ -368,7 +409,8 @@ func (a *App) autoScanSNIOnConnect(p *Profile, settings Settings, epoch uint64) 
 	if len(prePairs) > 0 {
 		emit("info", fmt.Sprintf("SNI auto-scan: checking %d selected IP/SNI pair(s) (%d checked IP(s), %d checked SNI(s))",
 			len(prePairs), len(checkedIPs), len(checkedSNIs)))
-		results, scanErr, aborted := a.runAutoScanStage(ctx, epoch, prePairs)
+		pickFirst := sniAutoScanPickFirst(settings)
+		results, scanErr, aborted := a.runAutoScanStage(ctx, epoch, prePairs, pickFirst)
 		if aborted {
 			return errConnectAborted
 		}
@@ -395,6 +437,27 @@ func (a *App) autoScanSNIOnConnect(p *Profile, settings Settings, epoch uint64) 
 		}
 		if len(preResults) == 0 && preTimedOut {
 			emit("warn", "SNI auto-scan timed out checking the selected IP/SNI; keeping the current selection")
+			return nil
+		}
+		// Pick-first stops at the first passing pair: pin it and skip the
+		// full matrix scan. Scan-all keeps the existing "all prechecks pass"
+		// shortcut so a healthy selection avoids the full scan too.
+		if pickFirst && countAutoScanPassed(preResults) > 0 {
+			best, _ := pickBestAutoScanPair(preResults)
+			applied, perr := a.persistAutoScanResults(preResults, best, true)
+			if perr != nil {
+				emit("error", fmt.Sprintf("SNI auto-scan: save result failed: %v", perr))
+				return nil
+			}
+			if applied {
+				emit("info", fmt.Sprintf("SNI auto-scan selected %s / %s (%d ms; first responding; skipping full scan)",
+					best.Result.IP, best.Result.SNI, best.Result.LatencyMs))
+				a.recordSNIAutoScanHistory("connect", best, true, len(preResults), countAutoScanPassed(preResults), "")
+			} else {
+				emit("warn", fmt.Sprintf("SNI auto-scan best %s / %s changed during the scan; keeping the current selection",
+					best.Result.IP, best.Result.SNI))
+				a.recordSNIAutoScanHistory("connect", best, false, len(preResults), countAutoScanPassed(preResults), "selection changed during scan")
+			}
 			return nil
 		}
 		if len(preResults) == len(prePairs) && !preTimedOut && countAutoScanPassed(preResults) == len(preResults) {
@@ -435,7 +498,7 @@ func (a *App) autoScanSNIOnConnect(p *Profile, settings Settings, epoch uint64) 
 	var stage2Err error
 	if len(stagePairs) > 0 {
 		emit("info", fmt.Sprintf("SNI auto-scan probing %d IP(s) x %d SNI(s) (%d pairs)", len(ips), len(snis), len(stagePairs)))
-		results, scanErr, aborted := a.runAutoScanStage(ctx, epoch, stagePairs)
+		results, scanErr, aborted := a.runAutoScanStage(ctx, epoch, stagePairs, sniAutoScanPickFirst(settings))
 		if aborted {
 			return errConnectAborted
 		}
@@ -466,6 +529,34 @@ func (a *App) autoScanSNIOnConnect(p *Profile, settings Settings, epoch uint64) 
 	timedOut := errors.Is(stage2Err, context.DeadlineExceeded) || (preTimedOut && len(preResults) < len(prePairs))
 
 	best, hasBest := pickBestAutoScanPair(merged)
+	if !hasBest {
+		// Exhaustive cross-pool fallback: retry transient failures once,
+		// then widen to the union of every selected checked entry, the
+		// resolved candidates and the pre-built lists (with anchored
+		// dimension sweeps) before giving up on the checked pool.
+		fb := a.autoScanFallbackPools(ctx, settings, ips, snis, merged, sniAutoScanPickFirst(settings), emit, func() bool {
+			return ctx.Err() != nil || !a.connectCurrent(epoch)
+		})
+		if fb.Aborted {
+			return errConnectAborted
+		}
+		if fb.Busy {
+			emit("warn", "SNI auto-scan skipped: a scan is already running")
+			return nil
+		}
+		if fb.Cancelled {
+			emit("info", "SNI auto-scan cancelled; keeping the current selection")
+			probed := len(merged) + len(fb.Results)
+			passed := countAutoScanPassed(merged) + countAutoScanPassed(fb.Results)
+			a.recordSNIAutoScanHistory("connect", autoScanPairResult{}, false, probed, passed, "cancelled")
+			return nil
+		}
+		if fb.TimedOut {
+			timedOut = true
+		}
+		merged = append(merged, fb.Results...)
+		best, hasBest = pickBestAutoScanPair(merged)
+	}
 	applied, err := a.persistAutoScanResults(merged, best, hasBest)
 	if err != nil {
 		emit("error", fmt.Sprintf("SNI auto-scan: save results failed: %v", err))
@@ -505,6 +596,9 @@ func (a *App) autoScanAfterFailedPing(startedIP, startedSNI string) (autoScanPai
 	if !settings.SNIAutoScanOnConnect {
 		return autoScanPairResult{}, false
 	}
+	if sniAutoScanPrebuiltPending(settings) {
+		return a.autoScanPrebuiltAfterFailedPing(startedIP, startedSNI)
+	}
 	startedIP = strings.TrimSpace(startedIP)
 	startedSNI = normalizeFakeSNI(startedSNI)
 	ips := autoScanCheckedIPs(settings.SNIIPs)
@@ -519,7 +613,7 @@ func (a *App) autoScanAfterFailedPing(startedIP, startedSNI string) (autoScanPai
 		startedIP, startedSNI, len(ips), len(snis)))
 	stageCtx, cancel := context.WithTimeout(context.Background(), sniAutoScanBudget)
 	defer cancel()
-	results, scanErr := a.runSNIAutoScanProbesSkip(stageCtx, ips, snis, startedIP, startedSNI)
+	results, scanErr := a.runSNIAutoScanProbesSkipMode(stageCtx, ips, snis, startedIP, startedSNI, sniAutoScanPickFirst(settings))
 	if errors.Is(scanErr, errSNIAutoScanBusy) {
 		a.emitLog("spoof", "warn", "SNI auto-scan skipped after failed ping: a scan is already running")
 		return autoScanPairResult{}, false
@@ -530,6 +624,24 @@ func (a *App) autoScanAfterFailedPing(startedIP, startedSNI string) (autoScanPai
 		return autoScanPairResult{}, false
 	}
 	best, hasBest := pickBestAutoScanPair(results)
+	fallbackTimedOut := false
+	if !hasBest {
+		emit := func(level, msg string) { a.emitLog("spoof", level, msg) }
+		fb := a.autoScanFallbackPools(context.Background(), settings, ips, snis, results, sniAutoScanPickFirst(settings), emit, nil)
+		if fb.Busy {
+			a.emitLog("spoof", "warn", "SNI auto-scan skipped after failed ping: a scan is already running")
+			return autoScanPairResult{}, false
+		}
+		if fb.Cancelled {
+			a.emitLog("spoof", "info", "SNI auto-scan cancelled after failed ping; keeping the current selection")
+			a.recordSNIAutoScanHistory("ping", autoScanPairResult{}, false, len(results)+len(fb.Results),
+				countAutoScanPassed(results)+countAutoScanPassed(fb.Results), "cancelled")
+			return autoScanPairResult{}, false
+		}
+		fallbackTimedOut = fb.TimedOut
+		results = append(results, fb.Results...)
+		best, hasBest = pickBestAutoScanPair(results)
+	}
 	applied, err := a.persistAutoScanResults(results, best, hasBest)
 	if err != nil {
 		a.emitLog("spoof", "error", fmt.Sprintf("SNI auto-scan: save results failed: %v", err))
@@ -537,8 +649,14 @@ func (a *App) autoScanAfterFailedPing(startedIP, startedSNI string) (autoScanPai
 		return autoScanPairResult{}, false
 	}
 	if !hasBest {
-		a.emitLog("spoof", "warn", fmt.Sprintf("SNI auto-scan after failed ping: %d pair(s) probed, none passed; keeping the current selection", len(results)))
-		a.recordSNIAutoScanHistory("ping", autoScanPairResult{}, false, len(results), countAutoScanPassed(results), "no passing pair")
+		msg := fmt.Sprintf("SNI auto-scan after failed ping: %d pair(s) probed, none passed; keeping the current selection", len(results))
+		errText := "no passing pair"
+		if fallbackTimedOut {
+			msg = fmt.Sprintf("SNI auto-scan after failed ping timed out after %d probe(s); no working pair, keeping the current selection", len(results))
+			errText = "timed out; no working pair"
+		}
+		a.emitLog("spoof", "warn", msg)
+		a.recordSNIAutoScanHistory("ping", autoScanPairResult{}, false, len(results), countAutoScanPassed(results), errText)
 		return autoScanPairResult{}, false
 	}
 	if !applied {
@@ -567,11 +685,15 @@ func (a *App) runSNIAutoScanProbes(parent context.Context, ips, snis []string) (
 // for a different SNI/IP combination and does not retry the probe that
 // just failed.
 func (a *App) runSNIAutoScanProbesSkip(parent context.Context, ips, snis []string, skipIP, skipSNI string) ([]autoScanPairResult, error) {
+	return a.runSNIAutoScanProbesSkipMode(parent, ips, snis, skipIP, skipSNI, false)
+}
+
+func (a *App) runSNIAutoScanProbesSkipMode(parent context.Context, ips, snis []string, skipIP, skipSNI string, stopOnFirst bool) ([]autoScanPairResult, error) {
 	var skip map[string]bool
 	if skipIP != "" && skipSNI != "" {
 		skip = map[string]bool{autoScanPairKey(skipIP, skipSNI): true}
 	}
-	return a.runSNIAutoScanProbePairs(parent, autoScanMatrixPairs(ips, snis, skip))
+	return a.runSNIAutoScanProbePairsMode(parent, autoScanMatrixPairs(ips, snis, skip), stopOnFirst)
 }
 
 // runSNIAutoScanProbePairs probes one explicit list of pairs with bounded
@@ -580,6 +702,16 @@ func (a *App) runSNIAutoScanProbesSkip(parent context.Context, ips, snis []strin
 // scan context's cancellation/timeout are dropped rather than reported
 // as failures, so cancellation never stamps a working row as dead.
 func (a *App) runSNIAutoScanProbePairs(parent context.Context, pairs []autoScanProbePair) ([]autoScanPairResult, error) {
+	return a.runSNIAutoScanProbePairsMode(parent, pairs, false)
+}
+
+// runSNIAutoScanProbePairsMode is runSNIAutoScanProbePairs with the
+// strategy switch: stopOnFirst stops dispatching new pairs as soon as a
+// probe passes (pick-first-responding), while the default probes every
+// pair so the caller can pick the fastest (scan-all-then-best). Probes
+// already in flight when the first pass lands still complete and are
+// returned, so the caller can pin the fastest of that small batch.
+func (a *App) runSNIAutoScanProbePairsMode(parent context.Context, pairs []autoScanProbePair, stopOnFirst bool) ([]autoScanPairResult, error) {
 	total := len(pairs)
 	if total == 0 {
 		return nil, nil
@@ -606,6 +738,12 @@ func (a *App) runSNIAutoScanProbePairs(parent context.Context, pairs []autoScanP
 
 	jobs := make(chan autoScanProbePair)
 	results := make(chan autoScanPairResult, total)
+	// found is closed on the first passing probe in pick-first mode so the
+	// dispatcher stops handing out new pairs; workers finish what is in
+	// flight and then drain. It is independent of ctx so a strategy stop is
+	// not reported as a cancellation.
+	found := make(chan struct{})
+	var foundOnce sync.Once
 	var wg sync.WaitGroup
 	for w := 0; w < sniAutoScanWorkers; w++ {
 		wg.Add(1)
@@ -621,6 +759,9 @@ func (a *App) runSNIAutoScanProbePairs(parent context.Context, pairs []autoScanP
 				sniScanState.done++
 				sniScanState.last = j.IP + " / " + j.SNI
 				sniScanState.mu.Unlock()
+				if stopOnFirst && r.OK {
+					foundOnce.Do(func() { close(found) })
+				}
 			}
 		}()
 	}
@@ -629,6 +770,8 @@ func (a *App) runSNIAutoScanProbePairs(parent context.Context, pairs []autoScanP
 		for _, p := range pairs {
 			select {
 			case <-ctx.Done():
+				return
+			case <-found:
 				return
 			case jobs <- p:
 			}
@@ -688,8 +831,10 @@ func autoScanLatencyRank(ms int) int {
 
 // persistAutoScanResults stamps the matching existing checked rows (best
 // result per IP / per normalized SNI) and pins the winning pair when it
-// is still present and checked (or is a loose fallback target). Entries
-// are never added, removed, checked, unchecked or renamed.
+// is still present and checked (or is a loose fallback target). For the
+// checked-entry flow entries are never added, removed, checked, unchecked
+// or renamed (the both-lists-empty pre-built flow uses
+// persistPrebuiltAutoScanResults, which does append passing entries).
 func (a *App) persistAutoScanResults(results []autoScanPairResult, best autoScanPairResult, hasBest bool) (bool, error) {
 	byIP := make(map[string]SNIPairResult, len(results))
 	bySNI := make(map[string]SNIPairResult, len(results))

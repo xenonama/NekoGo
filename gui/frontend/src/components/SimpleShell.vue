@@ -148,8 +148,6 @@
         <template v-else-if="view === 'settings'">
           <SettingsPanel @navigate="onNav" />
           <template v-if="advanced">
-            <h4 class="nb-adv-div">Backup &amp; reset</h4>
-            <BackupWorkspace />
             <h4 class="nb-adv-div">Core config</h4>
             <ConfigWorkspace ref="configPanel" @goto="onGoto" />
           </template>
@@ -274,7 +272,6 @@ import AetherPanel from './AetherPanel.vue'
 import ChainPanel from './ChainPanel.vue'
 import About from './About.vue'
 import Icon from './Icon.vue'
-import BackupWorkspace from './adv/BackupWorkspace.vue'
 import ConfigWorkspace from './adv/ConfigWorkspace.vue'
 import ProfileToolsPanel from './adv/ProfileToolsPanel.vue'
 

@@ -362,6 +362,17 @@ func NewConfigStore(dir string) (*ConfigStore, error) {
 			}
 		}
 	}
+	// Profiles saved with dialMode/finalmask by an earlier build kept the
+	// sing-box default core even though both are Xray-only stream settings.
+	// Correct the stored core on load so the profile list and connect both
+	// agree; the builders already force Xray at connect time.
+	if n := migrateStreamShapingCore(c.profiles); n > 0 && loaded {
+		if err := c.saveConfigLocked(); err != nil {
+			log.Printf("[config] stream-shaping core migration: save failed: %v", err)
+		} else {
+			log.Printf("[config] stream-shaping core migration: %d profile(s) moved to xray", n)
+		}
+	}
 	// TUN stack migration (one-time). NekoGo hardcoded the OS stack until
 	// tunStack became a setting, and the first save after that wrote the
 	// hardcode into config.json as though it had been chosen. The OS
@@ -404,12 +415,79 @@ func migrateSpoofProfiles(profiles []Profile) int {
 		if p.Core != CoreSingBox {
 			continue
 		}
+		// Legacy PattN Decoy222/oob rows belong on Xray; the follow-up
+		// stream-shaping migration seeds their dialMode and moves them.
+		if legacyDecoyDialMode(p.Name) != "" {
+			continue
+		}
 		if spoofAutoDetect(p) {
 			p.Core = CoreSpoof
 			n++
 		}
 	}
 	return n
+}
+
+// migrateStreamShapingCore moves profiles carrying Xray-only stream shaping
+// (dialMode from PattN/Patterniha or finalmask from F&F links) off the
+// sing-box default onto CoreXray. Legacy feed rows whose name still says
+// Decoy222 or IPv6 oob but whose dialMode/finalmask was dropped by an older
+// build are seeded with the matching PattN preset so they move to Xray too
+// even when a subscription refresh no longer carries them. Spoof profiles,
+// raw outbounds, unsupported protocols and aether (which only round-trips
+// dialMode) are left alone.
+func migrateStreamShapingCore(profiles []Profile) int {
+	n := 0
+	for i := range profiles {
+		p := &profiles[i]
+		if p.Core != CoreSingBox || p.Core.IsSpoof() || strings.TrimSpace(p.RawOutbound) != "" {
+			continue
+		}
+		protocol := strings.ToLower(strings.TrimSpace(p.Protocol))
+		if protocol == "aether" || !xrayProtocols[protocol] {
+			continue
+		}
+		if p.DialMode == "" && strings.TrimSpace(p.FinalMask) == "" {
+			dm := legacyDecoyDialMode(p.Name)
+			if dm == "" {
+				continue
+			}
+			p.DialMode = dm
+		} else if p.DialMode == "" {
+			// A legacy row may have kept its finalmask while losing
+			// dialMode; restore the preset its name implies.
+			if dm := legacyDecoyDialMode(p.Name); dm != "" {
+				p.DialMode = dm
+			}
+		}
+		p.Core = CoreXray
+		n++
+	}
+	return n
+}
+
+// legacyDecoyDialMode maps a pre-shaping PattN feed profile name onto the
+// dialMode preset its feed row used to carry. Names are matched on a word
+// boundary so unrelated labels (for example "Decoy2221") are untouched.
+func legacyDecoyDialMode(name string) string {
+	n := strings.ToLower(strings.TrimSpace(name))
+	match := func(prefix string) bool {
+		if !strings.HasPrefix(n, prefix) {
+			return false
+		}
+		if len(n) == len(prefix) {
+			return true
+		}
+		c := n[len(prefix)]
+		return !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))
+	}
+	switch {
+	case match("decoy222"):
+		return "Decoy222.auto.chatgpt.com"
+	case match("ipv6 oob"):
+		return "oob.0,0"
+	}
+	return ""
 }
 
 // removePlaceholderProfiles drops the shipped demo rows that older builds
@@ -824,6 +902,26 @@ func (c *ConfigStore) UpdateProfileCountry(id, code, name string, at *time.Time)
 	return false
 }
 
+// UpdateProfileCountryProbeAt stamps ONLY the measured-egress probe
+// timestamp on the stored row, under the lock (runtime sidecar only, like
+// UpdateProfileCountry). Reports whether the row existed.
+func (c *ConfigStore) UpdateProfileCountryProbeAt(id string, at *time.Time) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, e := range c.profiles {
+		if e.ID != id {
+			continue
+		}
+		if sameTime(e.CountryProbeAt, at) {
+			return true
+		}
+		c.profiles[i].CountryProbeAt = cloneTimePtr(at)
+		c.markStateChangedLocked()
+		return true
+	}
+	return false
+}
+
 // SaveFile writes the current in-memory state to config.json (one
 // atomic write). Callers that used UpdateProfile must call it once
 // when their batch is done.
@@ -989,9 +1087,15 @@ func (c *ConfigStore) SaveSettings(s Settings) error {
 	s.SNIAutoScanHistory = c.settings.SNIAutoScanHistory
 	s.CoreOverrides = c.settings.CoreOverrides
 	s.SNIConfig = c.settings.SNIConfig
-	s.SNIIPs = mergeSNIIPStamps(s.SNIIPs, c.settings.SNIIPs)
-	s.SNISNIs = mergeSNIStamps(s.SNISNIs, c.settings.SNISNIs)
-	if s.SNISelectionRev < c.settings.SNISelectionRev {
+	// A snapshot loaded before the scanner appended pre-built auto-added
+	// entries carries an older selection revision and empty lists; keep
+	// those scanner-owned entries instead of resurrecting the empty
+	// pre-scan state. An intentional tab edit bumps the revision and its
+	// entry set wins (including removals).
+	staleSelection := s.SNISelectionRev < c.settings.SNISelectionRev
+	s.SNIIPs = mergeSNIIPStamps(s.SNIIPs, c.settings.SNIIPs, staleSelection)
+	s.SNISNIs = mergeSNIStamps(s.SNISNIs, c.settings.SNISNIs, staleSelection)
+	if staleSelection {
 		s.SNISelectedIP = c.settings.SNISelectedIP
 		s.SNISelectedSNI = c.settings.SNISelectedSNI
 		s.SNISelectionRev = c.settings.SNISelectionRev
@@ -1016,10 +1120,10 @@ func (c *ConfigStore) SaveSettings(s Settings) error {
 // posts. The tab owns the entry set, Source and Selected; the scanner owns
 // LastOK/LastMs/LastAt/LastTLS and writes them through UpdateSNI, including
 // on a cancelled run. A snapshot taken before that write would erase it.
-func mergeSNIIPStamps(incoming, live []SNIIP) []SNIIP {
-	if len(incoming) == 0 || len(live) == 0 {
-		return incoming
-	}
+// AutoAdded entries appended by the both-lists-empty pre-built scan are
+// scanner-owned too: preserveAuto (a stale snapshot's older selection
+// revision) carries any that the posted snapshot has not seen yet.
+func mergeSNIIPStamps(incoming, live []SNIIP, preserveAuto bool) []SNIIP {
 	by := make(map[string]SNIIP, len(live))
 	for _, e := range live {
 		by[e.IP] = e
@@ -1030,16 +1134,29 @@ func mergeSNIIPStamps(incoming, live []SNIIP) []SNIIP {
 			incoming[i].LastAt, incoming[i].LastTLS = old.LastAt, old.LastTLS
 			incoming[i].LastIssuer, incoming[i].LastSubject = old.LastIssuer, old.LastSubject
 			incoming[i].LastALPN, incoming[i].LastErrorKind = old.LastALPN, old.LastErrorKind
+			if old.AutoAdded {
+				incoming[i].AutoAdded = true
+			}
+		}
+	}
+	if preserveAuto && len(live) > 0 {
+		present := make(map[string]bool, len(incoming))
+		for _, e := range incoming {
+			present[e.IP] = true
+		}
+		for _, e := range live {
+			if !e.AutoAdded || present[e.IP] {
+				continue
+			}
+			present[e.IP] = true
+			incoming = append(incoming, e)
 		}
 	}
 	return incoming
 }
 
 // mergeSNIStamps is mergeSNIIPStamps for the decoy-SNI list.
-func mergeSNIStamps(incoming, live []SNISNI) []SNISNI {
-	if len(incoming) == 0 || len(live) == 0 {
-		return incoming
-	}
+func mergeSNIStamps(incoming, live []SNISNI, preserveAuto bool) []SNISNI {
 	by := make(map[string]SNISNI, len(live))
 	for _, e := range live {
 		by[e.Host] = e
@@ -1050,9 +1167,61 @@ func mergeSNIStamps(incoming, live []SNISNI) []SNISNI {
 			incoming[i].LastAt, incoming[i].LastTLS = old.LastAt, old.LastTLS
 			incoming[i].LastIssuer, incoming[i].LastSubject = old.LastIssuer, old.LastSubject
 			incoming[i].LastALPN, incoming[i].LastErrorKind = old.LastALPN, old.LastErrorKind
+			if old.AutoAdded {
+				incoming[i].AutoAdded = true
+			}
+		}
+	}
+	if preserveAuto && len(live) > 0 {
+		present := make(map[string]bool, len(incoming))
+		for _, e := range incoming {
+			present[e.Host] = true
+		}
+		for _, e := range live {
+			if !e.AutoAdded || present[e.Host] {
+				continue
+			}
+			present[e.Host] = true
+			incoming = append(incoming, e)
 		}
 	}
 	return incoming
+}
+
+// autoAddedIPKeys/autoAddedSNIKeys identify the scanner-owned pre-built
+// auto-added entries so UpdateSNI can bump SNISelectionRev when the
+// scanner appends them (keeping stale settings snapshots from dropping
+// them while still accepting explicit tab edits and removals).
+func autoAddedIPKeys(list []SNIIP) map[string]bool {
+	out := make(map[string]bool)
+	for _, e := range list {
+		if e.AutoAdded {
+			out[strings.TrimSpace(e.IP)] = true
+		}
+	}
+	return out
+}
+
+func autoAddedSNIKeys(list []SNISNI) map[string]bool {
+	out := make(map[string]bool)
+	for _, e := range list {
+		if e.AutoAdded {
+			out[normalizeFakeSNI(e.Host)] = true
+		}
+	}
+	return out
+}
+
+func sameStringKeySet(a, b map[string]bool) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if !b[k] {
+			return false
+		}
+	}
+	return true
 }
 
 // UpdateCoreOverrides applies fn to the live override map under the
@@ -1181,16 +1350,21 @@ func (c *ConfigStore) SetStartOnBoot(enabled bool) error {
 // SNISelectedIP/SNI, SNIIPs/SNISNIs) atomically: a locked RMW like
 // AddSubscription, so a concurrent SaveSettings cannot clobber the
 // scanner or the SNI tab (same BUG-043 contract). When fn changes the
-// pinned pair it bumps SNISelectionRev so a settings snapshot loaded
-// before this write cannot revert the new pins (see SaveSettings).
+// pinned pair or the scanner-owned AutoAdded entries it bumps
+// SNISelectionRev so a settings snapshot loaded before this write cannot
+// revert the new pins/list (see SaveSettings).
 func (c *ConfigStore) UpdateSNI(fn func(*Settings)) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	previous := c.settings
 	previous.SNIIPs = cloneSlice(c.settings.SNIIPs)
 	previous.SNISNIs = cloneSlice(c.settings.SNISNIs)
+	prevAutoIPs := autoAddedIPKeys(c.settings.SNIIPs)
+	prevAutoSNIs := autoAddedSNIKeys(c.settings.SNISNIs)
 	fn(&c.settings)
-	if c.settings.SNISelectedIP != previous.SNISelectedIP || c.settings.SNISelectedSNI != previous.SNISelectedSNI {
+	autoAddedChanged := !sameStringKeySet(prevAutoIPs, autoAddedIPKeys(c.settings.SNIIPs)) ||
+		!sameStringKeySet(prevAutoSNIs, autoAddedSNIKeys(c.settings.SNISNIs))
+	if c.settings.SNISelectedIP != previous.SNISelectedIP || c.settings.SNISelectedSNI != previous.SNISelectedSNI || autoAddedChanged {
 		c.settings.SNISelectionRev = previous.SNISelectionRev + 1
 	}
 	durableChanged := !settingsDurableEqual(previous, c.settings)

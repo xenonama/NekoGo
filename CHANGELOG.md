@@ -7,6 +7,8 @@ first.
 
 ## [Unreleased]
 
+## [1.0.0-beta.18] - 2026-12-28
+
 ### Security
 
 - **Credential exposure notice.** README, README_FA and the new SECURITY.md
@@ -15,8 +17,83 @@ first.
   credentials) in the public history, and give rotation guidance. The file
   stays untracked and excluded from exports.
 
+### Added
+
+- **Linux x86_64 release.** The release workflow now compiles and packages a
+  portable Linux build (`NekoGo-Linux-v<version>-amd64.tar.gz`) on Ubuntu
+  GitHub Actions alongside the Windows artifacts. The archive ships the
+  Wails3/GTK3 GUI, `nekogo_core`, patched Xray (`patterniha/Xray-core`),
+  official sing-box, mihomo and Aether with its `pt/` transports, plus
+  upstream licenses and attribution. Linux configuration lives in
+  `~/.config/nekogo`, and engines resolve as extensionless binaries from
+  `bin/`.
+- **PattN `dialMode` / Decoy222 support.** Profiles, links and the profile
+  form carry the Xray `streamSettings.sockopt.dialMode` option (`oob`/`ttl`
+  and Decoy222) from PattN by Patterniha (patterniha/PattN), rendered verbatim
+  by NekoGo's Xray builder (including WireGuard outbounds) and validated
+  against patterniha/Xray-core's grammar before save. Profiles with a
+  `dialMode` run on Xray regardless of the global engine picker, the option
+  round-trips through vless/trojan/vmess/WireGuard/aether share links, and
+  the Xray updater/build now fetch patterniha/Xray-core (branch `decoy222`).
+  Decoy222 works on Windows 10 as well as Windows 11: patterniha/Xray-core
+  uses WinDivert when elevated and its TransmitFile path when not elevated.
+  NekoGo Core has no Decoy222 implementation yet, so these profiles stay on
+  Xray until that support is added.
+
+### Changed
+
+- **Linux builds and updates are platform-aware.** Linux resolves extensionless
+  engine binaries from `bin/`, reports a clear Windows-only error for SNI
+  spoofing instead of looking for WinDivert, and automatic/self updates explain
+  that Linux builds are updated manually from the release archive. The Linux
+  `nekogo_core` build omits `with_naive_outbound` (Naive outbound).
+- **Linux limitations documented in the package.** TUN helper/admin elevation,
+  system proxy, autostart, Windows Firewall kill switch, DPAPI credential
+  encryption, the named-pipe control server/`nekogo-cli`, WinDivert SNI
+  spoofing and the Windows update helper/manifest flow are unavailable on
+  Linux. The GUI requires the GTK3 and WebKitGTK 4.1 runtime libraries.
+
 ### Fixed
 
+- **Live traffic updates smoothly.** The SNI spoofing engine now emits its
+  `[STATS]` snapshot every 200 ms instead of every 5 s, and the GUI samples
+  cumulative counters at 4 Hz into a shared 240-point (60-second) series with
+  time-based easing for the traffic chart and sparkline. This removes the
+  choppy live-traffic jumps on SNI-spoof connections and keeps the Home card,
+  traffic stats and traffic chart in sync. The B/s text readouts on the Home
+  card and Console traffic stats refresh once per second from that same series
+  so the numbers stay readable instead of flickering every sample.
+- **TUN Reconnect keeps the internet up.** Reconnecting or disconnecting in
+  TUN mode now waits for the core's full Box.Close (Wintun adapter removal and
+  route cleanup) over the Stop RPC and for the old core process to exit before
+  the next core starts; the GUI unload timeout is 25 s and only terminates the
+  core after unload returns, and the core's Stop RPC, SIGTERM/waitpid shutdown
+  and start-cleanup paths all wait for complete close. The vendored sing-tun
+  fork flushes stale routes on Windows TUN Start/Close, replaces colliding
+  routes and cleans partial route tables on failure, so a leftover `nekogo_tun`
+  adapter or route table from an interrupted teardown can no longer blackhole
+  traffic. The aether early-return teardown also clears the TUN stats session.
+- **SNI spoofing generator converts decoy configs cleanly.** Promo `#...`
+  suffixes left in ws/xhttp paths by decoy feeds corrupted the request target
+  of generated SNI-spoofing profiles; the generator, save path and transport
+  builders now cut the promo fragment while keeping real pre-`#` query
+  parameters, and converted profiles drop Xray-only stream shaping
+  (`dialMode`, finalmask, TLS fragment) so the spoof engine gets an intact
+  ClientHello. Link import now splits the name at the last `#` and keeps
+  query parameters after stray `#` characters, and Xray outbounds render the
+  flat `settings` shape required by Xray 26.12+.
+- **Decoy222 and IPv6 oob configs import and refresh on Xray.** Links carrying
+  `dialMode` now resolve and store as Xray profiles instead of the sing-box
+  default, and the Xray finalmask loader accepts the fork's full TCP mask list
+  including the `merge` pass used by IPv6 oob configs. Subscription refresh
+  fills missing `dialMode`, finalmask and fragment fields on existing profiles
+  in place (preserving id, name, group and source) rather than skipping them
+  or adding duplicates, and config load corrects the stored core for profiles
+  that already carry those Xray-only stream-shaping fields. Stale
+  `Decoy222`/`IPv6 oob` rows left on sing-box without shaping by older builds
+  are also moved to Xray on load with the matching PattN preset
+  (`Decoy222.auto.chatgpt.com` / `oob.0,0`), while converted SNI-spoofing
+  profiles stay on the spoof core.
 - **Aether connects without an administrator relaunch.** When an earlier
   elevated run left Administrators-owned identity files that best-effort ACL
   repair cannot change, startup and connect move the identity folder to a

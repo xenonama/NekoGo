@@ -5,7 +5,7 @@
 // fails and the stores fall back to mock data.
 import * as App from '../bindings/nekogo/app.js'
 import { ref } from 'vue'
-import type { AetherIdentityImportResult, AetherKeyInfo, AetherKeysSettings, AetherKeysStatus, AetherScanHistoryEntry, AetherScanResult, AetherScanStatus, AetherSNIHealth, ChainExitMap, CloudflareApplyRequest, CloudflareScanRequest, CloudflareScanResult, CloudflareScanStatus, ConfigRepairReport, ConnectionList, ConnectTrace, ConnStatus, CountryRefreshResult, DiagnosticsExport, GeoIPStatus, HelperAuditEntry, IPTestResult, KillSwitchStatus, KillSwitchTestResult, LastNetworkResults, LinkImportResult, LogEntry, MemoryStats, PrivilegeStatus, Profile, ProfileValidation, Settings, SNIAutoScanHistoryEntry, SNIPairResult, SNIScanStatus, SNIConfig, SpoofPreviewResult, SpoofStats, SpoofStatus, SpeedTestResult, Stats, Subscription, TestResult, TorBridgeRefreshResult, UpdatableComponent, URLTestResult, WgKeyPair } from './types'
+import type { AetherIdentityImportResult, AetherKeyInfo, AetherKeysSettings, AetherKeysStatus, AetherScanHistoryEntry, AetherScanResult, AetherScanStatus, AetherSNIHealth, ChainExitMap, CloudflareApplyRequest, CloudflareScanRequest, CloudflareScanResult, CloudflareScanStatus, ConfigRepairReport, ConnectionList, ConnectTrace, ConnStatus, CountryRefreshResult, DiagnosticsExport, GeoIPStatus, HelperAuditEntry, IPTestResult, KillSwitchStatus, KillSwitchTestResult, LastNetworkResults, LinkImportResult, LogEntry, MemoryStats, PrivilegeStatus, Profile, ProfileValidation, Settings, SNIAutoScanHistoryEntry, SNIPairResult, SNIScanStatus, SNIConfig, SpoofPreviewResult, SpoofStats, SpoofStatus, SpeedTestResult, Stats, Subscription, TestResult, TorBridgeRefreshResult, UpdatableComponent, URLTestResult } from './types'
 import { defaultSettings } from './types'
 
 let useBackend = false
@@ -68,7 +68,9 @@ export const backend = {
   // BUG-013: fall back to defaults when the binding ever resolves
   // null/undefined, so the shell never deref-crashes on startup.
   getSettings: async (): Promise<Settings> =>
-    (await App.GetSettings()) ?? { ...defaultSettings },
+    // Generated bindings type Go string fields as plain string; the UI
+    // narrows a few of them (e.g. sniAutoScanStrategy) to literal unions.
+    ((await App.GetSettings()) ?? { ...defaultSettings }) as Settings,
   saveSettings: (s: Settings) =>
     Promise.resolve(App.SaveSettings(s as unknown as Parameters<typeof App.SaveSettings>[0])),
   connect: (id: string) => Promise.resolve(App.Connect(id)),
@@ -358,13 +360,6 @@ export const backend = {
     Promise.resolve(App.SetSystemDNS(clear)),
   isSupported: (kind: string) =>
     Promise.resolve(App.IsSupported(kind)),
-  genWgKeyPair: async (): Promise<WgKeyPair> => {
-    const r = await App.GenWgKeyPair()
-    if (!r) throw new Error('empty keypair result')
-    return r as unknown as WgKeyPair
-  },
-  deriveWgPublicKey: (privateKey: string): Promise<string> =>
-    Promise.resolve(App.DeriveWgPublicKey(privateKey)),
   // Shared Cloudflare TLS scanner (Settings -> Tools and endpoint pickers).
   scanCloudflare: async (req: CloudflareScanRequest): Promise<CloudflareScanResult[]> =>
     (await App.ScanCloudflare(req as unknown as Parameters<typeof App.ScanCloudflare>[0])) ?? [],
@@ -398,6 +393,11 @@ export const backend = {
     Promise.resolve(App.SpoofStart(profileId)),
   spoofUseProfile: async (profileId: string): Promise<Profile> => {
     const p = await App.SpoofUseProfile(profileId)
+    if (!p) throw new Error('empty profile result')
+    return p as unknown as Profile
+  },
+  generateSpoofProfile: async (sourceId: string, name: string): Promise<Profile> => {
+    const p = await App.GenerateSpoofProfile(sourceId, name)
     if (!p) throw new Error('empty profile result')
     return p as unknown as Profile
   },

@@ -9,6 +9,8 @@ import (
 	"strings"
 	"syscall"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 // Elevated relaunch (Windows): privileged driver operations require
@@ -126,4 +128,90 @@ var guiElevated = func() (bool, error) {
 // without killing the test process.
 var elevateExiter = func(code int) {
 	os.Exit(code)
+}
+
+// userIsAdministrator reports whether the current process token is a member
+// of the built-in Administrators group, even when UAC has filtered the token
+// down to a standard-integrity token. Being in the group is what lets an
+// ordinary double-click elevate through the UAC prompt; a standard user would
+// be asked for another account's credentials instead, so they are not
+// auto-prompted on startup.
+var userIsAdministrator = func() bool {
+	token := windows.GetCurrentProcessToken()
+	admins, err := windows.CreateWellKnownSid(windows.WinBuiltinAdministratorsSid)
+	if err != nil {
+		return false
+	}
+	// IsMember/CheckTokenMembership only reports enabled groups, so it returns
+	// false for an unelevated UAC-filtered token where Administrators is present
+	// with SE_GROUP_USE_FOR_DENY_ONLY. Inspect TokenGroups directly: the group
+	// SID is still there even when filtered, which is exactly the case startup
+	// auto-elevation needs to detect.
+	groups, err := token.GetTokenGroups()
+	if err != nil {
+		return false
+	}
+	for _, g := range groups.AllGroups() {
+		if g.Sid != nil && g.Sid.Equals(admins) {
+			return true
+		}
+	}
+	return false
+}
+
+// hasNoAutoElevateArg reports the opt-out flag for startup auto-elevation.
+func hasNoAutoElevateArg(args []string) bool {
+	for _, arg := range args {
+		if arg == "--no-auto-elevate" {
+			return true
+		}
+	}
+	return false
+}
+
+// stripWaitForParentArgs removes an inherited --wait-for-parent argument so
+// auto-elevation never hands the child a duplicate/invalid wait PID.
+func stripWaitForParentArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		switch {
+		case arg == "--wait-for-parent":
+			i++ // drop its value too (if present)
+		case strings.HasPrefix(arg, "--wait-for-parent="):
+		default:
+			out = append(out, arg)
+		}
+	}
+	return out
+}
+
+// shouldAutoElevateAtStartup reports whether an unelevated run should
+// relaunch itself elevated before initialising the app. Only Windows
+// administrator accounts (by token group membership) are prompted; an
+// elevation probe error or a declined UAC prompt leaves the app unelevated
+// and Connect keeps its own RelaunchAsAdmin handoff.
+func shouldAutoElevateAtStartup(args []string) bool {
+	if hasNoAutoElevateArg(args) {
+		return false
+	}
+	elevated, err := guiElevated()
+	if err != nil || elevated {
+		return false
+	}
+	return userIsAdministrator()
+}
+
+// autoElevateAtStartup relaunches this executable elevated with the same
+// arguments (minus an inherited parent-wait flag). It returns true when the
+// elevated child was launched; the caller must release the single-instance
+// guard and exit promptly so the child can take over.
+func autoElevateAtStartup(args []string) bool {
+	if !shouldAutoElevateAtStartup(args) {
+		return false
+	}
+	if err := relaunchElevated(stripWaitForParentArgs(args)...); err != nil {
+		return false
+	}
+	return true
 }

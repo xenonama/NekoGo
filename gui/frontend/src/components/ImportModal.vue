@@ -9,8 +9,8 @@
         </button>
       </div>
       <p class="muted nb-modal-hint">
-        One link per line. Supports vmess://, vless://, trojan://, ss://, socks:// and
-        http(s):// subscription URLs.
+        One link per line. Supports vmess://, vless://, trojan://, ss://, socks://,
+        wireguard://, aether:// and http(s):// subscription URLs.
       </p>
       <textarea
         ref="textRef"

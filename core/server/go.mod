@@ -211,7 +211,10 @@ replace github.com/sagernet/sing-box => ../../third_party/sing-box
 // newer deps (sing dev with N.PacketOffload, sing-quic v0.7.0 DialEarly,
 // sing-tun mod1 AutoRedirectOptions). See third_party/sing-box/NEKOBOX_PATCHES.md.
 
-replace github.com/sagernet/sing-tun => github.com/qr243vbi/sing-tun v0.9.5-mod1
+// Local sing-tun fork: qr243vbi/sing-tun v0.9.5-mod1 plus Windows TUN
+// reconnect fixes (route flush on start/close, stale-route recovery,
+// partial-route cleanup). See third_party/sing-tun/NEKOBOX_PATCHES.md.
+replace github.com/sagernet/sing-tun => ../../third_party/sing-tun
 
 replace github.com/sagernet/sing-vmess => github.com/qr243vbi/sing-vmess v0.2.8-mod1
 

@@ -302,7 +302,13 @@ async function withSwitchedProfile(id: string, fn: () => Promise<void>) {
   const wasRunning = connection.status.running
   const wasProfile = connection.status.profileId
   if (wasRunning && wasProfile === id) {
-    await fn()
+    try {
+      await fn()
+    } finally {
+      // The IP test stamps the measured country on this profile in the
+      // backend; reload so its flag updates without a manual refresh.
+      await profiles.load()
+    }
     return
   }
   await settings.setActiveProfileId(id)

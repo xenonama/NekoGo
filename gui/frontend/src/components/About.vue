@@ -263,7 +263,8 @@ const links: { label: string; url: string; icon: IconName }[] = [
 ]
 
 const credits: { name: string; url: string }[] = [
-  { name: 'patterniha', url: 'https://github.com/patterniha' },
+  { name: 'PattN (patterniha)', url: 'https://github.com/patterniha/PattN' },
+  { name: 'patterniha/Xray-core', url: 'https://github.com/patterniha/Xray-core' },
   { name: 'CluvexStudio', url: 'https://github.com/CluvexStudio/Aether' },
   { name: 'sing-box', url: 'https://github.com/SagerNet/sing-box' },
   { name: 'Xray-core', url: 'https://github.com/XTLS/Xray-core' },

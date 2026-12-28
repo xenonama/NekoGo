@@ -12,7 +12,7 @@ import type {
 /** Shared Cloudflare TLS scanner state.
  *
  *  One results list, one live status, one in-flight scan, shared by
- *  Settings -> Tools, the WireGuard generator, SNI spoofing and the
+ *  Settings -> Tools, SNI spoofing and the
  *  profile endpoint pickers. The backend persists the ranked results in
  *  Settings, so a fresh mount (or restart) loads the same list. */
 export const useCloudflareScanStore = defineStore('cloudflareScan', () => {

@@ -47,7 +47,8 @@ import (
 // ipInfoAPI mirrors core/server/test_utils.go: the sing-box IP test
 // endpoint, reused here so the xray client-side test resolves the
 // same way. Responds {"ip","country_code"}.
-const ipInfoAPI = "https://api.ip2location.io/"
+// A variable so tests can point the probe at a local fake endpoint.
+var ipInfoAPI = "https://api.ip2location.io/"
 
 // speedDownloadURL is the xray client-side speed download: Cloudflare's
 // dedicated speed-test object (25 MB, designed for throughput tests).
@@ -465,6 +466,8 @@ func mixedProxyAddr(port int) string {
 // probeEgressIP resolves the egress IP through proxyAddr, hitting the
 // same ip2location endpoint the sing-box RPC uses. The caller caches the
 // row (probeState.recordIP) so a failed probe keeps the last good one.
+// CountryName is the API's fallback English name for when no local
+// GeoIP database is available.
 func probeEgressIP(ctx context.Context, proxyAddr string) (*IPTestResult, error) {
 	body, err := proxiedGetBodyCtx(ctx, proxyAddr, ipInfoAPI, 15*time.Second)
 	if err != nil {
@@ -473,6 +476,7 @@ func probeEgressIP(ctx context.Context, proxyAddr string) (*IPTestResult, error)
 	var info struct {
 		IP          string `json:"ip"`
 		CountryCode string `json:"country_code"`
+		CountryName string `json:"country_name"`
 	}
 	if err := json.Unmarshal(body, &info); err != nil {
 		return nil, fmt.Errorf("parse IP response: %w", err)
@@ -484,6 +488,7 @@ func probeEgressIP(ctx context.Context, proxyAddr string) (*IPTestResult, error)
 		OutboundTag: "proxy",
 		IP:          strings.TrimSpace(info.IP),
 		CC:          strings.ToUpper(strings.TrimSpace(info.CountryCode)),
+		Country:     strings.TrimSpace(info.CountryName),
 	}, nil
 }
 

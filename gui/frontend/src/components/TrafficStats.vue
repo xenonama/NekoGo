@@ -17,8 +17,8 @@
       </div>
     </div>
     <div class="ts-rate">
-      <span :class="downDelta > 0 ? 'down' : 'idle'">↓ {{ downText }}</span>
-      <span :class="upDelta > 0 ? 'up' : 'idle'">↑ {{ upText }}</span>
+      <span :class="connection.downRateDisplay > 0 ? 'down' : 'idle'">↓ {{ downText }}</span>
+      <span :class="connection.upRateDisplay > 0 ? 'up' : 'idle'">↑ {{ upText }}</span>
     </div>
     <template v-if="tags.length > 0">
       <h4>Per-tag breakdown</h4>
@@ -40,7 +40,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted } from 'vue'
 import { useConnectionStore } from '../stores/connection'
 import { formatRate } from '../data/servers'
 
@@ -79,53 +79,15 @@ const tags = computed(() => {
   return [...t]
 })
 
-// Per-second deltas derived from the cumulative backend counters — the same
-// baseline logic as ConnectionCard.vue: -1 means "no baseline yet", and a
-// zero delta (counters unchanged between two ticks) renders as "—".
-const downDelta = ref(-1)
-const upDelta = ref(-1)
-let prevDown = -1
-let prevUp = -1
-
-function sampleRates() {
-  const d = connection.stats.downlink ?? 0
-  const u = connection.stats.uplink ?? 0
-  if (running.value && prevDown >= 0) {
-    downDelta.value = Math.max(0, d - prevDown)
-    upDelta.value = Math.max(0, u - prevUp)
-  } else {
-    downDelta.value = -1
-    upDelta.value = -1
-  }
-  prevDown = d
-  prevUp = u
-}
-
-const downText = computed(() => (running.value && downDelta.value > 0 ? formatRate(downDelta.value) : '—'))
-const upText = computed(() => (running.value && upDelta.value > 0 ? formatRate(upDelta.value) : '—'))
-
-watch(
-  running,
-  (on) => {
-    if (on) {
-      prevDown = -1
-      prevUp = -1
-    } else {
-      downDelta.value = -1
-      upDelta.value = -1
-    }
-  },
-  // The panel remounts on every return to the Console tab, so without
-  // immediate a mount made mid-connection would never sample.
-  { immediate: true },
+// Per-second rates come from the store's shared 4Hz sampler (already
+// smoothed and divided by real elapsed time), published to these display
+// refs at most once a second so the text stays readable instead of
+// animating through every rAF step. The chart keeps the fast series.
+const downText = computed(() =>
+  running.value && connection.downRateDisplay > 0 ? formatRate(connection.downRateDisplay) : '—',
 )
-// Sample on the connection store's own 1s tick (it replaces `stats`
-// on every refresh) instead of running a second timer of our own.
-watch(
-  () => connection.stats,
-  () => {
-    if (running.value) sampleRates()
-  },
+const upText = computed(() =>
+  running.value && connection.upRateDisplay > 0 ? formatRate(connection.upRateDisplay) : '—',
 )
 
 // Keep traffic stats fresh while the panel is mounted.

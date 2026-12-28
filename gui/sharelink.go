@@ -11,9 +11,10 @@ import (
 
 // Share-link builders: the exact reverse of the import.go parsers,
 // so parseOneLink(BuildShareLink(p)) round-trips every stored field.
-// Only the five routable link protocols are covered; profiles whose
-// shape needs rawOutbound JSON (or an exotic protocol) get a clear
-// error instead of a lossy link. Standard library only.
+// The five classic routable link protocols plus native WireGuard are
+// covered; profiles whose shape needs rawOutbound JSON (or an exotic
+// protocol) get a clear error instead of a lossy link. Standard
+// library only.
 
 // effectiveShareFP resolves the fingerprint a link carries: the
 // TLSFingerprint preset wins, empty/"none" keeps the legacy field
@@ -89,8 +90,11 @@ func buildVmessLink(p *Profile) (string, error) {
 		"v": "2", "ps": p.Name, "add": p.Address,
 		"port": strconv.Itoa(p.Port), "id": p.IDOrPassword,
 		"aid": p.AlterID, "scy": scy, "net": netw,
-		"path": p.Path, "host": p.Host, "tls": tls,
+		"path": normalizeTransportPath(netw, p.Path), "host": p.Host, "tls": tls,
 		"sni": p.ServerName, "fp": effectiveShareFP(p), "alpn": p.ALPN,
+	}
+	if p.DialMode != "" {
+		doc["dialMode"] = p.DialMode
 	}
 	raw, err := json.Marshal(doc)
 	if err != nil {
@@ -112,10 +116,14 @@ func shareQuery(p *Profile, security string) url.Values {
 	if p.Network != "" && p.Network != "tcp" {
 		q.Set("type", p.Network)
 	}
+	path := normalizeTransportPath(p.Network, p.Path)
+	if p.DialMode != "" {
+		q.Set("dialMode", p.DialMode)
+	}
 	switch p.Network {
 	case "ws", "h2", "xhttp":
-		if p.Path != "" {
-			q.Set("path", p.Path)
+		if path != "" {
+			q.Set("path", path)
 		}
 		if p.Host != "" {
 			q.Set("host", p.Host)
@@ -136,8 +144,8 @@ func shareQuery(p *Profile, security string) url.Values {
 			q.Set("authority", p.Host)
 		}
 	default:
-		if p.Path != "" {
-			q.Set("path", p.Path)
+		if path != "" {
+			q.Set("path", path)
 		}
 		if p.Host != "" {
 			q.Set("host", p.Host)
@@ -301,6 +309,47 @@ func buildSocksLink(p *Profile) (string, error) {
 	return link, nil
 }
 
+// buildWireGuardLink emits the common wireguard:// link shape:
+//
+//	wireguard://<private-key>@<host>:<port>?publickey=...&address=...
+//	  &mtu=...&keepalive=...&reserved=...#<name>
+//
+// The private key travels in the userinfo (PathEscaped, so base64 "+",
+// "/" and "=" survive) and every tunnel knob rides the query.
+func buildWireGuardLink(p *Profile) (string, error) {
+	wg, err := effectiveWireGuard(p)
+	if err != nil {
+		return "", err
+	}
+	q := url.Values{}
+	q.Set("publickey", wg.PeerPublicKey)
+	if len(wg.Addresses) > 0 {
+		q.Set("address", strings.Join(wg.Addresses, ", "))
+	}
+	q.Set("mtu", strconv.Itoa(wg.MTU))
+	q.Set("keepalive", strconv.Itoa(wg.Keepalive))
+	if p.DialMode != "" {
+		q.Set("dialMode", p.DialMode)
+	}
+	if len(wg.Reserved) > 0 {
+		parts := make([]string, len(wg.Reserved))
+		for i, n := range wg.Reserved {
+			parts[i] = strconv.Itoa(n)
+		}
+		q.Set("reserved", strings.Join(parts, ","))
+	}
+	host := strings.Trim(strings.TrimSpace(p.Address), "[]")
+	if strings.Contains(host, ":") {
+		host = "[" + host + "]"
+	}
+	link := fmt.Sprintf("wireguard://%s@%s:%d?%s",
+		url.PathEscape(wg.PrivateKey), host, p.Port, q.Encode())
+	if p.Name != "" {
+		link += "#" + url.PathEscape(p.Name)
+	}
+	return link, nil
+}
+
 // BuildShareLink renders one stored profile as an importable share
 // link (Throne's "Copy links"). Round-trips through parseOneLink
 // for every field NekoGo stores; anything else is an error.
@@ -333,6 +382,8 @@ func (a *App) BuildShareLink(id string) (string, error) {
 		return buildSSLink(&p)
 	case "socks":
 		return buildSocksLink(&p)
+	case "wireguard":
+		return buildWireGuardLink(&p)
 	default:
 		return "", fmt.Errorf("protocol %q has no share-link format (use raw JSON export)", p.Protocol)
 	}

@@ -12,15 +12,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/windows"
 )
 
 // lingerHelperBinary points a manager at the current test binary in
@@ -50,23 +46,6 @@ func waitHelperPID(t *testing.T, pidFile string, timeout time.Duration) int {
 	}
 	t.Fatalf("helper child did not start within %v", timeout)
 	return 0
-}
-
-// processGone reports whether pid no longer names a live process.
-func processGone(pid int) bool {
-	if runtime.GOOS == "windows" {
-		h, err := syscall.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, uint32(pid))
-		if err != nil {
-			return true
-		}
-		_ = syscall.CloseHandle(h)
-		return false
-	}
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return true
-	}
-	return p.Signal(syscall.Signal(0)) != nil
 }
 
 func waitProcessGone(t *testing.T, pid int, timeout time.Duration) {

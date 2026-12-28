@@ -175,6 +175,16 @@ type App struct {
 	// write config.json after the app has stopped (or a test's TempDir
 	// is torn down).
 	refreshWG sync.WaitGroup
+	// Background measured-egress worker for opaque profile kinds (Aether,
+	// SNI-spoofing): sequential throwaway-core probes that fill in their
+	// real exit-country flags without touching the active connection.
+	countryMeasureMu      sync.Mutex
+	countryMeasureStop    chan struct{}
+	countryMeasureDone    chan struct{}
+	countryMeasureWake    chan struct{}
+	countryMeasureForce   bool
+	countryMeasureAll     bool
+	countryMeasureTargets map[string]bool
 	// aetherScanMu guards aetherScanCancel: at most one endpoint scan
 	// runs at a time, and AetherScanCancel aborts it.
 	aetherScanMu     sync.Mutex
@@ -309,15 +319,65 @@ func (a *App) waitOrphanScan() {
 	}
 }
 
+// defaultLogBufferCap is the in-memory ring size used unless the Console
+// limit is explicitly "No limit" (0), which removes the cap.
+const defaultLogBufferCap = 2000
+
+// logBufferCap returns the current in-memory log cap: 0 means unlimited
+// (Console limit "No limit"), otherwise the historical 2000-entry ring.
+func (a *App) logBufferCap() int {
+	if a.store != nil {
+		if s := a.store.GetSettings(); s.ConsoleLogLimit != nil && *s.ConsoleLogLimit == 0 {
+			return 0
+		}
+	}
+	return defaultLogBufferCap
+}
+
+// trimLogBufferLocked drops the oldest non-pinned entries until at most
+// maxUnpinned remain. Pinned entries are always kept, so they never count
+// against the Console line limit or a memory trim. Caller must hold
+// a.logMu. maxUnpinned <= 0 means unlimited.
+func (a *App) trimLogBufferLocked(maxUnpinned int) {
+	if maxUnpinned <= 0 {
+		return
+	}
+	unpinned := 0
+	for _, e := range a.logBuf {
+		if !e.Pinned {
+			unpinned++
+		}
+	}
+	drop := unpinned - maxUnpinned
+	if drop <= 0 {
+		return
+	}
+	kept := make([]LogEntry, 0, len(a.logBuf)-drop)
+	for _, e := range a.logBuf {
+		if !e.Pinned && drop > 0 {
+			drop--
+			continue
+		}
+		kept = append(kept, e)
+	}
+	a.logBuf = kept
+}
+
+// appendLogLocked adds one entry to the in-memory buffer and enforces the
+// cap. Caller must hold a.logMu. capN <= 0 means unlimited; pinned entries
+// are exempt from eviction.
+func (a *App) appendLogLocked(e LogEntry, capN int) {
+	a.logSeq++
+	e.ID = a.logSeq
+	a.logBuf = append(a.logBuf, e)
+	a.trimLogBufferLocked(capN)
+}
+
 func (a *App) pumpLogs() {
 	for e := range a.logCh {
+		capN := a.logBufferCap()
 		a.logMu.Lock()
-		a.logSeq++
-		e.ID = a.logSeq
-		a.logBuf = append(a.logBuf, e)
-		if len(a.logBuf) > 2000 {
-			a.logBuf = a.logBuf[len(a.logBuf)-2000:]
-		}
+		a.appendLogLocked(e, capN)
 		a.logMu.Unlock()
 		// Advanced Phase H: mirror to the log file when configured
 		// (in-memory buffer behavior is unchanged).
@@ -326,14 +386,19 @@ func (a *App) pumpLogs() {
 }
 
 func (a *App) emitLog(source, level, msg string) {
-	e := LogEntry{Source: source, Level: level, Message: msg, Time: time.Now().Format(time.RFC3339)}
+	a.emitLogEntry(LogEntry{Source: source, Level: level, Message: msg, Time: time.Now().Format(time.RFC3339)})
+}
+
+// emitLogPinned logs a connection summary that must survive Console Clear,
+// the configured line limit, ring eviction and memory trims.
+func (a *App) emitLogPinned(source, level, msg string) {
+	a.emitLogEntry(LogEntry{Source: source, Level: level, Message: msg, Time: time.Now().Format(time.RFC3339), Pinned: true})
+}
+
+func (a *App) emitLogEntry(e LogEntry) {
+	capN := a.logBufferCap()
 	a.logMu.Lock()
-	a.logSeq++
-	e.ID = a.logSeq
-	a.logBuf = append(a.logBuf, e)
-	if len(a.logBuf) > 2000 {
-		a.logBuf = a.logBuf[len(a.logBuf)-2000:]
-	}
+	a.appendLogLocked(e, capN)
 	a.logMu.Unlock()
 	appendLogFile(a.store.GetSettings().LogOutputPath, e)
 }
@@ -548,6 +613,60 @@ type coreChoice struct {
 	Reason   string
 }
 
+// connectCoreLabel names the binaries a Connect actually runs. The
+// resolved preference ("custom", "upstream", "xray", "mihomo") selects
+// the binary, so the sing-box family cannot be reported as plain
+// "sing-box" for both: CoreType.String() reads the same for NekoGo Core
+// and the official CLI, which made a NekoGo Core connect look like the
+// official sing-box (most visibly on Aether profiles, where the engine
+// is separate from the transport core). Aether and SNI spoofing are
+// engines in front of a transport, so both legs are named.
+func connectCoreLabel(p Profile, settings Settings, choice coreChoice) string {
+	singbox := "NekoGo Core"
+	if choice.Engine == "upstream" {
+		singbox = "upstream sing-box"
+	}
+	// CoreManager.Start runs the Aether path before the spoof/mihomo/xray
+	// branches: the engine is always aether.exe and the transport is
+	// picked from the resolved core plus the engine preference. Label it
+	// first so an Aether profile never reads as a spoof connect.
+	if aetherDriverProfile(&choice.Profile) {
+		transport := singbox
+		switch {
+		case choice.Profile.Core.IsMihomo():
+			transport = "mihomo"
+		case choice.Profile.Core.IsXray():
+			transport = "xray"
+		}
+		return "aether + " + transport
+	}
+	if choice.Profile.Core.IsSpoof() {
+		driver := ""
+		if spoofChain(&choice.Profile, settings) {
+			driver = spoofChainDriver(settings)
+		}
+		// The spoof front's transport: Xray when SpoofXray asks for it
+		// (except on a chain, which stays on sing-box), else the
+		// sing-box family named by the core preference.
+		transport := singbox
+		if settings.SpoofXray && driver == "" {
+			transport = "xray"
+		}
+		if driver != "" {
+			return "SNI spoof + " + driver + " + " + transport
+		}
+		return "SNI spoof + " + transport
+	}
+	transport := singbox
+	switch {
+	case choice.Profile.Core.IsMihomo():
+		transport = "mihomo"
+	case choice.Profile.Core.IsXray():
+		transport = "xray"
+	}
+	return transport
+}
+
 func normalizeCoreEngine(engine string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(engine)) {
 	case "", "custom":
@@ -571,6 +690,9 @@ func resolveProfileCore(p *Profile, settings Settings) (coreChoice, error) {
 	choice := coreChoice{Profile: *p, Engine: engine}
 	if spoofConnectEnabled(p, settings) {
 		choice.Profile.Core = CoreSpoof
+		if strings.TrimSpace(choice.Profile.RawOutbound) == "" {
+			choice.Profile = sanitizeSpoofProfile(choice.Profile)
+		}
 		return choice, nil
 	}
 	if raw := strings.TrimSpace(p.RawOutbound); raw != "" {
@@ -616,6 +738,19 @@ func resolveProfileCore(p *Profile, settings Settings) (coreChoice, error) {
 	if strings.TrimSpace(p.FinalMask) != "" && !p.Core.IsSpoof() {
 		if !xrayProtocols[protocol] {
 			return coreChoice{}, fmt.Errorf("protocol %q with a finalmask needs the xray core", protocol)
+		}
+		choice.Profile.Core = CoreXray
+		choice.Engine = "xray"
+		return choice, nil
+	}
+	// dialMode is an Xray streamSettings.sockopt option (PattN by
+	// Patterniha; Decoy222 needs patterniha/Xray-core). sing-box/mihomo
+	// have no equivalent, so a profile carrying one must run on Xray
+	// regardless of the global engine preference. Aether keeps its own
+	// field only for link round-tripping.
+	if p.DialMode != "" && !p.Core.IsSpoof() && protocol != "aether" {
+		if !xrayProtocols[protocol] {
+			return coreChoice{}, fmt.Errorf("protocol %q with dialMode needs the xray core", protocol)
 		}
 		choice.Profile.Core = CoreXray
 		choice.Engine = "xray"
@@ -688,6 +823,9 @@ func validateProfileForSave(p Profile) error {
 		if err := validateFinalMask(&p); err != nil {
 			return err
 		}
+		if err := validateDialMode(&p); err != nil {
+			return err
+		}
 		if p.Network == "xhttp" {
 			if extra := strings.TrimSpace(p.XHTTPExtra); extra != "" {
 				var obj map[string]any
@@ -731,6 +869,14 @@ func (a *App) SaveProfile(p Profile) (Profile, error) {
 	if p.Address == "" && p.RawOutbound == "" && !aetherProfileNeedsNoAddress(&p) {
 		return Profile{}, fmt.Errorf("address is required (or rawOutbound JSON)")
 	}
+	// A CoreSpoof profile rides the Rust engine, which injects its own
+	// fake ClientHello and relays the transport bytes itself. Xray-only
+	// stream shaping from a decoy source (dialMode, finalmask, TLS
+	// fragment) has no place there and would break the engine's
+	// ClientHello, so clear it on save too (the generator does the same).
+	if p.Core.IsSpoof() && strings.TrimSpace(p.RawOutbound) == "" {
+		p = sanitizeSpoofProfile(p)
+	}
 	if err := validateProfileForSave(p); err != nil {
 		return Profile{}, err
 	}
@@ -752,26 +898,24 @@ func (a *App) SaveProfile(p Profile) (Profile, error) {
 			return Profile{}, err
 		}
 	}
-	// A changed server address invalidates the detected country: the
-	// code derives from the address, so a stale flag would be wrong.
-	if p.ID != "" {
-		if old, ok := a.store.GetProfile(p.ID); ok && old.Address != p.Address {
-			p.CountryCode = ""
-			p.CountryName = ""
-			p.CountryAt = nil
-		}
-	}
+	// A new profile or a changed dial target invalidates a detected
+	// country: an old flag would describe a server the profile no longer
+	// dials. Ordinary profiles resolve synchronously from their endpoint
+	// before saving so the saved profile already carries the flag when it
+	// is returned to the UI. Aether and SNI-spoofing profiles exit where
+	// the tunnel/origin lands rather than at the dialled endpoint, so they
+	// stay unflagged until a measured connect or manual IP test stamps
+	// them; a target change still clears their stale flag.
+	existing, exists := a.store.GetProfile(p.ID)
+	targetChanged := a.prepareProfileCountryForSave(&p, existing, exists)
+	resolved := p.CountryCode != ""
 	saved, err := a.store.SaveProfile(p)
 	if err != nil {
 		return saved, err
 	}
-	// Fire-and-forget country detection: never block the save on DNS.
-	if a.store.GetSettings().GeoIPAutoDetect && saved.CountryCode == "" && saved.Address != "" {
-		go func(id string) {
-			if _, err := a.DetectCountry(id); err != nil {
-				a.emitLog("gui", "error", fmt.Sprintf("GeoIP detect failed: %v", err))
-			}
-		}(saved.ID)
+	a.clearStaleProfileCountryAfterSave(&saved, targetChanged, resolved)
+	if profileCountryNeedsMeasurement(&saved) {
+		a.kickCountryMeasurementProfile(saved.ID, false)
 	}
 	return saved, nil
 }
@@ -1034,7 +1178,7 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 		return err
 	}
 	p = choice.Profile
-	a.emitLog("gui", "info", fmt.Sprintf("Connect: starting %q via %s", p.Name, p.Core.String()))
+	a.emitLog("gui", "info", fmt.Sprintf("Connect: starting %q via %s", p.Name, connectCoreLabel(p, settings, choice)))
 	if choice.Fallback {
 		a.emitLog("gui", "warn", fmt.Sprintf("Connect: %s; using NekoGo Core for this connection", choice.Reason))
 	}
@@ -1208,12 +1352,29 @@ func (a *App) connect(id string, updating bool) (retErr error) {
 			port = a.spoofMgr.GetListenPort()
 		}
 		a.emitLog("spoof", "info", fmt.Sprintf("[spoof] connect complete (profile %q, port %d)", p.Name, port))
+		a.logSpoofConnected()
 		if chain, driver, chainPort := a.cores.ChainRun(); chain {
 			a.emitLog(driver, "info", fmt.Sprintf("[%s] chain up (socks 127.0.0.1:%d)", driver, chainPort))
 		}
 	}
 	if !a.connectCurrent(epoch) {
 		return errConnectAborted
+	}
+	// Stamp the country from the MEASURED egress, never from the endpoint
+	// the engine dialled. Aether WARP exits where the tunnel lands and an
+	// SNI-spoofing profile exits at the origin behind the Cloudflare front,
+	// so the front IP's GeoIP country (typically US) can differ from the
+	// real exit country (e.g. Iran). The probe runs through the live local
+	// proxy, is bounded and best-effort, respects GeoIPAutoDetect, and
+	// overrides any earlier endpoint-derived flag. Runtime state only;
+	// never fails Connect.
+	// Opaque profiles are always measured: their real exit flag is the only
+	// valid flag, regardless of the ordinary endpoint auto-detect setting.
+	opaqueCountry := profileCountryNeedsMeasurement(&p)
+	if opaqueCountry || a.store.GetSettings().GeoIPAutoDetect {
+		if r := egressCountryProbe(a); r != nil {
+			a.stampMeasuredCountry(p.ID, r, opaqueCountry)
+		}
 	}
 	trace.add("persist", persistStart, false)
 	a.clearError()
@@ -1371,6 +1532,9 @@ func (a *App) disconnectCores(keepChain bool) error {
 		err = a.cores.Stop()
 	}
 	a.refreshTray()
+	// An Aether tunnel makes throwaway Aether probes return busy while it
+	// is up; once it is gone, retry any opaque profiles still lacking a flag.
+	a.kickCountryMeasurementAll(false)
 	return err
 }
 
@@ -1715,9 +1879,11 @@ func (a *App) SpoofSetConfig(cfg SNIConfig) error {
 
 // ResetSNIDefaults restores the SNI Spoofing tab's curated Cloudflare
 // IP + decoy-SNI lists and the default pin (sni_defaults.go). Scanner
-// stamps of surviving entries are preserved; custom entries are
-// dropped by design — this is the explicit "give me the fresh list"
-// action, unlike the scanner which never adds or removes entries.
+// stamps of surviving entries are preserved; custom and AutoAdded
+// entries are dropped by design — this is the explicit "give me the
+// fresh list" action. The checked-list scanner never adds or removes
+// entries; only the both-lists-empty Auto-Scan pre-built flow appends
+// passing entries (marked AutoAdded).
 func (a *App) ResetSNIDefaults() error {
 	return a.store.UpdateSNI(func(s *Settings) { resetSNIDefaults(s) })
 }
@@ -1755,7 +1921,27 @@ func (a *App) SpoofStart(profileID string) error {
 	}
 	setSpoofFrontPort(a.spoofMgr.GetListenPort())
 	a.emitLog("spoof", "info", fmt.Sprintf("[spoof] standalone start complete (port %d)", a.spoofMgr.GetListenPort()))
+	a.logSpoofConnected()
+	// No country stamp here: the standalone spoof listener is a raw TCP TLS
+	// relay, not a SOCKS/HTTP inbound, so the egress cannot be probed
+	// through it and the resolved engine IP is only the dialled front, not
+	// the exit. The true flag is stamped by a full Connect's egress probe
+	// or a manual IP test on the profile.
 	return nil
+}
+
+// logSpoofConnected records the resolved (SNI, IP) pair of a running
+// SNI-spoof engine as an info line. The frontend's logFormat.ts colors
+// the sni:/ip: fields like the Aether connect summary.
+func (a *App) logSpoofConnected() {
+	if a.spoofMgr == nil {
+		return
+	}
+	ip, sni := a.spoofMgr.GetEndpoint()
+	if ip == "" || sni == "" {
+		return
+	}
+	a.emitLogPinned("spoof", "info", fmt.Sprintf("SNI spoofing connected with sni: %s ip: %s", sni, ip))
 }
 
 // SpoofStop terminates the standalone engine (SNI tab Stop button).
@@ -1801,7 +1987,13 @@ func (a *App) SpoofUseProfile(profileID string) (Profile, error) {
 	}
 	from := p.Core.String()
 	p.Core = CoreSpoof
-	saved, err := a.store.SaveProfile(p)
+	if strings.TrimSpace(p.RawOutbound) == "" {
+		p = sanitizeSpoofProfile(p)
+	}
+	// Go through App.SaveProfile so the country flag is derived from the
+	// profile's new spoof target (pin, non-placeholder address or SNI
+	// domain) instead of retaining the old core's placeholder result.
+	saved, err := a.SaveProfile(p)
 	if err != nil {
 		return Profile{}, err
 	}
@@ -1950,17 +2142,22 @@ func (a *App) fillCountryName(r *IPTestResult) {
 }
 
 // StartIPTest probes the egress IP through the active core (sing-box
-// IPTest RPC; client-side proxy probe for xray).
+// IPTest RPC; client-side proxy probe for xray). A successful result is
+// an explicit measurement of the active profile's egress, so it stamps
+// that profile's country even when GeoIPAutoDetect is off.
 func (a *App) StartIPTest() (*IPTestResult, error) {
 	p, settings, err := a.activeNetworkTarget()
 	if err != nil {
 		return nil, err
 	}
-	r, err := a.cores.IPTest(&p, settings)
+	r, err := ipTestProbe(a, &p, settings)
 	if err != nil {
 		return nil, err
 	}
-	a.fillCountryName(r)
+	if r != nil {
+		a.fillCountryName(r)
+		a.stampMeasuredCountry(p.ID, r, true)
+	}
 	return r, nil
 }
 
@@ -2039,17 +2236,20 @@ func (a *App) GetSystemProxyState() (bool, error) {
 }
 
 // EnableSystemProxyGUI applies the OS proxy for the currently running
-// core's ports (manual Console -> System toggle, any core). It also
-// remembers SystemProxy=true so the next Connect keeps the OS proxy
-// on instead of second-guessing the user.
+// core's ports (manual Console -> System toggle, any core). When no
+// core is running yet it falls back to the configured mixed port so the
+// switch works without connecting: the OS proxy starts working the
+// moment a Connect brings the inbound up. It also remembers
+// SystemProxy=true so the next Connect keeps the OS proxy on instead of
+// second-guessing the user.
 func (a *App) EnableSystemProxyGUI() error {
 	p := a.ActiveProxyPorts()
 	if p.HTTP <= 0 && p.SOCKS <= 0 {
-		// No core, no port: pointing the OS proxy at "127.0.0.1:0" is
-		// worse than doing nothing, and doing nothing while returning
-		// nil was how the tile ended up claiming On with an untouched
-		// registry. Say so instead.
-		return fmt.Errorf("no core is running: connect first, then the OS proxy can point at its port")
+		port := a.store.GetSettings().MixedPort
+		if port <= 0 {
+			return fmt.Errorf("no mixed port configured: set a valid port before enabling the system proxy")
+		}
+		p = ProxyPorts{HTTP: port, SOCKS: port, Mixed: true}
 	}
 	if err := a.SetSystemProxy(p); err != nil {
 		return err
@@ -2116,12 +2316,6 @@ func (a *App) IsSupported(kind string) (bool, error) {
 	return a.cores.IsSupported(kind)
 }
 
-// GenWgKeyPair generates a WireGuard keypair: server-side when
-// sing-box runs, otherwise locally with identical semantics.
-func (a *App) GenWgKeyPair() (*WgKeyPair, error) {
-	return a.cores.GenWgKeyPair()
-}
-
 // CacheHTTP fetches url into the core ruleset cache, returning the
 // local path. Sing-box only.
 func (a *App) CacheHTTP(url string) (string, error) {
@@ -2173,10 +2367,29 @@ func (a *App) saveImportedProfiles(candidates []Profile, known map[string]bool) 
 	invalid := 0
 	failed := false
 	var issues []ImportIssue
-	for _, p := range candidates {
-		if known[dedupeKey(&p)] {
+
+	// Index existing profiles by connection identity without stream shaping.
+	// Older imports parsed dialMode/finalmask late or not at all and stored
+	// Decoy222 / IPv6 oob profiles without them, leaving the profile on the
+	// sing-box default. A feed refresh now fills the missing shaping in place
+	// (preserving the profile id, name and runtime stats) instead of either
+	// skipping it as a duplicate or adding a second row.
+	existing := a.store.ListProfiles()
+	existingByID := make(map[string]Profile, len(existing))
+	byBase := make(map[string][]string, len(existing))
+	for _, e := range existing {
+		existingByID[e.ID] = e
+		if e.Core.IsSpoof() || strings.TrimSpace(e.RawOutbound) != "" {
 			continue
 		}
+		k := importBaseKey(&e)
+		byBase[k] = append(byBase[k], e.ID)
+	}
+	upgradeAt := make(map[string]int)
+	var upgradeList []Profile
+	upgraded := 0
+
+	for _, p := range candidates {
 		prepared, err := a.prepareImportedProfile(p)
 		if err != nil {
 			invalid++
@@ -2189,6 +2402,46 @@ func (a *App) saveImportedProfiles(candidates []Profile, known map[string]bool) 
 			continue
 		}
 		key := dedupeKey(&prepared)
+		// Check the existing store before the exact-key duplicate check:
+		// an old profile can share the normalized dedupe key (promo path
+		// was cleaned by the parser) while still missing dialMode/finalmask,
+		// so it needs the in-place upgrade rather than an early skip.
+		if ids := byBase[importBaseKey(&prepared)]; len(ids) > 0 {
+			chosenID := ""
+			for _, id := range ids {
+				e := existingByID[id]
+				if at, ok := upgradeAt[id]; ok {
+					e = upgradeList[at]
+				}
+				if _, changed := mergeImportedStreamShaping(e, prepared); !changed {
+					continue
+				}
+				if chosenID == "" || e.Name == prepared.Name {
+					chosenID = id
+					if e.Name == prepared.Name {
+						break
+					}
+				}
+			}
+			if chosenID != "" {
+				merged := existingByID[chosenID]
+				if at, ok := upgradeAt[chosenID]; ok {
+					merged = upgradeList[at]
+				}
+				merged, _ = mergeImportedStreamShaping(merged, prepared)
+				if at, ok := upgradeAt[chosenID]; ok {
+					upgradeList[at] = merged
+				} else {
+					upgradeAt[chosenID] = len(upgradeList)
+					upgradeList = append(upgradeList, merged)
+				}
+				existingByID[chosenID] = merged
+				known[key] = true
+				known[dedupeKey(&merged)] = true
+				upgraded++
+				continue
+			}
+		}
 		if known[key] {
 			continue
 		}
@@ -2206,14 +2459,28 @@ func (a *App) saveImportedProfiles(candidates []Profile, known map[string]bool) 
 		}
 		pending = append(pending, prepared)
 	}
-	if len(pending) == 0 {
+	if len(upgradeList) == 0 && len(pending) == 0 {
 		return nil, invalid, failed, issues
 	}
-	saved, err := a.store.SaveProfiles(pending)
+	// Resolve and stamp countries on the newly added profiles before the
+	// batch write, so the import result and the UI already show flags.
+	a.stampProfileCountries(pending)
+	batch := make([]Profile, 0, len(upgradeList)+len(pending))
+	batch = append(batch, upgradeList...)
+	batch = append(batch, pending...)
+	saved, err := a.store.SaveProfiles(batch)
 	if err != nil {
 		return nil, invalid + len(pending), true, issues
 	}
-	return saved, invalid, false, issues
+	if upgraded > 0 {
+		a.emitLog("gui", "info", fmt.Sprintf("Import: upgraded stream shaping on %d existing profile(s)", upgraded))
+	}
+	for _, p := range saved {
+		if profileCountryNeedsMeasurement(&p) {
+			a.kickCountryMeasurementProfile(p.ID, false)
+		}
+	}
+	return saved[len(upgradeList):], invalid, false, issues
 }
 
 // ImportLinks parses pasted text, records subscription URLs, and saves all
@@ -2262,9 +2529,6 @@ func (a *App) importLinks(text, name string) (*LinkImportResult, error) {
 	out, bad, _, issues := a.saveImportedProfiles(candidates, known)
 	invalid += bad
 	a.emitLog("gui", "info", fmt.Sprintf("Import: %d new profiles, %d invalid", len(out), invalid))
-	if len(out) > 0 && a.store.GetSettings().GeoIPAutoDetect {
-		a.launchCountryRefresh("import")
-	}
 	return &LinkImportResult{Profiles: out, Invalid: invalid, Issues: issues}, nil
 }
 
@@ -2387,9 +2651,6 @@ func (a *App) UpdateSubscriptions() (*LinkImportResult, error) {
 	out, bad, _, issues := a.saveImportedProfiles(candidates, known)
 	invalid += bad
 	a.emitLog("gui", "info", fmt.Sprintf("Subscriptions updated: %d new profiles", len(out)))
-	if len(out) > 0 && a.store.GetSettings().GeoIPAutoDetect {
-		a.launchCountryRefresh("subscriptions")
-	}
 	return &LinkImportResult{Profiles: out, Invalid: invalid, Issues: issues}, nil
 }
 
@@ -2515,9 +2776,6 @@ func (a *App) EditSubscription(oldURL, newURL, name string) (*LinkImportResult, 
 		label = newURL
 	}
 	a.emitLog("gui", "info", fmt.Sprintf("Subscription saved: %s", label))
-	if len(res.Profiles) > 0 && a.store.GetSettings().GeoIPAutoDetect {
-		a.launchCountryRefresh("subscriptions")
-	}
 	return res, nil
 }
 
@@ -2605,12 +2863,27 @@ func (a *App) DetectCountry(id string) (*Profile, error) {
 	if !ok {
 		return nil, fmt.Errorf("profile %q not found", id)
 	}
-	updated, err := a.detectCountryForProfile(&p)
+	// Aether and SNI-spoofing profiles have no endpoint-derived country:
+	// their flag is only set from a measured egress (connect probe or a
+	// manual IP test), never from the dialled front host. An explicit
+	// per-profile request queues a fresh egress measurement; the result
+	// arrives through the profiles-changed event.
+	if profileCountryHost(&p, a.store.GetSettings()) == "" {
+		if profileCountryNeedsMeasurement(&p) {
+			a.kickCountryMeasurementProfile(p.ID, true)
+		}
+		return &p, nil
+	}
+	updated, err := countryLookup(a, &p)
 	if err != nil {
 		return &p, err
 	}
 	if !updated {
 		return &p, nil
+	}
+	if p.CountryAt == nil {
+		now := time.Now()
+		p.CountryAt = &now
 	}
 	saved, ok, err := a.store.updateProfileFields(p.ID, func(e *Profile) {
 		e.CountryCode = p.CountryCode
@@ -2626,14 +2899,259 @@ func (a *App) DetectCountry(id string) (*Profile, error) {
 	return &saved, nil
 }
 
-// detectCountryForProfile looks up p.Address and stamps the country
-// fields on p. Returns true when anything changed (caller persists).
-// Only hard DB read failures are errors; everything else degrades.
+// profileCountryNeedsMeasurement reports whether the profile can exit in
+// a different country than its dialled endpoint. Aether tunnels land
+// wherever the engine exits (a plain WARP profile without --exit-loc
+// exits in the user's own country while dialing a US-annotated Cloudflare
+// anycast address), and SNI-spoofing relays to an origin behind the front
+// host. Endpoint GeoIP is meaningless for these; their flag comes only
+// from a measured egress (connect probe or manual IP test).
+func profileCountryNeedsMeasurement(p *Profile) bool {
+	if p == nil {
+		return false
+	}
+	if p.Protocol == "aether" && strings.TrimSpace(p.RawOutbound) == "" {
+		return true
+	}
+	return p.Core.IsSpoof()
+}
+
+// profileCountryTarget returns the dial target signature used to detect
+// that a profile now dials something else, so an old flag can be cleared.
+// It covers Aether two-hop profiles whose dialed endpoints live in
+// Aether.WiwOuter/WiwInner (normalizeAetherEndpoints clears Address) and
+// CoreSpoof profiles, which dial the SNI tab's pinned endpoint first, then
+// a non-placeholder address, and only then resolve the selected/profile
+// SNI domain. The kind prefix makes a core/protocol switch count as a
+// target change too. It is NOT a lookup host: see profileCountryHost.
+func profileCountryTarget(p *Profile, settings Settings) string {
+	if p == nil {
+		return ""
+	}
+	if p.Protocol == "aether" && strings.TrimSpace(p.RawOutbound) == "" {
+		host := strings.TrimSpace(p.Address)
+		if host == "" {
+			if host = aetherEndpointHost(p.Aether.WiwOuter); host == "" {
+				host = aetherEndpointHost(p.Aether.WiwInner)
+			}
+		}
+		// The exit rule picks the country the tunnel lands in, so changing
+		// it invalidates a measured flag even when the dialled hop is the
+		// same.
+		return "aether:" + host + "|" + strings.TrimSpace(p.Aether.ExitLoc)
+	}
+	if p.Core.IsSpoof() {
+		host := spoofPinIP(&settings)
+		if host == "" {
+			if h := strings.TrimSpace(p.Address); h != "" && !isLocalPlaceholderAddress(h) {
+				host = h
+			}
+		}
+		if host == "" {
+			if sni := spoofPinSNI(&settings); sni != "" {
+				host = sni
+			} else if sni := normalizeFakeSNI(p.ServerName); sni != "" && !isLocalPlaceholderAddress(sni) {
+				host = sni
+			} else if h := normalizeFakeSNI(p.Host); h != "" && !isLocalPlaceholderAddress(h) {
+				host = h
+			}
+		}
+		return "spoof:" + host
+	}
+	return "direct:" + strings.TrimSpace(p.Address)
+}
+
+// profileCountryHost returns the host GeoIP may resolve to derive a
+// profile's country flag at save/refresh time. Only ordinary profiles can
+// trust the dialled endpoint's GeoIP record: Aether and SNI-spoofing
+// profiles return "" because their flag is only set from a measured
+// egress (profileCountryNeedsMeasurement).
+func profileCountryHost(p *Profile, settings Settings) string {
+	if p == nil || profileCountryNeedsMeasurement(p) {
+		return ""
+	}
+	return strings.TrimSpace(p.Address)
+}
+
+// countryLookupProfile prepares a copy of p whose Address is the host the
+// profile dials, so the GeoIP seam receives one canonical lookup field.
+func countryLookupProfile(a *App, p Profile) (Profile, bool) {
+	if a == nil || a.store == nil {
+		return p, false
+	}
+	host := profileCountryHost(&p, a.store.GetSettings())
+	if host == "" {
+		return p, false
+	}
+	p.Address = host
+	return p, true
+}
+
+// prepareProfileCountryForSave applies the save-time country policy: a
+// changed dial target clears the old flag. Auto-detection then resolves
+// the new country synchronously only for ordinary profiles; Aether and
+// SNI-spoofing profiles stay unflagged until a measured connect or manual
+// IP test. Returns whether the dial target changed.
+func (a *App) prepareProfileCountryForSave(p *Profile, existing Profile, exists bool) bool {
+	if a == nil || a.store == nil || p == nil {
+		return false
+	}
+	settings := a.store.GetSettings()
+	target := profileCountryTarget(p, settings)
+	oldTarget := ""
+	if exists {
+		oldTarget = profileCountryTarget(&existing, settings)
+	}
+	targetChanged := !exists || oldTarget != target
+	if targetChanged {
+		p.CountryCode = ""
+		p.CountryName = ""
+		p.CountryAt = nil
+		p.CountryProbeAt = nil
+	}
+	host := profileCountryHost(p, settings)
+	if settings.GeoIPAutoDetect && host != "" && (targetChanged || p.CountryCode == "") {
+		a.stampProfileCountry(p)
+	}
+	return targetChanged
+}
+
+// clearStaleProfileCountryAfterSave removes a stale flag and probe marker
+// resurrected by store.SaveProfile's runtime merge when the dial target
+// changed but the new country could not be resolved yet.
+func (a *App) clearStaleProfileCountryAfterSave(saved *Profile, targetChanged, resolved bool) {
+	if saved == nil || !targetChanged {
+		return
+	}
+	changed := false
+	if !resolved && saved.CountryCode != "" {
+		a.store.UpdateProfileCountry(saved.ID, "", "", nil)
+		changed = true
+	}
+	if saved.CountryProbeAt != nil {
+		a.store.UpdateProfileCountryProbeAt(saved.ID, nil)
+		changed = true
+	}
+	if changed {
+		if err := a.store.Flush(); err != nil {
+			a.emitLog("gui", "error", fmt.Sprintf("GeoIP: saving country clear failed: %v", err))
+		}
+	}
+	if cur, ok := a.store.GetProfile(saved.ID); ok {
+		*saved = cur
+	}
+}
+
+// egressCountryProbe measures the current egress through the active local
+// proxy. A variable so tests can inject a measurement without a live core;
+// the default probe returns nil when no core is running or the probe fails.
+var egressCountryProbe = (*App).probeActiveEgress
+
+// connectEgressProbeTimeout bounds the best-effort egress probe run after
+// a successful Connect (and the similar direct probe helper). A variable so
+// tests can shrink it.
+var connectEgressProbeTimeout = 6 * time.Second
+
+// ipTestProbe performs the active-core IP test. A variable so tests can
+// inject a measured result without a live core.
+var ipTestProbe = func(a *App, p *Profile, settings Settings) (*IPTestResult, error) {
+	return a.cores.IPTest(p, settings)
+}
+
+// probeActiveEgress queries the egress IP/country through the running
+// core's local HTTP/mixed inbound. It returns nil (no error) when no core
+// is running or the probe fails; callers treat a missing measurement as
+// "unknown, keep the existing flag".
+func (a *App) probeActiveEgress() *IPTestResult {
+	if a == nil || a.cores == nil {
+		return nil
+	}
+	if _, _, running := a.cores.Status(); !running {
+		return nil
+	}
+	ports := a.ActiveProxyPorts()
+	if ports.HTTP <= 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), connectEgressProbeTimeout)
+	defer cancel()
+	r, err := probeEgressIP(ctx, mixedProxyAddr(ports.HTTP))
+	if err != nil {
+		return nil
+	}
+	a.fillCountryName(r)
+	return r
+}
+
+// stampMeasuredCountry persists the country of a measured egress result on
+// the profile as runtime state and reports whether it changed the stored
+// flag. The local GeoIP database is consulted first via the countryLookup
+// seam (temp profile keyed by the egress IP) with the probe's API-reported
+// country as fallback. force marks a measurement that must update the flag
+// even when GeoIPAutoDetect is off (manual IP tests and opaque profile
+// kinds such as Aether / SNI-spoofing); ordinary connect probes pass
+// force=false and are already gated by the caller. Measurements always
+// override an endpoint-derived flag; identical code+name with a timestamp
+// skip the write.
+func (a *App) stampMeasuredCountry(profileID string, r *IPTestResult, force bool) bool {
+	if a == nil || a.store == nil || r == nil || strings.TrimSpace(profileID) == "" {
+		return false
+	}
+	if !force && !a.store.GetSettings().GeoIPAutoDetect {
+		return false
+	}
+	ip := strings.TrimSpace(r.IP)
+	code := strings.ToUpper(strings.TrimSpace(r.CC))
+	name := strings.TrimSpace(r.Country)
+	if ip != "" {
+		var lookupP Profile
+		lookupP.Address = ip
+		updated, err := countryLookup(a, &lookupP)
+		if err != nil {
+			a.emitLog("gui", "error", fmt.Sprintf("GeoIP detect failed for egress %s: %v", ip, err))
+		} else if updated && lookupP.CountryCode != "" {
+			code, name = lookupP.CountryCode, lookupP.CountryName
+		}
+	}
+	if !validCountryCode(code) {
+		code = ""
+	}
+	if code == "" && name == "" {
+		return false
+	}
+	p, ok := a.store.GetProfile(profileID)
+	if !ok {
+		return false
+	}
+	if p.CountryCode == code && p.CountryName == name && p.CountryAt != nil {
+		return false
+	}
+	now := time.Now()
+	if !a.store.UpdateProfileCountry(p.ID, code, name, &now) {
+		return false
+	}
+	if err := a.store.Flush(); err != nil {
+		a.emitLog("gui", "error", fmt.Sprintf("GeoIP: saving country for %q failed: %v", p.Name, err))
+	}
+	a.emitEvent("nekogo:profiles-changed", map[string]any{
+		"id": p.ID, "countryCode": code, "countryName": name,
+	})
+	return true
+}
+
+// detectCountryForProfile looks up the profile's dialed host and stamps
+// the country fields on p. Returns true when anything changed (caller
+// persists). Only hard DB read failures are errors; everything else
+// degrades.
 func (a *App) detectCountryForProfile(p *Profile) (bool, error) {
-	if p.Address == "" {
+	if p == nil || a == nil || a.geo == nil {
 		return false, nil
 	}
-	code, name, err := a.geo.Lookup(p.Address)
+	host := profileCountryHost(p, a.store.GetSettings())
+	if host == "" {
+		return false, nil
+	}
+	code, name, err := a.geo.Lookup(host)
 	if err != nil {
 		return false, err
 	}
@@ -2648,6 +3166,126 @@ func (a *App) detectCountryForProfile(p *Profile) (bool, error) {
 	now := time.Now()
 	p.CountryAt = &now
 	return true, nil
+}
+
+// stampProfileCountry resolves the profile's dialed host and fills the
+// country fields on p synchronously. Add/edit paths call it before saving
+// so the profile comes back with its flag already set instead of relying
+// on a later background refresh. Missing DBs, private/loopback addresses
+// and DNS failures degrade to an empty country and never fail the save.
+func (a *App) stampProfileCountry(p *Profile) {
+	if p == nil || a == nil || a.store == nil || !a.store.GetSettings().GeoIPAutoDetect {
+		return
+	}
+	lookupP, ok := countryLookupProfile(a, *p)
+	if !ok {
+		return
+	}
+	updated, err := countryLookup(a, &lookupP)
+	if err != nil {
+		a.emitLog("gui", "error", fmt.Sprintf("GeoIP detect failed for %q: %v", p.Name, err))
+		return
+	}
+	if updated {
+		p.CountryCode = lookupP.CountryCode
+		p.CountryName = lookupP.CountryName
+		p.CountryAt = lookupP.CountryAt
+		if p.CountryAt == nil {
+			now := time.Now()
+			p.CountryAt = &now
+		}
+	}
+}
+
+// importCountryTimeout caps how long adding configs waits for country
+// lookups, so importing many unreachable hostnames cannot stall forever.
+// A variable so tests can shrink it.
+var importCountryTimeout = 10 * time.Second
+
+// stampProfileCountries resolves and stamps countries on profiles that are
+// about to be added by a batch import. Lookups run through a bounded worker
+// pool; whatever does not finish within importCountryTimeout is left
+// unflagged (the manual "Refresh countries" action can retry it later).
+// Workers never touch the profiles slice: the caller applies results, so
+// an abandoned lookup cannot race the batch save.
+func (a *App) stampProfileCountries(profiles []Profile) {
+	if len(profiles) == 0 {
+		return
+	}
+	// Aether and SNI-spoofing imports start unflagged: they exit where the
+	// tunnel/origin lands, not at the dialled endpoint, so only a measured
+	// connect probe or manual IP test may assign their flag.
+	for i := range profiles {
+		if profileCountryNeedsMeasurement(&profiles[i]) {
+			profiles[i].CountryCode = ""
+			profiles[i].CountryName = ""
+			profiles[i].CountryAt = nil
+		}
+	}
+	settings := a.store.GetSettings()
+	if !settings.GeoIPAutoDetect {
+		return
+	}
+	type countryResult struct {
+		index int
+		code  string
+		name  string
+		err   error
+	}
+	const workers = 10
+	ctx, cancel := context.WithTimeout(context.Background(), importCountryTimeout)
+	defer cancel()
+	lookup := countryLookup // capture the seam before spawning workers
+	sem := make(chan struct{}, workers)
+	results := make(chan countryResult, len(profiles))
+	pending := 0
+	for i := range profiles {
+		// Ordinary profiles derive their flag from their dialled server
+		// address; opaque kinds return "" here and were left unflagged above.
+		host := profileCountryHost(&profiles[i], settings)
+		if host == "" {
+			continue
+		}
+		pending++
+		go func(index int, host string) {
+			select {
+			case sem <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			defer func() { <-sem }()
+			var tmp Profile
+			tmp.Address = host
+			updated, err := lookup(a, &tmp)
+			r := countryResult{index: index, err: err}
+			if updated {
+				r.code, r.name = tmp.CountryCode, tmp.CountryName
+			}
+			// Buffered for every profile, so workers that finish after the
+			// caller timed out never block.
+			results <- r
+		}(i, host)
+	}
+	for pending > 0 {
+		select {
+		case r := <-results:
+			pending--
+			if r.err != nil {
+				a.emitLog("gui", "error", fmt.Sprintf("GeoIP detect failed for %q: %v", profiles[r.index].Name, r.err))
+				continue
+			}
+			if r.code == "" {
+				continue
+			}
+			now := time.Now()
+			profiles[r.index].CountryCode = r.code
+			profiles[r.index].CountryName = r.name
+			profiles[r.index].CountryAt = &now
+		case <-ctx.Done():
+			a.emitLog("gui", "warn", fmt.Sprintf("GeoIP: timed out resolving %d profile(s); use Refresh countries to retry", pending))
+			return
+		}
+	}
 }
 
 // refreshCountriesBackground runs a full refresh off the RPC path and
@@ -2707,6 +3345,11 @@ func (a *App) refreshOneCountry(ctx context.Context, p Profile) (updated bool, c
 	cur, ok := a.store.GetProfile(p.ID)
 	if !ok {
 		return false, "", fmt.Errorf("profile %q vanished", p.ID)
+	}
+	// Opaque kinds (Aether / SNI-spoofing) are never endpoint-detected:
+	// skip them without invoking the lookup seam.
+	if profileCountryHost(&cur, a.store.GetSettings()) == "" {
+		return false, "", nil
 	}
 	type res struct {
 		updated bool
@@ -2855,6 +3498,9 @@ func (a *App) RefreshAllCountries() (*CountryRefreshResult, error) {
 	}
 	a.emitLog("gui", "info", fmt.Sprintf("GeoIP refresh done: %d updated, %d skipped, %d failed",
 		res.Updated, res.Skipped, res.Failed))
+	// Ordinary profiles were just refreshed; opaque kinds get a fresh
+	// measured-egress pass through the sequential background worker.
+	a.kickCountryMeasurementAll(true)
 	return res, nil
 }
 
@@ -2916,15 +3562,37 @@ func (a *App) GeoIPStatus() (*GeoIPStatus, error) {
 	return st, nil
 }
 
-// RecentLogs returns the last n buffered log lines.
+// RecentLogs returns the last n non-pinned buffered log lines plus every
+// pinned connection summary, in chronological order. n <= 0 returns the
+// whole buffer.
 func (a *App) RecentLogs(n int) []LogEntry {
 	a.logMu.RLock()
 	defer a.logMu.RUnlock()
-	if n <= 0 || n > len(a.logBuf) {
-		n = len(a.logBuf)
+	if n <= 0 {
+		out := make([]LogEntry, len(a.logBuf))
+		copy(out, a.logBuf)
+		return out
 	}
-	out := make([]LogEntry, n)
-	copy(out, a.logBuf[len(a.logBuf)-n:])
+	unpinned := 0
+	for _, e := range a.logBuf {
+		if !e.Pinned {
+			unpinned++
+		}
+	}
+	skip := unpinned - n
+	if skip < 0 {
+		skip = 0
+	}
+	out := make([]LogEntry, 0, n)
+	for _, e := range a.logBuf {
+		if !e.Pinned {
+			if skip > 0 {
+				skip--
+				continue
+			}
+		}
+		out = append(out, e)
+	}
 	return out
 }
 
@@ -3329,6 +3997,7 @@ func (a *App) Shutdown() {
 	a.invalidateConnect()
 	a.StopAetherScheduler()
 	a.StopSNIScheduler()
+	a.StopCountryMeasurementWorker()
 	a.waitCountryRefresh()
 	if err := a.store.Flush(); err != nil {
 		a.emitLog("gui", "warn", fmt.Sprintf("config state flush on shutdown failed: %v", err))
@@ -3826,9 +4495,9 @@ func renderActiveConfig(p *Profile, settings Settings) (string, error) {
 
 // PreviewProfileConfig renders a profile through the existing core
 // builders using the currently selected Core Engine (or the explicit
-// engine when supplied) without saving or connecting. The WireGuard
-// generator uses it for Preview Config; it works for every native
-// protocol, including mihomo (which the section editors refuse).
+// engine when supplied) without saving or connecting. It works for
+// every native protocol, including mihomo (which the section editors
+// refuse).
 func (a *App) PreviewProfileConfig(p Profile, engine string) (string, error) {
 	settings := a.store.GetSettings()
 	if strings.TrimSpace(engine) != "" {

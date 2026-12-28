@@ -148,7 +148,8 @@ func (a *App) SpoofPingAndUseIP(rawIP string) (SNIPairResult, error) {
 		a.emitLog("gui", "error", fmt.Sprintf("SNI ping & use: save result failed: %v", err))
 	}
 	// Release the single-probe slot before the opt-in fallback scan: a
-	// failed ping makes the auto scanner look for another checked SNI/IP.
+	// failed ping makes the auto scanner look for another checked SNI/IP,
+	// or scan the complete pre-built lists when both lists are empty.
 	finish()
 	if !res.OK {
 		a.autoScanAfterFailedPing(ip, sni)

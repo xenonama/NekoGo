@@ -212,6 +212,9 @@ gui/assets/GeoLite2-Country.mmdb
 !**/wails.json
 !runtime/WinDivert.dll
 
+# Example SNI-spoofing GUI config (contains no user data).
+!sni spoofing/gui/config.example.json
+
 # The Psiphon server list gui/psiphon_servers.go embeds. Without it the
 # build cannot compile, and the "bundled server list" option has nothing
 # to hand the core.

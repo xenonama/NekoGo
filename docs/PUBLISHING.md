@@ -5,18 +5,21 @@ project that publishes its binary or data.
 
 | Row | Source | Asset or data it uses |
 | --- | --- | --- |
-| GeoIP Database (`geoip`) | `Loyalsoldier/geoip`, `release` branch via jsDelivr | `Country.mmdb` |
+| GeoIP Database (`geoip`) | `P3TERX/GeoLite.mmdb`, `download` branch via jsDelivr (genuine MaxMind GeoLite2-Country) | `GeoLite2-Country.mmdb` |
 | GeoSite Rule-set (`geosite`) | `Loyalsoldier/v2ray-rules-dat` | `geosite.dat` |
 | official sing-box (`singbox`) | `SagerNet/sing-box` | `sing-box-<version>-windows-<arch>.zip` |
-| Xray (`xray`) | `XTLS/Xray-core` | `Xray-windows-<arch>.zip` |
+| Xray (`xray`) | `patterniha/Xray-core` (PattN fork) | `Xray-windows-<arch>.zip` |
 | mihomo (`mihomo`) | `MetaCubeX/mihomo` | the STABLE release's exact baseline Windows zip |
 | Aether (`psiphon`) | `CluvexStudio/Aether` | `aether-windows-x86_64.zip` |
 | Psiphon Servers (`psiphon-servers`) | Psiphon's signed server list | `server_list_compressed`, stored as `psiphon_servers.dat` |
 | NekoGo (`nekogo`) | `github.com/xenonama/NekoGo` | exactly `nekogo.exe` |
 
-Names are matched case-insensitively. The NekoGo row accepts only the raw
-`nekogo.exe` asset; setup executables, portable archives, and similarly named
-files are not updater assets. There is no separate core updater row and no
+Names are matched case-insensitively. These rows and the self-update helper
+target the Windows release assets; the Linux release archive is a separate
+manual-download package and the Linux build reports that automatic updates
+are unavailable. The NekoGo row accepts only the raw
+`nekogo.exe` asset; setup executables, portable archives, Linux archives,
+and similarly named files are not updater assets. There is no separate core updater row and no
 legacy GUI-installer row: the bundled sing-box fork travels with the NekoGo
 package. Its release asset is named `nekogo_core.exe`, and packages install
 that name. The updater still accepts the old `nekobox_core.exe` name from
@@ -52,25 +55,39 @@ continue to use their independent sources.
 
 ## Automated releases
 
-`.github/workflows/release.yml` is the preferred release path. It runs the
-existing `build.bat --yes` on `windows-latest`, collects the installer,
+`.github/workflows/release.yml` is the preferred release path. Its `build`
+job runs `build.bat --yes` on `windows-latest`, collects the installer,
 portable ZIP, updater binaries (`nekogo.exe` and `nekogo_core.exe`), the
-control CLI (`nekogo-cli.exe`), and `SHA256SUMS.txt`, then signs the release
-with `go run ./cmd/nekogo-sign` to add `nekogo-update-manifest.json` and
-`nekogo-update-manifest.json.sig`, and uploads a 14-day build artifact. The
-signing key comes from the `NEKOGO_UPDATE_SIGNING_KEY` repository secret
-(32-byte Ed25519 seed as hex); when it is absent the build still runs but the
-release is unsigned and NekoGo refuses it as a self-update. `xray.exe` stays in
-each package's `bin\` folder and is not a standalone release asset. The
-release job attests provenance and creates or updates the GitHub release.
+control CLI (`nekogo-cli.exe`), and a Windows `SHA256SUMS.txt`, then signs the
+release with `go run ./cmd/nekogo-sign` to add
+`nekogo-update-manifest.json` and `nekogo-update-manifest.json.sig`, and
+uploads a 14-day build artifact. The signing key comes from the
+`NEKOGO_UPDATE_SIGNING_KEY` repository secret (32-byte Ed25519 seed as hex);
+when it is absent the build still runs but the release is unsigned and NekoGo
+refuses it as a self-update. `xray.exe` stays in each package's `bin\` folder
+and is not a standalone release asset.
+
+The `build-linux` job runs on `ubuntu-latest`, installs the GTK3/WebKitGTK
+development packages, Go, Node.js and Wails3, then runs
+`bash script/build-linux.sh`. That script builds the Linux GUI and
+`nekogo_core`, SHA-256-verifies the latest Linux engine assets from
+`patterniha/Xray-core`, `SagerNet/sing-box`, `MetaCubeX/mihomo` and
+`CluvexStudio/Aether`, and uploads the `NekoGo-Linux-v<version>-amd64.tar.gz`
+artifact. The `release` job downloads both platform artifacts, regenerates a
+combined `SHA256SUMS.txt` covering all Windows and Linux assets (excluding
+the manifest, its signature and the checksum file itself), attests provenance,
+and publishes the release with Windows and Linux notes. The signed update
+manifest continues to describe the Windows assets only; Linux users download
+and extract the new archive manually.
+
 `build.bat` downloads a missing `aether.exe` from Aether's latest release and
 also replaces a bundled copy that is older than that tag, so the packaged
 engine does not lag behind the Updates row; an offline build keeps the local
 copy.
 
 1. Run **Actions → NekoGo release → Run workflow** with `publish=false` for a
-   manual build test. Download the `nekogo-<version>` artifact and inspect it;
-   no release is created.
+   manual build test. Download the `nekogo-<version>` and
+   `nekogo-linux-<version>` artifacts and inspect them; no release is created.
 2. Tag the reviewed commit as `v<VERSION>`. The workflow fails if the tag does
    not exactly match `VERSION`. A tag push builds and publishes the release
    immediately (no draft); versions containing `-` (beta/rc) are marked as

@@ -33,8 +33,9 @@ const (
 
 // aetherSettings is the NekoGo-side Aether profile config: every field a
 // PattNG ProfileItem stores for an Aether profile, minus the ones with
-// no NekoGo equivalent (PattNG's Xray-only finalMask/dialMode, chain
-// exit-nodes and the dead aetherListenPort) which are dropped on import.
+// no NekoGo equivalent (PattNG's Xray-only finalMask, chain exit-nodes
+// and the dead aetherListenPort) which are dropped on import. dialMode
+// is kept on Profile.DialMode so the link round-trips.
 type aetherSettings struct {
 	Protocol    string `json:"protocol,omitempty"`    // masque|wg|gool|mim|wg-over-masque
 	Transport   string `json:"transport,omitempty"`   // h3|h2
@@ -406,11 +407,17 @@ func aetherSettingsEqual(a, b aetherSettings) bool {
 // --- share-link (AetherFmt.parse / toUri) ---
 
 // parseAetherLink parses one aether:// share link exactly as PattNG's
-// AetherFmt.parse does. Fields NekoGo cannot run (finalMask, dialMode,
-// chain exit-nodes) are dropped; everything else round-trips through
+// AetherFmt.parse does. Fields NekoGo cannot run (finalMask, chain
+// exit-nodes) are dropped; dialMode rides Profile.DialMode so it survives
 // buildAetherLink.
 func parseAetherLink(link string) (*Profile, error) {
-	rest, rawFrag := splitLinkFragment(strings.TrimSpace(link))
+	link = strings.TrimSpace(link)
+	// url.Parse keeps the scheme as written, so normalize case for the
+	// prefix check (AETHER:// must round-trip like aether://).
+	if strings.HasPrefix(strings.ToLower(link), aetherURLPrefix) {
+		link = aetherURLPrefix + link[len(aetherURLPrefix):]
+	}
+	rest, rawFrag := splitLinkFragment(link)
 	u, err := url.Parse(rest)
 	if err != nil {
 		return nil, fmt.Errorf("bad url: %w", err)
@@ -490,11 +497,16 @@ func parseAetherLink(link string) (*Profile, error) {
 		}
 	}
 
+	dialMode := q.Get("dialMode")
+	if dialMode == "" {
+		dialMode = q.Get("dialmode")
+	}
 	p := &Profile{
 		Protocol: "aether",
 		Core:     CoreSingBox,
 		Name:     linkName(rawFrag, "Aether"),
 		Aether:   cfg,
+		DialMode: dialMode,
 	}
 	if aetherIsTwoHops(protocol) {
 		if ep, ok := aetherEndpointParse(pick("outer")); ok {
@@ -612,6 +624,9 @@ func buildAetherLink(p *Profile) (string, error) {
 		if cfg.PsiphonBundledList != nil && !*cfg.PsiphonBundledList {
 			add("psiphon_bundled", "0")
 		}
+	}
+	if p.DialMode != "" {
+		add("dialMode", p.DialMode)
 	}
 
 	var sb strings.Builder

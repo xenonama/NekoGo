@@ -285,7 +285,8 @@ export const fa: Record<string, string> = {
   GeoIP: "موقعیت جغرافیایی",
   "Country flags from GeoLite2-Country": "پرچم کشورها از GeoLite2-Country",
   "Auto-detect country on import/save": "تشخیص خودکار کشور هنگام درون‌ریزی/ذخیره",
-  "Look up flags in the background": "جستجوی پرچم‌ها در پس‌زمینه",
+  "Check IP and set country when a config is added":
+    "بررسی IP و ثبت کشور هنگام افزودن کانفیگ",
   "Database path": "مسیر پایگاه داده",
   "Empty = auto (bin\\GeoLite2-Country.mmdb next to the engines, or gui/assets/ in dev)":
     "خالی = خودکار (bin\\GeoLite2-Country.mmdb کنار موتورها، یا gui/assets/ در حالت توسعه)",
@@ -297,8 +298,11 @@ export const fa: Record<string, string> = {
   "Auto route": "مسیریابی خودکار",
 
   // ---- Connection card / quick actions -------------------------------
-  "Auto Select": "انتخاب خودکار",
-  "Fastest server": "سریع‌ترین سرور",
+  "Ping": "پینگ",
+  "Selected server": "سرور انتخاب‌شده",
+  "Connected server": "سرور متصل",
+  "Probing latency": "در حال سنجش تأخیر",
+  "No response": "بدون پاسخ",
   "Test All": "آزمایش همه",
   "Probing latencies": "در حال سنجش تأخیرها",
   "Check every server": "بررسی همه سرورها",
@@ -488,10 +492,8 @@ export const fa: Record<string, string> = {
   Bridges: "پل‌ها",
   "Directory relays": "رله‌های دایرکتوری",
   "Generate a fresh keypair": "تولید جفت‌کلید تازه",
-  "Generate WireGuard key pair": "تولید جفت‌کلید WireGuard",
   "Get new keys for": "دریافت کلیدهای جدید برای",
   "WARP keys": "کلیدهای WARP",
-  "WireGuard Key Pair": "جفت‌کلید WireGuard",
   "Public key": "کلید عمومی",
   "Private key — do not share.": "کلید خصوصی — به اشتراک نگذارید.",
   "Egress country": "کشور خروج",
@@ -651,7 +653,11 @@ export const fa: Record<string, string> = {
   Rename: "تغییر نام",
   "Add profile": "افزودن پروفایل",
   "Edit profile": "ویرایش پروفایل",
-  "Copy share link": "کپی پیوند اشتراک",
+  "Share": "اشتراک‌گذاری",
+  "Share config": "اشتراک‌گذاری کانفیگ",
+  "Scan this QR code or copy the link to share this config.": "این کد QR را اسکن کنید یا پیوند را برای اشتراک‌گذاری این کانفیگ کپی کنید.",
+  "Copy link": "کپی پیوند",
+  "No share link available for this config.": "پیوند اشتراکی برای این کانفیگ در دسترس نیست.",
   "Export diagnostics": "برون‌بری گزارش تشخیصی",
   "Copied!": "کپی شد!",
   "Building…": "در حال ساخت…",
@@ -797,24 +803,20 @@ export const fa: Record<string, string> = {
 
   // ---- beta.17 additions / previously untranslated copy --------------
 
-  // SNI Spoofing: auto-scan, routing dry-run, list cards
+  // SNI Spoofing: auto-scan, list cards
   "Auto-scan scheduler": "زمان‌بند اسکن خودکار",
   "Runs the checked IPs x checked decoy SNIs scan on the shared probe slot, stamps the rows, and pins the fastest passing pair. The history below is persisted newest-first.": "اسکن IPهای انتخاب‌شده × SNIهای فریب انتخاب‌شده را روی نوبت بررسی مشترک اجرا می‌کند، ردیف‌ها را مهر می‌زند و سریع‌ترین جفت موفق را ثابت می‌کند. تاریخچه زیر به‌ترتیب جدیدترین ذخیره می‌شود.",
+  "Runs the checked IPs x checked decoy SNIs scan on the shared probe slot, stamps the rows, and pins the fastest passing pair. When Auto-Scan is on and both lists are empty, it scans the complete pre-built list and adds passing entries marked with a yellow star. The history below is persisted newest-first.": "اسکن IPهای انتخاب‌شده × SNIهای فریب انتخاب‌شده را روی نوبت بررسی مشترک اجرا می‌کند، ردیف‌ها را مهر می‌زند و سریع‌ترین جفت موفق را ثابت می‌کند. وقتی اسکن خودکار روشن باشد و هر دو فهرست خالی باشند، فهرست کامل از پیش‌ساخته را اسکن می‌کند و ورودی‌های موفق را با ستاره زرد علامت‌گذاری و اضافه می‌کند. تاریخچه زیر به‌ترتیب جدیدترین ذخیره می‌شود.",
   "On connect, ping checked IPs / SNIs (whichever are configured) and scan for a working pair when they fail (also after a failed Ping & use)": "هنگام اتصال، IPها / SNIهای انتخاب‌شده (هر کدام که تنظیم شده‌اند) را پینگ می‌کند و اگر ناموفق بودند جست‌وجوی جفت کارآمد انجام می‌دهد (همچنین پس از شکست Ping & use)",
   "Abort the running auto scan": "لغو اسکن خودکار در حال اجرا",
   "Abort the running scan": "لغو اسکن در حال اجرا",
   "Auto-scan running...": "اسکن خودکار در حال اجرا...",
   "Auto-scan disabled.": "اسکن خودکار غیرفعال شد.",
   "Auto-scan on: Connect pings checked IPs and SNIs (whichever are configured), then scans the checked IP x SNI matrix when they fail. A failed Ping & use does the same.": "اسکن خودکار روشن: اتصال، IPها و SNIهای انتخاب‌شده را (هر کدام که تنظیم شده‌اند) پینگ می‌کند و اگر ناموفق بودند ماتریس IP × SNI انتخاب‌شده را اسکن می‌کند. شکست Ping & use هم همین کار را می‌کند.",
+  "Auto-scan on: Connect pings checked IPs and SNIs (whichever are configured), then scans the checked IP x SNI matrix when they fail. A failed Ping & use does the same. With both lists empty, the complete pre-built list is scanned and passing entries are added with a yellow star.": "اسکن خودکار روشن: اتصال، IPها و SNIهای انتخاب‌شده را (هر کدام که تنظیم شده‌اند) پینگ می‌کند و اگر ناموفق بودند ماتریس IP × SNI انتخاب‌شده را اسکن می‌کند. شکست Ping & use هم همین کار را می‌کند. اگر هر دو فهرست خالی باشند، فهرست کامل از پیش‌ساخته اسکن می‌شود و ورودی‌های موفق با ستاره زرد اضافه می‌شوند.",
   "Scheduled auto-scan enabled.": "اسکن خودکار زمان‌بندی‌شده فعال شد.",
   "Scheduled auto-scan disabled.": "اسکن خودکار زمان‌بندی‌شده غیرفعال شد.",
   "Scan history": "تاریخچه اسکن",
-  "Routing dry-run": "اجرای آزمایشی مسیریابی",
-  "Spoof profile to preview": "پروفایل جعل برای پیش‌نمایش",
-  "No spoofable profile yet.": "هنوز پروفایل قابل جعل‌سازی نیست.",
-  "Engine argv": "آرگومان‌های موتور",
-  "Engine config (sanitized)": "پیکربندی موتور (پاک‌سازی‌شده)",
-  "(not written)": "(نوشته نشده)",
   "Endpoint": "نقطه پایانی",
   "Config": "پیکربندی",
   "Route": "مسیر",
@@ -847,6 +849,7 @@ export const fa: Record<string, string> = {
   "Show the TLS handshake details for this row": "نمایش جزئیات دست‌دهی TLS این ردیف",
   "Make this the primary — the pinned entry the engine dials": "این را اصلی کنید — ورودی ثابتی که موتور به آن وصل می‌شود",
   "Primary: the pinned entry the engine dials": "اصلی: ورودی ثابتی که موتور به آن وصل می‌شود",
+  "Auto-added by the pre-built list scan": "افزوده‌شده خودکار توسط اسکن فهرست از پیش‌ساخته",
   "Primary:": "اصلی:",
   "primary": "اصلی",
   "Primary": "اصلی",
@@ -916,6 +919,7 @@ export const fa: Record<string, string> = {
   "Memory trim minutes": "دقیقه‌های آزادسازی حافظه",
   "Auto-scan SNI on connect / failed ping": "اسکن خودکار SNI هنگام اتصال / شکست پینگ",
   "Ping the checked IPs / SNIs (whichever are configured) before a spoof connect; if a ping fails (or a Ping & use fails), scan the checked IP x decoy-SNI matrix and pin the fastest passing pair. Lists are never modified when nothing passes.": "پیش از اتصال جعل، IPها / SNIهای انتخاب‌شده (هر کدام که تنظیم شده‌اند) را پینگ می‌کند؛ اگر پینگ (یا Ping & use) ناموفق بود، ماتریس IP × SNI فریب انتخاب‌شده را اسکن می‌کند و سریع‌ترین جفت موفق را ثابت می‌کند. اگر چیزی موفق نشود، فهرست‌ها هرگز تغییر نمی‌کنند.",
+  "Ping the checked IPs / SNIs (whichever are configured) before a spoof connect; if a ping fails (or a Ping & use fails), scan the checked IP x decoy-SNI matrix and pin the fastest passing pair. When both lists are empty, scan the complete pre-built list and add passing entries marked with a yellow star. Configured lists never change when nothing passes.": "پیش از اتصال جعل، IPها / SNIهای انتخاب‌شده (هر کدام که تنظیم شده‌اند) را پینگ می‌کند؛ اگر پینگ (یا Ping & use) ناموفق بود، ماتریس IP × SNI فریب انتخاب‌شده را اسکن می‌کند و سریع‌ترین جفت موفق را ثابت می‌کند. اگر هر دو فهرست خالی باشند، فهرست کامل از پیش‌ساخته را اسکن می‌کند و ورودی‌های موفق را با ستاره زرد علامت‌گذاری و اضافه می‌کند. فهرست‌های تنظیم‌شده وقتی چیزی موفق نشود هرگز تغییر نمی‌کنند.",
   "Colored text": "متن رنگی",
   "Calm colored headings, labels and names for readability": "عنوان‌ها، برچسب‌ها و نام‌های رنگی ملایم برای خوانایی بیشتر",
   "Theme, text colors and sidebar": "پوسته، رنگ‌های متن و نوار کناری",
@@ -1082,7 +1086,7 @@ export const fa: Record<string, string> = {
   "Subscription removed. Its imported profiles stay in Proxies.": "اشتراک حذف شد. پروفایل‌های درون‌ریزی‌شده آن در پروکسی‌ها می‌مانند.",
 
   // Import modal, JSON editor and core config editor
-  "One link per line. Supports vmess://, vless://, trojan://, ss://, socks:// and http(s):// subscription URLs.": "هر خط یک لینک. از URLهای اشتراک vmess://، vless://، trojan://، ss://، socks:// و http(s):// پشتیبانی می‌کند.",
+  "One link per line. Supports vmess://, vless://, trojan://, ss://, socks://, wireguard://, aether:// and http(s):// subscription URLs.": "هر خط یک لینک. از URLهای اشتراک vmess://، vless://، trojan://، ss://، socks://، wireguard://، aether:// و http(s):// پشتیبانی می‌کند.",
   "Profile must be a JSON object": "پروفایل باید یک شیء JSON باشد",
   "id cannot be changed": "شناسه قابل تغییر نیست",
   "core must be 0 (sing-box), 1 (xray), 2 (sni-spoof) or 3 (mihomo)": "core باید 0 (sing-box)، 1 (xray)، 2 (sni-spoof) یا 3 (mihomo) باشد",
@@ -1212,37 +1216,23 @@ export const fa: Record<string, string> = {
   "Hysteria 2 and TUIC need a Raw outbound JSON entry below; the form fields above do not configure them.":
     "Hysteria 2 و TUIC به یک مقدار Raw outbound JSON در بخش زیر نیاز دارند؛ فیلدهای بالای فرم آن‌ها را پیکربندی نمی‌کنند.",
 
-  // ---- Settings -> Tools: shared Cloudflare TLS scanner + WireGuard ----
+  // ---- Settings -> Tools: shared Cloudflare TLS scanner + WireGuard fields ----
+  "Paste private key": "چسباندن کلید خصوصی",
+  "Paste server public key": "چسباندن کلید عمومی سرور",
+  "Paste failed: clipboard is empty or unavailable.":
+    "چسباندن ناموفق بود: کلیپ‌بورد خالی است یا در دسترس نیست.",
   "Tools": "ابزارها",
-  "WireGuard key generator, Cloudflare TLS scanner, network and system tools":
-    "مولد کلید WireGuard، اسکنر TLS کلادفلر و ابزارهای شبکه و سیستم",
+  "Cloudflare TLS scanner, network and system tools":
+    "اسکنر TLS کلادفلر و ابزارهای شبکه و سیستم",
   "Application logs.": "گزارش‌های برنامه.",
-  "WireGuard Key Generator": "مولد کلید WireGuard",
-  "Generate keys, pick a scanned clean endpoint, preview and add to Proxies":
-    "تولید کلید، انتخاب یک نقطه پایانی پاک اسکن‌شده، پیش‌نمایش و افزودن به پروکسی‌ها",
-  "Profile name": "نام پروفایل",
   "Private Key": "کلید خصوصی",
-  "Public Key (derived from Private Key)": "کلید عمومی (مشتق‌شده از کلید خصوصی)",
   Generate: "تولید",
   "Generating…": "در حال تولید…",
   Show: "نمایش",
   Hide: "پنهان کردن",
-  "Show private key": "نمایش کلید خصوصی",
-  "Hide private key": "پنهان‌کردن کلید خصوصی",
-  "Copy private key": "کپی کلید خصوصی",
-  "Copy public key": "کپی کلید عمومی",
-  "Auto-derived from the private key": "به‌طور خودکار از کلید خصوصی مشتق می‌شود",
-  "Clean IP": "IP پاک",
-  "e.g. 162.159.192.1 or a scanned Cloudflare IP": "مثلاً 162.159.192.1 یا یک IP کلادفلر اسکن‌شده",
   "Scan ▾": "اسکن ▾",
-  "Picked from scanner:": "انتخاب‌شده از اسکنر:",
   "Server Public Key": "کلید عمومی سرور",
-  "Peer/server public key from your WireGuard server": "کلید عمومی همتا/سرور از سرور WireGuard شما",
-  "Reserved (optional, WARP)": "رزرو‌شده (اختیاری، WARP)",
   "Keepalive (s)": "نگه‌داشت اتصال (ثانیه)",
-  "Preview Config": "پیش‌نمایش پیکربندی",
-  "Add Config → Proxies": "افزودن پیکربندی → پروکسی‌ها",
-  "Adding…": "در حال افزودن…",
   "WireGuard Private Key": "کلید خصوصی WireGuard",
   "WireGuard Address": "آدرس WireGuard",
   "WireGuard MTU": "MTU وایرگارد",
@@ -1279,6 +1269,31 @@ export const fa: Record<string, string> = {
   "Find Cloudflare IPs": "یافتن IPهای کلادفلر",
   "Uses the shared Cloudflare TLS scanner from Settings → Tools.":
     "از اسکنر مشترک TLS کلادفلر در تنظیمات → ابزارها استفاده می‌کند.",
+
+  // ---- SNI spoofing config generator + auto-scan strategy -------------
+  "SNI spoofing config generator": "مولد پیکربندی جعل SNI",
+  "Duplicate a normal profile as an SNI Spoofing config. The generated profile points to 127.0.0.1, and the IP and decoy SNI are chosen at connect time. The original profile stays unchanged.":
+    "یک پروفایل معمولی را به‌صورت پیکربندی جعل SNI تکرار می‌کند. پروفایل تولیدشده به 127.0.0.1 اشاره می‌کند و IP و SNI فریب هنگام اتصال انتخاب می‌شوند. پروفایل اصلی بدون تغییر می‌ماند.",
+  "Normal profile to duplicate": "پروفایل معمولی برای تکرار",
+  "New profile name": "نام پروفایل جدید",
+  "Generate SNI spoofing config": "تولید پیکربندی جعل SNI",
+  "No normal trojan/vless TLS+ws profile to duplicate yet.":
+    "هنوز پروفایل معمولی trojan/vless با TLS+ws برای تکرار وجود ندارد.",
+  "Auto-scan strategy": "راهبرد اسکن خودکار",
+  "Scan everything then pick best": "اسکن همه سپس انتخاب بهترین",
+  "Pick first responding": "انتخاب نخستین پاسخ‌دهنده",
+  "Auto-scan strategy: pick the first responding pair.":
+    "راهبرد اسکن خودکار: نخستین جفت پاسخ‌دهنده انتخاب می‌شود.",
+  "Auto-scan strategy: scan everything then pick the best pair.":
+    "راهبرد اسکن خودکار: همه اسکن می‌شوند سپس بهترین جفت انتخاب می‌شود.",
+  "Dial mode": "حالت Dial",
+  "oob.0 / ttl.10 / Decoy222.auto.chatgpt.com": "oob.0 / ttl.10 / Decoy222.auto.chatgpt.com",
+  "Xray streamSettings.sockopt.dialMode (oob/ttl/Decoy222). Presets and Decoy222 come from PattN by Patterniha (patterniha/PattN); Decoy222 requires patterniha/Xray-core.":
+    "ویژگی Xray با نام streamSettings.sockopt.dialMode (oob/ttl/Decoy222). پیش‌تنظیم‌ها و Decoy222 از PattN ساختهٔ Patterniha (patterniha/PattN) آمده‌اند؛ Decoy222 به patterniha/Xray-core نیاز دارد.",
+  "Decoy222 needs the ClientHello intact; disable TLS fragmentation/finalmask for this profile":
+    "Decoy222 به ClientHello دست‌نخورده نیاز دارد؛ برای این پروفایل قطعه‌قطعه‌سازی TLS/finalmask را غیرفعال کنید",
+  "dialMode must be a string": "dialMode باید یک رشته باشد",
+  "dialMode cannot contain whitespace": "dialMode نمی‌تواند فاصله یا خط جدید داشته باشد",
 }
 
 /** Rules for labels that carry live numbers, e.g. "Total: 3". They are
@@ -1431,6 +1446,7 @@ export const faDynamic: Array<[RegExp, string]> = [
   [/^Removed (\d+) failing SNI\(s\) \(primary entry kept\)\.$/, "$1 SNI ناموفق حذف شد (ورودی اصلی حفظ شد)."],
   [/^Removed (\d+) failing SNI\(s\)\.$/, "$1 SNI ناموفق حذف شد."],
   [/^Switched "(.+)" to the SNI spoof core\.$/, "\"$1\" به هسته جعل SNI تغییر یافت."],
+  [/^Generated "(.+)" as an SNI Spoofing config\.$/, "\"$1\" به‌عنوان پیکربندی جعل SNI تولید شد."],
   [/^(.+) — not saved$/, "$1 — ذخیره نشد"],
   [/^(.+) — reverted to what is stored$/, "$1 — به مقدار ذخیره‌شده بازگردانده شد"],
   [/^Probe this IP against the pinned SNI \((.+)\) with a real TLS handshake$/, "این IP را در برابر SNI ثابت ($1) با یک دست‌دهی واقعی TLS بررسی کنید"],

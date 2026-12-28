@@ -4,7 +4,7 @@
 /**
  * App is the Wails bound service. Every public method is callable from the
  * Vue frontend.
- * 
+ *
  * NOTE (Part 6 P3-1): the following bound methods have no frontend
  * callers today and are intentionally kept — Shutdown and
  * ShouldHideOnClose serve main.go/tray logic, AttachWailsApp serves the
@@ -466,14 +466,6 @@ export function DeleteSubscription(url: string, alsoProfiles: boolean): $Cancell
 }
 
 /**
- * DeriveWgPublicKey derives a WireGuard public key from a private key
- * without contacting any core (works offline and with every engine).
- */
-export function DeriveWgPublicKey(privateKey: string): $CancellablePromise<string> {
-    return $Call.ByID(3594012540, privateKey);
-}
-
-/**
  * DetectCountry resolves and persists the country for one profile.
  * Returns the updated profile. A missing DB or unresolvable address
  * is not an error — the profile comes back unchanged.
@@ -519,9 +511,12 @@ export function EditSubscription(oldURL: string, newURL: string, name: string): 
 
 /**
  * EnableSystemProxyGUI applies the OS proxy for the currently running
- * core's ports (manual Console -> System toggle, any core). It also
- * remembers SystemProxy=true so the next Connect keeps the OS proxy
- * on instead of second-guessing the user.
+ * core's ports (manual Console -> System toggle, any core). When no
+ * core is running yet it falls back to the configured mixed port so the
+ * switch works without connecting: the OS proxy starts working the
+ * moment a Connect brings the inbound up. It also remembers
+ * SystemProxy=true so the next Connect keeps the OS proxy on instead of
+ * second-guessing the user.
  */
 export function EnableSystemProxyGUI(): $CancellablePromise<void> {
     return $Call.ByID(902215300);
@@ -567,12 +562,17 @@ export function ExportDiagnostics(): $CancellablePromise<$models.DiagnosticsExpo
 }
 
 /**
- * GenWgKeyPair generates a WireGuard keypair: server-side when
- * sing-box runs, otherwise locally with identical semantics.
+ * GenerateSpoofProfile creates and persists an SNI-spoofing copy of a
+ * normal eligible profile. The generated profile always points the
+ * transport at the local spoof engine (127.0.0.1:40443); the endpoint IP
+ * and decoy SNI are chosen at connect time from the SNI tab's lists, so
+ * they are never baked into the profile.
+ *
+ * The source profile is never modified.
  */
-export function GenWgKeyPair(): $CancellablePromise<$models.WgKeyPair | null> {
-    return $Call.ByID(2544996626).then(($result: any) => {
-        return $$createType30($result);
+export function GenerateSpoofProfile(sourceID: string, name: string): $CancellablePromise<$models.Profile> {
+    return $Call.ByID(3473570324, sourceID, name).then(($result: any) => {
+        return $$createType9($result);
     });
 }
 
@@ -581,7 +581,7 @@ export function GenWgKeyPair(): $CancellablePromise<$models.WgKeyPair | null> {
  */
 export function GeoIPStatus(): $CancellablePromise<$models.GeoIPStatus | null> {
     return $Call.ByID(3477145149).then(($result: any) => {
-        return $$createType32($result);
+        return $$createType30($result);
     });
 }
 
@@ -599,7 +599,7 @@ export function GetAutoRun(): $CancellablePromise<boolean> {
  */
 export function GetCloudflareScanResults(): $CancellablePromise<$models.CloudflareScanResult[]> {
     return $Call.ByID(2926022545).then(($result: any) => {
-        return $$createType34($result);
+        return $$createType32($result);
     });
 }
 
@@ -635,7 +635,7 @@ export function GetSettings(): $CancellablePromise<$models.Settings> {
  */
 export function GetStats(): $CancellablePromise<$models.Stats | null> {
     return $Call.ByID(2859423874).then(($result: any) => {
-        return $$createType36($result);
+        return $$createType34($result);
     });
 }
 
@@ -659,7 +659,7 @@ export function GetSystemProxyState(): $CancellablePromise<boolean> {
  */
 export function HelperAudit(): $CancellablePromise<$models.HelperAuditEntry[]> {
     return $Call.ByID(912879640).then(($result: any) => {
-        return $$createType38($result);
+        return $$createType36($result);
     });
 }
 
@@ -725,7 +725,7 @@ export function IsSupported(kind: string): $CancellablePromise<boolean> {
  */
 export function KillSwitchSelfTest(): $CancellablePromise<$models.KillSwitchTestResult> {
     return $Call.ByID(2113392603).then(($result: any) => {
-        return $$createType39($result);
+        return $$createType37($result);
     });
 }
 
@@ -735,7 +735,7 @@ export function KillSwitchSelfTest(): $CancellablePromise<$models.KillSwitchTest
  */
 export function KillSwitchStatus(): $CancellablePromise<$models.KillSwitchStatus> {
     return $Call.ByID(56642487).then(($result: any) => {
-        return $$createType40($result);
+        return $$createType38($result);
     });
 }
 
@@ -754,7 +754,7 @@ export function LastError(): $CancellablePromise<string> {
  */
 export function LastNetworkResults(): $CancellablePromise<$models.LastNetworkResults | null> {
     return $Call.ByID(828270889).then(($result: any) => {
-        return $$createType42($result);
+        return $$createType40($result);
     });
 }
 
@@ -766,7 +766,7 @@ export function LastNetworkResults(): $CancellablePromise<$models.LastNetworkRes
  */
 export function ListConnections(): $CancellablePromise<$models.ConnectionList | null> {
     return $Call.ByID(786053378).then(($result: any) => {
-        return $$createType44($result);
+        return $$createType42($result);
     });
 }
 
@@ -775,7 +775,7 @@ export function ListConnections(): $CancellablePromise<$models.ConnectionList | 
  */
 export function ListProfiles(): $CancellablePromise<$models.Profile[]> {
     return $Call.ByID(1957526603).then(($result: any) => {
-        return $$createType45($result);
+        return $$createType43($result);
     });
 }
 
@@ -784,7 +784,7 @@ export function ListProfiles(): $CancellablePromise<$models.Profile[]> {
  */
 export function ListSubscriptions(): $CancellablePromise<$models.Subscription[]> {
     return $Call.ByID(740620337).then(($result: any) => {
-        return $$createType47($result);
+        return $$createType45($result);
     });
 }
 
@@ -824,7 +824,7 @@ export function LogHistory(): $CancellablePromise<$models.LogEntry[]> {
  */
 export function MemoryStats(): $CancellablePromise<$models.MemoryStats> {
     return $Call.ByID(1707190061).then(($result: any) => {
-        return $$createType48($result);
+        return $$createType46($result);
     });
 }
 
@@ -880,9 +880,9 @@ export function PreviewLinks(text: string): $CancellablePromise<$models.LinkImpo
 /**
  * PreviewProfileConfig renders a profile through the existing core
  * builders using the currently selected Core Engine (or the explicit
- * engine when supplied) without saving or connecting. The WireGuard
- * generator uses it for Preview Config; it works for every native
- * protocol, including mihomo (which the section editors refuse).
+ * engine when supplied) without saving or connecting. It works for
+ * every native protocol, including mihomo (which the section editors
+ * refuse).
  */
 export function PreviewProfileConfig(p: $models.Profile, engine: string): $CancellablePromise<string> {
     return $Call.ByID(1049965918, p, engine);
@@ -898,7 +898,9 @@ export function PrivilegeStatus(): $CancellablePromise<$models.PrivilegeStatus> 
 }
 
 /**
- * RecentLogs returns the last n buffered log lines.
+ * RecentLogs returns the last n non-pinned buffered log lines plus every
+ * pinned connection summary, in chronological order. n <= 0 returns the
+ * whole buffer.
  */
 export function RecentLogs(n: number): $CancellablePromise<$models.LogEntry[]> {
     return $Call.ByID(2546983805, n).then(($result: any) => {
@@ -917,7 +919,7 @@ export function RecentLogs(n: number): $CancellablePromise<$models.LogEntry[]> {
  * underneath it. "off" is the UI's business (the button is not rendered);
  * the call stays a plain reconnect rather than an error, so a stale click
  * can never be worse than Connect.
- * 
+ *
  * The Aether leg is never in the offer: its chain runs inside the aether
  * engine process, so stopping the engine stops the chain with it.
  */
@@ -934,7 +936,7 @@ export function Reconnect(id: string): $CancellablePromise<void> {
  */
 export function RefreshAllCountries(): $CancellablePromise<$models.CountryRefreshResult | null> {
     return $Call.ByID(20662175).then(($result: any) => {
-        return $$createType50($result);
+        return $$createType48($result);
     });
 }
 
@@ -944,7 +946,7 @@ export function RefreshAllCountries(): $CancellablePromise<$models.CountryRefres
  */
 export function RefreshCountriesProgress(): $CancellablePromise<$models.RefreshProgress> {
     return $Call.ByID(2518894873).then(($result: any) => {
-        return $$createType51($result);
+        return $$createType49($result);
     });
 }
 
@@ -991,7 +993,7 @@ export function RenameProxyGroup(oldName: string, newName: string): $Cancellable
  */
 export function RepairConfig(): $CancellablePromise<$models.ConfigRepairReport> {
     return $Call.ByID(27243546).then(($result: any) => {
-        return $$createType52($result);
+        return $$createType50($result);
     });
 }
 
@@ -1006,9 +1008,11 @@ export function ResetCoreConfigSection(section: string): $CancellablePromise<voi
 /**
  * ResetSNIDefaults restores the SNI Spoofing tab's curated Cloudflare
  * IP + decoy-SNI lists and the default pin (sni_defaults.go). Scanner
- * stamps of surviving entries are preserved; custom entries are
- * dropped by design — this is the explicit "give me the fresh list"
- * action, unlike the scanner which never adds or removes entries.
+ * stamps of surviving entries are preserved; custom and AutoAdded
+ * entries are dropped by design — this is the explicit "give me the
+ * fresh list" action. The checked-list scanner never adds or removes
+ * entries; only the both-lists-empty Auto-Scan pre-built flow appends
+ * passing entries (marked AutoAdded).
  */
 export function ResetSNIDefaults(): $CancellablePromise<void> {
     return $Call.ByID(247766870);
@@ -1039,7 +1043,7 @@ export function RevealPath(raw: string): $CancellablePromise<void> {
  */
 export function RuntimeInfo(): $CancellablePromise<{ [_ in string]?: string }> {
     return $Call.ByID(1014147495).then(($result: any) => {
-        return $$createType53($result);
+        return $$createType51($result);
     });
 }
 
@@ -1048,7 +1052,7 @@ export function RuntimeInfo(): $CancellablePromise<{ [_ in string]?: string }> {
  */
 export function SNIAutoScanHistory(): $CancellablePromise<$models.SNIAutoScanHistoryEntry[]> {
     return $Call.ByID(1244668551).then(($result: any) => {
-        return $$createType55($result);
+        return $$createType53($result);
     });
 }
 
@@ -1111,7 +1115,7 @@ export function SaveTextFile(suggestedName: string, content: string): $Cancellab
  */
 export function ScanCloudflare(req: $models.CloudflareScanRequest): $CancellablePromise<$models.CloudflareScanResult[]> {
     return $Call.ByID(2830045987, req).then(($result: any) => {
-        return $$createType34($result);
+        return $$createType32($result);
     });
 }
 
@@ -1124,7 +1128,7 @@ export function ScanCloudflare(req: $models.CloudflareScanRequest): $Cancellable
  */
 export function ScanSNIPairs(ips: string[], snis: string[]): $CancellablePromise<$models.SNIPairResult[]> {
     return $Call.ByID(2095776161, ips, snis).then(($result: any) => {
-        return $$createType57($result);
+        return $$createType55($result);
     });
 }
 
@@ -1133,7 +1137,7 @@ export function ScanSNIPairs(ips: string[], snis: string[]): $CancellablePromise
  */
 export function ScanSNIStatus(): $CancellablePromise<$models.SNIScanStatus> {
     return $Call.ByID(2720764494).then(($result: any) => {
-        return $$createType58($result);
+        return $$createType56($result);
     });
 }
 
@@ -1165,7 +1169,7 @@ export function SetCoreConfigSection(section: string, jsonText: string): $Cancel
  */
 export function SetKillSwitch(enabled: boolean): $CancellablePromise<$models.KillSwitchStatus> {
     return $Call.ByID(775549803, enabled).then(($result: any) => {
-        return $$createType40($result);
+        return $$createType38($result);
     });
 }
 
@@ -1254,7 +1258,7 @@ export function Shutdown(): $CancellablePromise<void> {
 
 export function SpoofClearStats(): $CancellablePromise<$models.SpoofStats | null> {
     return $Call.ByID(2466882298).then(($result: any) => {
-        return $$createType60($result);
+        return $$createType58($result);
     });
 }
 
@@ -1263,7 +1267,7 @@ export function SpoofClearStats(): $CancellablePromise<$models.SpoofStats | null
  */
 export function SpoofGetConfig(): $CancellablePromise<$models.SNIConfig> {
     return $Call.ByID(2618895244).then(($result: any) => {
-        return $$createType61($result);
+        return $$createType59($result);
     });
 }
 
@@ -1286,7 +1290,7 @@ export function SpoofGetLogs(sinceID: number): $CancellablePromise<$models.LogEn
  */
 export function SpoofGetStats(): $CancellablePromise<$models.SpoofStats | null> {
     return $Call.ByID(640968337).then(($result: any) => {
-        return $$createType60($result);
+        return $$createType58($result);
     });
 }
 
@@ -1299,7 +1303,7 @@ export function SpoofGetStats(): $CancellablePromise<$models.SpoofStats | null> 
  */
 export function SpoofGetStatus(): $CancellablePromise<$models.SpoofStatus> {
     return $Call.ByID(243433356).then(($result: any) => {
-        return $$createType62($result);
+        return $$createType60($result);
     });
 }
 
@@ -1311,7 +1315,7 @@ export function SpoofGetStatus(): $CancellablePromise<$models.SpoofStatus> {
  */
 export function SpoofPingAndUseIP(rawIP: string): $CancellablePromise<$models.SNIPairResult> {
     return $Call.ByID(3809495759, rawIP).then(($result: any) => {
-        return $$createType56($result);
+        return $$createType54($result);
     });
 }
 
@@ -1324,7 +1328,7 @@ export function SpoofPingAndUseIP(rawIP: string): $CancellablePromise<$models.SN
  */
 export function SpoofPingAndUseSNI(rawHost: string): $CancellablePromise<$models.SNIPairResult> {
     return $Call.ByID(1280706470, rawHost).then(($result: any) => {
-        return $$createType56($result);
+        return $$createType54($result);
     });
 }
 
@@ -1334,7 +1338,7 @@ export function SpoofPingAndUseSNI(rawHost: string): $CancellablePromise<$models
  */
 export function SpoofPreview(profileID: string): $CancellablePromise<$models.SpoofPreview> {
     return $Call.ByID(3172612186, profileID).then(($result: any) => {
-        return $$createType63($result);
+        return $$createType61($result);
     });
 }
 
@@ -1391,12 +1395,23 @@ export function StartAetherScheduler(): $CancellablePromise<void> {
 }
 
 /**
+ * StartCountryMeasurementWorker starts the sequential background worker
+ * once. It immediately queues a pass over every opaque profile still
+ * missing its measured flag.
+ */
+export function StartCountryMeasurementWorker(): $CancellablePromise<void> {
+    return $Call.ByID(1509347423);
+}
+
+/**
  * StartIPTest probes the egress IP through the active core (sing-box
- * IPTest RPC; client-side proxy probe for xray).
+ * IPTest RPC; client-side proxy probe for xray). A successful result is
+ * an explicit measurement of the active profile's egress, so it stamps
+ * that profile's country even when GeoIPAutoDetect is off.
  */
 export function StartIPTest(): $CancellablePromise<$models.IPTestResult | null> {
     return $Call.ByID(3352228422).then(($result: any) => {
-        return $$createType65($result);
+        return $$createType63($result);
     });
 }
 
@@ -1413,7 +1428,7 @@ export function StartSNIScheduler(): $CancellablePromise<void> {
  */
 export function StartSpeedTest(): $CancellablePromise<$models.SpeedTestResult | null> {
     return $Call.ByID(4087771042).then(($result: any) => {
-        return $$createType67($result);
+        return $$createType65($result);
     });
 }
 
@@ -1426,7 +1441,7 @@ export function StartSpeedTest(): $CancellablePromise<$models.SpeedTestResult | 
  */
 export function StartURLTest(url: string, timeoutMs: number): $CancellablePromise<$models.URLTestResult | null> {
     return $Call.ByID(1003176084, url, timeoutMs).then(($result: any) => {
-        return $$createType69($result);
+        return $$createType67($result);
     });
 }
 
@@ -1436,7 +1451,7 @@ export function StartURLTest(url: string, timeoutMs: number): $CancellablePromis
  */
 export function Status(): $CancellablePromise<{ [_ in string]?: any }> {
     return $Call.ByID(2836613335).then(($result: any) => {
-        return $$createType70($result);
+        return $$createType68($result);
     });
 }
 
@@ -1445,6 +1460,15 @@ export function Status(): $CancellablePromise<{ [_ in string]?: any }> {
  */
 export function StopAetherScheduler(): $CancellablePromise<void> {
     return $Call.ByID(3837732841);
+}
+
+/**
+ * StopCountryMeasurementWorker aborts an in-flight throwaway probe and
+ * waits for the worker loop to exit, so no runtime-state write outlives
+ * Shutdown or a test's TempDir.
+ */
+export function StopCountryMeasurementWorker(): $CancellablePromise<void> {
+    return $Call.ByID(990029917);
 }
 
 /**
@@ -1479,7 +1503,7 @@ export function StopTest(): $CancellablePromise<void> {
  */
 export function TestProfile(id: string, timeoutMs: number): $CancellablePromise<$models.TestResult | null> {
     return $Call.ByID(4060449302, id, timeoutMs).then(($result: any) => {
-        return $$createType72($result);
+        return $$createType70($result);
     });
 }
 
@@ -1491,7 +1515,7 @@ export function TestProfile(id: string, timeoutMs: number): $CancellablePromise<
  */
 export function TorBridgeRefresh(force: boolean): $CancellablePromise<$models.TorBridgeRefreshResult> {
     return $Call.ByID(4182932942, force).then(($result: any) => {
-        return $$createType73($result);
+        return $$createType71($result);
     });
 }
 
@@ -1501,7 +1525,7 @@ export function TorBridgeRefresh(force: boolean): $CancellablePromise<$models.To
  */
 export function TorBridgeStatus(): $CancellablePromise<$models.TorBridgeRefreshResult> {
     return $Call.ByID(1780052157).then(($result: any) => {
-        return $$createType73($result);
+        return $$createType71($result);
     });
 }
 
@@ -1520,7 +1544,7 @@ export function TorVersion(): $CancellablePromise<string> {
  */
 export function TrimMemoryNow(): $CancellablePromise<$models.MemoryStats> {
     return $Call.ByID(754593994).then(($result: any) => {
-        return $$createType48($result);
+        return $$createType46($result);
     });
 }
 
@@ -1530,7 +1554,7 @@ export function TrimMemoryNow(): $CancellablePromise<$models.MemoryStats> {
  */
 export function UpdateComponent(id: string): $CancellablePromise<$models.UpdatableComponent | null> {
     return $Call.ByID(3747493819, id).then(($result: any) => {
-        return $$createType74($result);
+        return $$createType72($result);
     });
 }
 
@@ -1566,7 +1590,7 @@ export function UpstreamSingBoxVersion(): $CancellablePromise<string> {
  */
 export function ValidateProfile(p: $models.Profile): $CancellablePromise<$models.ProfileValidation> {
     return $Call.ByID(1774677500, p).then(($result: any) => {
-        return $$createType75($result);
+        return $$createType73($result);
     });
 }
 
@@ -1618,50 +1642,48 @@ const $$createType25 = $models.LinkImportResult.createFrom;
 const $$createType26 = $Create.Nullable($$createType25);
 const $$createType27 = $models.PrivilegeStatus.createFrom;
 const $$createType28 = $models.DiagnosticsExport.createFrom;
-const $$createType29 = $models.WgKeyPair.createFrom;
+const $$createType29 = $models.GeoIPStatus.createFrom;
 const $$createType30 = $Create.Nullable($$createType29);
-const $$createType31 = $models.GeoIPStatus.createFrom;
-const $$createType32 = $Create.Nullable($$createType31);
-const $$createType33 = $models.CloudflareScanResult.createFrom;
-const $$createType34 = $Create.Array($$createType33);
-const $$createType35 = $models.Stats.createFrom;
-const $$createType36 = $Create.Nullable($$createType35);
-const $$createType37 = $models.HelperAuditEntry.createFrom;
-const $$createType38 = $Create.Array($$createType37);
-const $$createType39 = $models.KillSwitchTestResult.createFrom;
-const $$createType40 = $models.KillSwitchStatus.createFrom;
-const $$createType41 = $models.LastNetworkResults.createFrom;
+const $$createType31 = $models.CloudflareScanResult.createFrom;
+const $$createType32 = $Create.Array($$createType31);
+const $$createType33 = $models.Stats.createFrom;
+const $$createType34 = $Create.Nullable($$createType33);
+const $$createType35 = $models.HelperAuditEntry.createFrom;
+const $$createType36 = $Create.Array($$createType35);
+const $$createType37 = $models.KillSwitchTestResult.createFrom;
+const $$createType38 = $models.KillSwitchStatus.createFrom;
+const $$createType39 = $models.LastNetworkResults.createFrom;
+const $$createType40 = $Create.Nullable($$createType39);
+const $$createType41 = $models.ConnectionList.createFrom;
 const $$createType42 = $Create.Nullable($$createType41);
-const $$createType43 = $models.ConnectionList.createFrom;
-const $$createType44 = $Create.Nullable($$createType43);
-const $$createType45 = $Create.Array($$createType9);
-const $$createType46 = $models.Subscription.createFrom;
-const $$createType47 = $Create.Array($$createType46);
-const $$createType48 = $models.MemoryStats.createFrom;
-const $$createType49 = $models.CountryRefreshResult.createFrom;
-const $$createType50 = $Create.Nullable($$createType49);
-const $$createType51 = $models.RefreshProgress.createFrom;
-const $$createType52 = $models.ConfigRepairReport.createFrom;
-const $$createType53 = $Create.Map($Create.Any, $Create.Any);
-const $$createType54 = $models.SNIAutoScanHistoryEntry.createFrom;
+const $$createType43 = $Create.Array($$createType9);
+const $$createType44 = $models.Subscription.createFrom;
+const $$createType45 = $Create.Array($$createType44);
+const $$createType46 = $models.MemoryStats.createFrom;
+const $$createType47 = $models.CountryRefreshResult.createFrom;
+const $$createType48 = $Create.Nullable($$createType47);
+const $$createType49 = $models.RefreshProgress.createFrom;
+const $$createType50 = $models.ConfigRepairReport.createFrom;
+const $$createType51 = $Create.Map($Create.Any, $Create.Any);
+const $$createType52 = $models.SNIAutoScanHistoryEntry.createFrom;
+const $$createType53 = $Create.Array($$createType52);
+const $$createType54 = $models.SNIPairResult.createFrom;
 const $$createType55 = $Create.Array($$createType54);
-const $$createType56 = $models.SNIPairResult.createFrom;
-const $$createType57 = $Create.Array($$createType56);
-const $$createType58 = $models.SNIScanStatus.createFrom;
-const $$createType59 = $models.SpoofStats.createFrom;
-const $$createType60 = $Create.Nullable($$createType59);
-const $$createType61 = $models.SNIConfig.createFrom;
-const $$createType62 = $models.SpoofStatus.createFrom;
-const $$createType63 = $models.SpoofPreview.createFrom;
-const $$createType64 = $models.IPTestResult.createFrom;
+const $$createType56 = $models.SNIScanStatus.createFrom;
+const $$createType57 = $models.SpoofStats.createFrom;
+const $$createType58 = $Create.Nullable($$createType57);
+const $$createType59 = $models.SNIConfig.createFrom;
+const $$createType60 = $models.SpoofStatus.createFrom;
+const $$createType61 = $models.SpoofPreview.createFrom;
+const $$createType62 = $models.IPTestResult.createFrom;
+const $$createType63 = $Create.Nullable($$createType62);
+const $$createType64 = $models.SpeedTestResult.createFrom;
 const $$createType65 = $Create.Nullable($$createType64);
-const $$createType66 = $models.SpeedTestResult.createFrom;
+const $$createType66 = $models.URLTestResult.createFrom;
 const $$createType67 = $Create.Nullable($$createType66);
-const $$createType68 = $models.URLTestResult.createFrom;
-const $$createType69 = $Create.Nullable($$createType68);
-const $$createType70 = $Create.Map($Create.Any, $Create.Any);
-const $$createType71 = $models.TestResult.createFrom;
-const $$createType72 = $Create.Nullable($$createType71);
-const $$createType73 = $models.TorBridgeRefreshResult.createFrom;
-const $$createType74 = $Create.Nullable($$createType19);
-const $$createType75 = $models.ProfileValidation.createFrom;
+const $$createType68 = $Create.Map($Create.Any, $Create.Any);
+const $$createType69 = $models.TestResult.createFrom;
+const $$createType70 = $Create.Nullable($$createType69);
+const $$createType71 = $models.TorBridgeRefreshResult.createFrom;
+const $$createType72 = $Create.Nullable($$createType19);
+const $$createType73 = $models.ProfileValidation.createFrom;

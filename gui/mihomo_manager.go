@@ -152,7 +152,7 @@ func resolveMihomo(settings Settings) (string, error) {
 						return c, nil
 					}
 				}
-				return "", fmt.Errorf("mihomo not found in %q (want mihomo.exe)", p)
+				return "", fmt.Errorf("mihomo not found in %q (want %s)", p, coreExeName("mihomo"))
 			}
 			return p, nil
 		}
@@ -163,7 +163,7 @@ func resolveMihomo(settings Settings) (string, error) {
 	}
 	// The official release names the binary after its asset, so a build
 	// that was fetched but never renamed still resolves.
-	if c, ok := firstEngineGlob("mihomo*.exe"); ok {
+	if c, ok := firstEngineGlob(platformExeGlob("mihomo*")); ok {
 		return c, nil
 	}
 	for _, name := range []string{"mihomo", "mihomo.exe"} {
@@ -171,7 +171,7 @@ func resolveMihomo(settings Settings) (string, error) {
 			return p, nil
 		}
 	}
-	return "", fmt.Errorf("mihomo executable not found (place it in bin\\ next to nekogo.exe or set mihomoPath in settings)")
+	return "", fmt.Errorf("mihomo executable not found (place %s in bin next to nekogo or set mihomoPath in settings)", coreExeName("mihomo"))
 }
 
 // Start renders the document, launches mihomo.exe -d <dir> -f <file> and
@@ -1148,7 +1148,25 @@ func mapProfileToMihomoProxy(p *Profile) (map[string]any, error) {
 		base["type"] = "wireguard"
 		base["private-key"] = wg.PrivateKey
 		base["public-key"] = wg.PeerPublicKey
-		base["ip"] = strings.Join(wg.Addresses, ", ")
+		// mihomo parses `ip` and `ipv6` separately as single prefixes; a
+		// comma-joined address list fails its config check ("ip address
+		// parse error"). Take the first address of each family.
+		var v4Addr, v6Addr string
+		for _, addr := range wg.Addresses {
+			if strings.Contains(addr, ":") {
+				if v6Addr == "" {
+					v6Addr = addr
+				}
+			} else if v4Addr == "" {
+				v4Addr = addr
+			}
+		}
+		if v4Addr != "" {
+			base["ip"] = v4Addr
+		}
+		if v6Addr != "" {
+			base["ipv6"] = v6Addr
+		}
 		base["mtu"] = wg.MTU
 		base["persistent-keepalive"] = wg.Keepalive
 		base["udp"] = true

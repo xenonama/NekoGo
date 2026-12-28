@@ -118,7 +118,7 @@ func (m *XrayManager) resolveXray() (string, error) {
 	if p, err := exec.LookPath("xray.exe"); err == nil {
 		return p, nil
 	}
-	return "", fmt.Errorf("xray executable not found (place it in bin\\ next to nekogo.exe or set xrayPath in settings)")
+	return "", fmt.Errorf("xray executable not found (place %s in bin next to nekogo or set xrayPath in settings)", coreExeName("xray"))
 }
 
 // startAborted reports whether the given Start epoch was invalidated by
@@ -821,11 +821,13 @@ func chainXrayProxy(outbound map[string]any) []any {
 	prev := outbound
 	for _, c := range chains {
 		tag := fmt.Sprintf("ext-%s", string(c.kind))
+		// Flat outbound settings: Xray 26.12+ (patterniha fork) removed
+		// the legacy nested "servers" shape, while 26.9.x accepts both.
 		ext := map[string]any{
 			"tag": tag, "protocol": "socks",
-			"settings": map[string]any{"servers": []any{map[string]any{
+			"settings": map[string]any{
 				"address": "127.0.0.1", "port": c.port,
-			}}},
+			},
 			"streamSettings": map[string]any{"network": "tcp"},
 		}
 		prev["proxySettings"] = map[string]any{"tag": tag}
@@ -854,7 +856,7 @@ func mapProfileToXrayOutbound(p *Profile) (map[string]any, error) {
 		return map[string]any{
 			"tag": "proxy", "protocol": "socks",
 			"settings": map[string]any{
-				"servers": []any{map[string]any{"address": aetherLoopback, "port": port}},
+				"address": aetherLoopback, "port": port,
 			},
 		}, nil
 	}
@@ -875,6 +877,9 @@ func mapProfileToXrayOutbound(p *Profile) (map[string]any, error) {
 		raw["tag"] = "proxy"
 		return raw, nil
 	}
+	if err := validateDialMode(p); err != nil {
+		return nil, err
+	}
 	if isWireGuardProfile(p) {
 		wg, err := effectiveWireGuard(p)
 		if err != nil {
@@ -894,9 +899,17 @@ func mapProfileToXrayOutbound(p *Profile) (map[string]any, error) {
 		if len(wg.Reserved) > 0 {
 			settings["reserved"] = wg.Reserved
 		}
-		return map[string]any{
+		out := map[string]any{
 			"tag": "proxy", "protocol": "wireguard", "settings": settings,
-		}, nil
+		}
+		if p.DialMode != "" {
+			// PattN's FillBoundStreamSettings runs for WireGuard too, so
+			// the link's dialMode lands at streamSettings.sockopt.dialMode.
+			out["streamSettings"] = map[string]any{
+				"sockopt": map[string]any{"dialMode": p.DialMode},
+			}
+		}
+		return out, nil
 	}
 	stream, err := buildXrayStreamSettings(p)
 	if err != nil {
@@ -917,43 +930,51 @@ func mapProfileToXrayOutbound(p *Profile) (map[string]any, error) {
 		}
 		return out
 	}
+	// Flat outbound settings (address/port/user fields directly under
+	// "settings") are required by Xray 26.12+ (patterniha/Xray-core,
+	// which removed the legacy vnext/servers wrappers) and still
+	// accepted by the 26.9.x builds bundled with earlier NekoGo
+	// releases, so both engines can share one rendered shape.
 	switch p.Protocol {
 	case "vless":
-		vnext := map[string]any{"address": p.Address, "port": p.Port,
-			"users": []any{map[string]any{
-				"id": p.IDOrPassword, "encryption": "none",
-				"flow": p.Flow,
-			}}}
-		if p.Flow == "" {
-			users := vnext["users"].([]any)
-			u := users[0].(map[string]any)
-			delete(u, "flow")
+		settings := map[string]any{
+			"address": p.Address, "port": p.Port,
+			"id": p.IDOrPassword, "encryption": "none",
+		}
+		if p.Flow != "" {
+			settings["flow"] = p.Flow
 		}
 		return withMux(map[string]any{
 			"tag": "proxy", "protocol": "vless",
-			"settings":       map[string]any{"vnext": []any{vnext}},
+			"settings":       settings,
 			"streamSettings": stream,
 		}), nil
 	case "vmess":
-		user := map[string]any{"id": p.IDOrPassword, "alterId": p.AlterID, "security": valueOr(p.Security, "auto")}
 		return withMux(map[string]any{
 			"tag": "proxy", "protocol": "vmess",
-			"settings":       map[string]any{"vnext": []any{map[string]any{"address": p.Address, "port": p.Port, "users": []any{user}}}},
+			"settings": map[string]any{
+				"address": p.Address, "port": p.Port,
+				"id": p.IDOrPassword, "alterId": p.AlterID,
+				"security": valueOr(p.Security, "auto"),
+			},
 			"streamSettings": stream,
 		}), nil
 	case "trojan":
 		return withMux(map[string]any{
 			"tag": "proxy", "protocol": "trojan",
-			"settings":       map[string]any{"servers": []any{map[string]any{"address": p.Address, "port": p.Port, "password": p.IDOrPassword}}},
+			"settings": map[string]any{
+				"address": p.Address, "port": p.Port,
+				"password": p.IDOrPassword,
+			},
 			"streamSettings": stream,
 		}), nil
 	case "shadowsocks":
 		return withMux(map[string]any{
 			"tag": "proxy", "protocol": "shadowsocks",
-			"settings": map[string]any{"servers": []any{map[string]any{
+			"settings": map[string]any{
 				"address": p.Address, "port": p.Port,
 				"method": valueOr(p.Method, "aes-256-gcm"), "password": p.IDOrPassword,
-			}}},
+			},
 		}), nil
 	default:
 		return nil, fmt.Errorf("protocol %q not supported by xray manager (use rawOutbound JSON)", p.Protocol)
@@ -1001,6 +1022,9 @@ func buildXrayStreamSettings(p *Profile) (map[string]any, error) {
 	if err := validateFinalMask(p); err != nil {
 		return nil, err
 	}
+	if err := validateDialMode(p); err != nil {
+		return nil, err
+	}
 	if raw := strings.TrimSpace(p.FinalMask); raw != "" {
 		// A link's own `fm=` blob: render it verbatim, preserving every
 		// pass (the F&F configs use two fragment masks and a maxSplit
@@ -1023,7 +1047,7 @@ func buildXrayStreamSettings(p *Profile) (map[string]any, error) {
 	case "tcp", "raw":
 		// Plain TCP: no stream settings.
 	case "ws":
-		ws := map[string]any{"path": valueOr(p.Path, "/")}
+		ws := map[string]any{"path": valueOr(normalizeTransportPath("ws", p.Path), "/")}
 		if p.Host != "" {
 			ws["headers"] = map[string]any{"Host": p.Host}
 		}
@@ -1031,7 +1055,7 @@ func buildXrayStreamSettings(p *Profile) (map[string]any, error) {
 	case "grpc":
 		s["grpcSettings"] = map[string]any{"serviceName": valueOr(p.Path, "TunService")}
 	case "xhttp":
-		x := map[string]any{"path": valueOr(p.Path, "/")}
+		x := map[string]any{"path": valueOr(normalizeTransportPath("xhttp", p.Path), "/")}
 		if p.Host != "" {
 			x["host"] = p.Host
 		}
@@ -1049,7 +1073,7 @@ func buildXrayStreamSettings(p *Profile) (map[string]any, error) {
 		}
 		s["xhttpSettings"] = x
 	case "httpupgrade":
-		hu := map[string]any{"path": valueOr(p.Path, "/")}
+		hu := map[string]any{"path": valueOr(normalizeTransportPath("httpupgrade", p.Path), "/")}
 		if p.Host != "" {
 			hu["host"] = p.Host
 		}
@@ -1060,6 +1084,19 @@ func buildXrayStreamSettings(p *Profile) (map[string]any, error) {
 		return nil, fmt.Errorf("network %q needs transport settings the profile does not carry — use rawOutbound JSON, or the sing-box core", p.Network)
 	default:
 		return nil, fmt.Errorf("network %q is not supported by the Xray transport — use rawOutbound JSON", p.Network)
+	}
+	if p.DialMode != "" {
+		// PattN's dialMode lives at streamSettings.sockopt.dialMode
+		// (V2rayOutboundService.cs). Keep any other sockopt options that
+		// may already be present instead of replacing the whole object.
+		sockopt, _ := s["sockopt"].(map[string]any)
+		if sockopt == nil {
+			sockopt = map[string]any{}
+			s["sockopt"] = sockopt
+		}
+		if _, exists := sockopt["dialMode"]; !exists {
+			sockopt["dialMode"] = p.DialMode
+		}
 	}
 	return s, nil
 }

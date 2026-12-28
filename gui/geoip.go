@@ -13,12 +13,19 @@ import (
 	"github.com/oschwald/maxminddb-golang"
 )
 
-// geoCountryRecord mirrors the GeoLite2-Country schema we read.
+// geoCountryInfo mirrors one country object in the GeoLite2-Country schema.
+type geoCountryInfo struct {
+	ISOCode string            `maxminddb:"iso_code"`
+	Names   map[string]string `maxminddb:"names"`
+}
+
+// geoCountryRecord mirrors the GeoLite2-Country schema we read. A stock
+// GeoLite2-Country DB leaves "country" empty for anycast and
+// registration-only ranges (Cloudflare, for example) and puts the ISO code
+// in "registered_country", so both objects are consulted.
 type geoCountryRecord struct {
-	Country struct {
-		ISOCode string            `maxminddb:"iso_code"`
-		Names   map[string]string `maxminddb:"names"`
-	} `maxminddb:"country"`
+	Country           geoCountryInfo `maxminddb:"country"`
+	RegisteredCountry geoCountryInfo `maxminddb:"registered_country"`
 }
 
 // GeoIP wraps a MaxMind GeoLite2-Country reader. A missing DB is not an
@@ -201,16 +208,20 @@ func (g *GeoIP) lookupIP(ip net.IP) (string, string, error) {
 	return splitRecord(rec)
 }
 
-// splitRecord extracts the upper-cased code + English name, mapping
-// unknown or malformed countries to ("", "", nil). A corrupt/customized
-// DB can return a non-ISO string (e.g. "GOOGLE"); only a two-letter
-// alpha-2 code is accepted so garbage never reaches the UI.
+// splitRecord extracts the upper-cased code + English name, preferring the
+// physical "country" object and falling back to "registered_country" for
+// anycast/registration-only ranges. Unknown or malformed countries map to
+// ("", "", nil). A corrupt/customized routing DB can return a non-ISO
+// string (e.g. "GOOGLE", "CLOUDFLARE"); only a two-letter alpha-2 code is
+// accepted so garbage never reaches the UI.
 func splitRecord(rec geoCountryRecord) (string, string, error) {
-	code := strings.ToUpper(strings.TrimSpace(rec.Country.ISOCode))
-	if !validCountryCode(code) {
-		return "", "", nil
+	for _, info := range []geoCountryInfo{rec.Country, rec.RegisteredCountry} {
+		code := strings.ToUpper(strings.TrimSpace(info.ISOCode))
+		if validCountryCode(code) {
+			return code, info.Names["en"], nil
+		}
 	}
-	return code, rec.Country.Names["en"], nil
+	return "", "", nil
 }
 
 // validCountryCode reports whether code is an ISO-3166 alpha-2 shape:

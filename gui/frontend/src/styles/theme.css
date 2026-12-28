@@ -228,68 +228,80 @@ button,
 .nb-conn-server .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nb-conn-server .city { color: var(--muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nb-conn-rates { display: flex; flex-direction: column; gap: 6px; align-items: flex-end; flex: 0 0 auto; }
-/* Connect hero button: one wide pill with an icon chip, a bold label and
-   a live dot while connected. Gradient fill when idle, quiet outlined
-   danger treatment when connected (disconnect is not the happy path). */
+/* Connect / Reconnect: compact buttons in the Quick Actions accent palette.
+   Deliberately button-sized (not card-sized) and centered as one clear
+   primary action plus a quiet secondary action underneath. */
+.nb-conn-actions { display: flex; flex-direction: column; gap: 8px; margin-top: 14px; }
+.nb-connect-btn, .nb-conn-reconnect {
+  width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 0 14px; border-radius: 12px; border: 1px solid transparent;
+  cursor: pointer; font-weight: 700; letter-spacing: 0.01em; text-align: center;
+  transition:
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.18s ease, background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
 .nb-connect-btn {
-  width: 100%; margin-top: 16px; height: 50px; min-height: 50px;
-  display: flex; align-items: center; justify-content: center; gap: 10px;
-  border-radius: 999px; border: 1px solid transparent;
-  background: linear-gradient(135deg, var(--accent), #a855f7);
-  color: #fff; font-size: var(--fs-lg); font-weight: 700; letter-spacing: 0.01em;
-  box-shadow: 0 8px 20px -8px rgba(99, 102, 241, 0.65);
-  transition: transform 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+  height: 44px; min-height: 44px; font-size: var(--fs-md);
+  background: linear-gradient(135deg, #2563eb, #4338ca); color: #fff;
+  box-shadow: 0 8px 18px -10px rgba(37, 99, 235, 0.7);
 }
 .nb-connect-btn:hover:not(:disabled) {
   transform: translateY(-1px);
-  box-shadow: 0 12px 24px -10px rgba(99, 102, 241, 0.75);
+  box-shadow: 0 12px 22px -12px rgba(79, 70, 229, 0.8);
 }
-/* The global `button:hover` rule (v2rayn-like.css, 0,1,1) outranks the bare
-   class (0,1,0) and matches disabled buttons too, so hovering flattened the
-   hero fill into a plain gray chip. Re-assert it for every non-connected
-   state (hover, disabled, busy) without touching the danger treatment. */
-.nb-connect-btn:not(.is-on) {
-  background: linear-gradient(135deg, var(--accent), #a855f7);
+.nb-conn-reconnect {
+  height: 34px; min-height: 34px; font-size: var(--fs-sm);
+  background: color-mix(in srgb, var(--qa-purple-bg) 72%, transparent);
+  border-color: color-mix(in srgb, var(--qa-purple-fg) 28%, var(--border));
+  color: var(--qa-purple-fg);
 }
-.nb-connect-btn:active:not(:disabled) { transform: translateY(0); }
+.nb-conn-reconnect:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: color-mix(in srgb, var(--qa-purple-bg) 92%, transparent);
+  border-color: color-mix(in srgb, var(--qa-purple-fg) 55%, var(--border));
+}
+.nb-connect-btn:active:not(:disabled), .nb-conn-reconnect:active:not(:disabled) {
+  transform: translateY(0) scale(0.99);
+  transition-duration: 0.08s;
+}
+.nb-connect-btn:disabled, .nb-conn-reconnect:disabled {
+  opacity: 0.55; cursor: default; box-shadow: none;
+}
+.nb-connect-btn:focus-visible, .nb-conn-reconnect:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.nb-connect-ico, .nb-conn-reconnect-ico {
+  display: grid; place-items: center; flex: 0 0 auto;
+  transition: transform 0.25s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
 .nb-connect-ico {
-  display: inline-flex; align-items: center; justify-content: center;
-  width: 30px; height: 30px; border-radius: 999px;
+  width: 26px; height: 26px; border-radius: 8px;
   background: rgba(255, 255, 255, 0.18);
 }
+.nb-conn-reconnect-ico {
+  width: 22px; height: 22px; border-radius: 7px;
+  background: color-mix(in srgb, var(--qa-purple-fg) 14%, transparent);
+}
+.nb-connect-btn:hover:not(:disabled) .nb-connect-ico { transform: scale(1.08); }
+.nb-conn-reconnect:hover:not(:disabled) .nb-conn-reconnect-ico { transform: rotate(20deg); }
 .nb-connect-label { line-height: 1; }
 .nb-connect-dot {
-  width: 8px; height: 8px; border-radius: 999px; background: var(--state-connected);
-  box-shadow: 0 0 0 3px var(--state-connected-soft);
+  width: 7px; height: 7px; margin-left: 2px; border-radius: 999px;
+  background: #fff; box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.2);
   animation: adv-dot-pulse 1.6s ease-in-out infinite;
 }
 .nb-connect-btn.is-on {
-  background: var(--state-error-soft); border-color: var(--state-error); color: var(--state-error);
-  box-shadow: none;
+  background: linear-gradient(135deg, #e11d48, #be123c);
+  box-shadow: 0 8px 18px -10px rgba(225, 29, 72, 0.65);
 }
 .nb-connect-btn.is-on:hover:not(:disabled) {
-  background: var(--state-error); color: var(--bg);
-  box-shadow: 0 8px 20px -10px color-mix(in srgb, var(--state-error) 70%, transparent);
+  box-shadow: 0 12px 22px -12px rgba(225, 29, 72, 0.75);
 }
-.nb-connect-btn.is-on .nb-connect-ico { background: color-mix(in srgb, var(--state-error) 12%, transparent); }
-.nb-connect-btn.is-on:hover .nb-connect-ico { background: color-mix(in srgb, var(--bg) 20%, transparent); }
-.nb-connect-btn:disabled { box-shadow: none; }
-/* While a connect is in flight the hero button IS the cancel. Amber, not
-   the disconnect rose: it stops a handshake rather than tearing down a
-   working tunnel. Declared after .is-on so a cancel pressed during a
-   reconnect's own connect leg reads as the cancel it is. */
 .nb-connect-btn.is-cancel {
-  background: var(--state-connecting-soft); border-color: var(--state-connecting); color: var(--state-connecting);
-  box-shadow: none;
+  background: linear-gradient(135deg, #b45309, #92400e);
+  box-shadow: 0 8px 18px -10px rgba(180, 83, 9, 0.6);
 }
-.nb-connect-btn.is-cancel:hover:not(:disabled) {
-  background: var(--state-connecting); border-color: var(--state-connecting); color: var(--bg);
-  box-shadow: none;
-}
-.nb-connect-btn.is-cancel .nb-connect-ico { background: color-mix(in srgb, var(--state-connecting) 14%, transparent); }
-.nb-connect-btn.is-cancel:hover:not(:disabled) .nb-connect-ico { background: color-mix(in srgb, var(--bg) 20%, transparent); }
-/* The secondary action of a running tunnel, under the hero. */
-.nb-conn-reconnect { width: 100%; justify-content: center; margin-top: 6px; }
+.nb-connect-btn.is-cancel .nb-connect-ico { animation: nb-qa-breathe 1s ease-in-out infinite; }
 .nb-speed { font-weight: 600; font-size: var(--fs-md); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nb-speed.down { color: var(--down); }
 .nb-speed.up { color: var(--up); }
@@ -395,25 +407,234 @@ button,
 .about-diag-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
 .about-diag-note { color: var(--muted); font-size: var(--fs-sm); margin: 8px 0 0; word-break: break-all; }
 
-/* Quick actions */
-.nb-qa-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-.nb-qa {
-  background: var(--card); border: 1.5px solid var(--border); border-radius: var(--radius);
-  box-shadow: var(--shadow); padding: 14px; text-align: left;
-  display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
-  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+/* Quick actions: four animated control cards. Each card carries its own
+   accent tokens so light/dark themes and colored-text mode keep working. */
+.nb-qa-section { min-width: 0; }
+.nb-qa-head { min-height: 24px; }
+.nb-qa-progress {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 3px 10px; border-radius: 999px;
+  background: var(--qa-green-bg); color: var(--qa-green-fg);
+  font-size: var(--fs-sm); font-weight: 600; font-variant-numeric: tabular-nums;
 }
-.nb-qa:hover:not(:disabled) { transform: translateY(-2px); box-shadow: var(--shadow-lg); background: var(--card); border-color: var(--chev); }
-.nb-qa.active { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
-.nb-qa:disabled { opacity: 0.75; }
-.nb-qa .ico { width: 40px; height: 40px; border-radius: 12px; display: flex; align-items: center; justify-content: center; }
-.nb-qa .t { font-weight: 600; font-size: var(--fs-md); }
-.nb-qa .s { color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.nb-qa-progress-dot {
+  width: 6px; height: 6px; border-radius: 50%; background: currentColor;
+  animation: adv-dot-pulse 1s ease-in-out infinite;
+}
+.nb-qa-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px;
+}
+.nb-qa {
+  --qa-fg: var(--qa-blue-fg);
+  --qa-bg: var(--qa-blue-bg);
+  position: relative; isolation: isolate; overflow: hidden;
+  min-height: 132px; padding: 15px 16px 14px;
+  display: flex; flex-direction: column; justify-content: space-between;
+  align-items: stretch; gap: 14px; text-align: left;
+  color: var(--fg); cursor: pointer;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--card) 94%, var(--qa-fg) 6%), var(--card));
+  border: 1px solid var(--border); border-radius: calc(var(--radius) + 2px);
+  box-shadow: var(--shadow);
+  animation: nb-qa-enter 0.5s cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s ease, border-color 0.22s ease, background-color 0.22s ease;
+}
+.nb-qa:nth-child(2) { animation-delay: 70ms; }
+.nb-qa:nth-child(3) { animation-delay: 140ms; }
+.nb-qa:nth-child(4) { animation-delay: 210ms; }
+.nb-qa--blue { --qa-fg: var(--qa-blue-fg); --qa-bg: var(--qa-blue-bg); }
+.nb-qa--green { --qa-fg: var(--qa-green-fg); --qa-bg: var(--qa-green-bg); }
+.nb-qa--purple { --qa-fg: var(--qa-purple-fg); --qa-bg: var(--qa-purple-bg); }
+.nb-qa--pink { --qa-fg: var(--qa-pink-fg); --qa-bg: var(--qa-pink-bg); }
+.nb-qa::after {
+  content: ""; position: absolute; inset: 0 0 auto 0; height: 3px;
+  background: linear-gradient(90deg, transparent, var(--qa-fg), transparent);
+  opacity: 0.35; transform: scaleX(0.45);
+  transition: opacity 0.25s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+.nb-qa:hover:not(:disabled), .nb-qa:focus-visible {
+  transform: translateY(-4px);
+  border-color: color-mix(in srgb, var(--qa-fg) 45%, var(--border));
+  box-shadow:
+    0 14px 28px -16px color-mix(in srgb, var(--qa-fg) 75%, transparent),
+    var(--shadow-lg);
+}
+.nb-qa:hover:not(:disabled)::after, .nb-qa:focus-visible::after,
+.nb-qa.active::after { opacity: 1; transform: scaleX(1); }
+.nb-qa:active:not(:disabled) {
+  transform: translateY(-1px) scale(0.985);
+  transition-duration: 0.08s;
+}
+.nb-qa:focus-visible { outline: 2px solid var(--qa-fg); outline-offset: 2px; }
+.nb-qa:disabled { opacity: 0.6; cursor: default; }
+.nb-qa.active {
+  border-color: color-mix(in srgb, var(--qa-fg) 70%, var(--border));
+  background: linear-gradient(145deg, color-mix(in srgb, var(--qa-bg) 80%, var(--card)), var(--card));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--qa-fg) 35%, transparent),
+    0 12px 26px -18px color-mix(in srgb, var(--qa-fg) 80%, transparent),
+    var(--shadow);
+}
+.nb-qa.is-error {
+  border-color: color-mix(in srgb, var(--state-error) 55%, var(--border));
+}
+.nb-qa.is-error::after {
+  background: linear-gradient(90deg, transparent, var(--state-error), transparent);
+  opacity: 1; transform: scaleX(1);
+}
+.nb-qa.is-done {
+  border-color: color-mix(in srgb, var(--qa-green-fg) 60%, var(--border));
+}
+.nb-qa.is-done .nb-qa-ico {
+  background: var(--qa-green-bg); color: var(--qa-green-fg);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--qa-green-fg) 40%, transparent),
+    0 8px 18px -10px color-mix(in srgb, var(--qa-green-fg) 75%, transparent);
+  animation: nb-qa-pop 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.nb-qa.is-busy .nb-qa-ico { animation: nb-qa-breathe 1s ease-in-out infinite; }
+.nb-qa-glow {
+  position: absolute; z-index: -1; top: -52px; right: -44px;
+  width: 136px; height: 136px; border-radius: 50%;
+  background: radial-gradient(circle, color-mix(in srgb, var(--qa-fg) 28%, transparent), transparent 68%);
+  opacity: 0.55; pointer-events: none;
+  transition: opacity 0.3s ease, transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+}
+html[dir="rtl"] .nb-qa-glow { right: auto; left: -44px; }
+.nb-qa:hover:not(:disabled) .nb-qa-glow { opacity: 0.95; transform: scale(1.2) translate(-4px, 4px); }
+.nb-qa.active .nb-qa-glow { opacity: 1; animation: nb-qa-glow 3.2s ease-in-out infinite; }
+.nb-qa-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.nb-qa .nb-qa-ico {
+  position: relative; width: 44px; height: 44px; flex: 0 0 44px;
+  border-radius: 14px; display: grid; place-items: center;
+  background: var(--qa-bg); color: var(--qa-fg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--qa-fg) 18%, transparent);
+  transition:
+    transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1),
+    box-shadow 0.25s ease, background-color 0.25s ease, color 0.25s ease;
+}
+.nb-qa:hover:not(:disabled) .nb-qa-ico {
+  transform: translateY(-1px) scale(1.08) rotate(-3deg);
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--qa-fg) 35%, transparent),
+    0 8px 18px -10px color-mix(in srgb, var(--qa-fg) 70%, transparent);
+}
+.nb-qa:active:not(:disabled) .nb-qa-ico { transform: scale(0.96); }
+.nb-qa-halo {
+  position: absolute; inset: -5px; border-radius: 17px;
+  border: 1px solid color-mix(in srgb, var(--qa-fg) 35%, transparent);
+  opacity: 0; transform: scale(0.82); pointer-events: none;
+  transition: opacity 0.25s ease, transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.nb-qa:hover:not(:disabled) .nb-qa-halo, .nb-qa.active .nb-qa-halo {
+  opacity: 1; transform: scale(1);
+}
+.nb-qa.active .nb-qa-halo { animation: nb-qa-halo 2.6s ease-out infinite; }
+.nb-qa-spin-ico { animation: nb-qa-spin 0.9s linear infinite; }
+.nb-qa-go {
+  width: 30px; height: 30px; flex: 0 0 30px; border-radius: 50%;
+  display: grid; place-items: center;
+  background: color-mix(in srgb, var(--qa-bg) 70%, transparent);
+  color: var(--qa-fg); opacity: 0.85;
+  transition:
+    transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.25s ease, opacity 0.25s ease;
+}
+.nb-qa:hover:not(:disabled) .nb-qa-go {
+  opacity: 1; background: var(--qa-bg); transform: translateX(3px);
+}
+html[dir="rtl"] .nb-qa-go { transform: scaleX(-1); }
+html[dir="rtl"] .nb-qa:hover:not(:disabled) .nb-qa-go {
+  transform: scaleX(-1) translateX(3px);
+}
+.nb-qa-switch {
+  position: relative; width: 36px; height: 20px; flex: 0 0 36px;
+  border-radius: 999px; background: var(--tgl-off);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 6%, transparent);
+  transition: background-color 0.25s ease, box-shadow 0.25s ease;
+}
+.nb-qa-knob {
+  position: absolute; top: 3px; left: 3px; width: 14px; height: 14px;
+  border-radius: 50%; background: #fff;
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.22);
+  transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.nb-qa-switch.on {
+  background: var(--qa-fg);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--qa-fg) 18%, transparent);
+}
+.nb-qa-switch.on .nb-qa-knob { transform: translateX(16px); }
+html[dir="rtl"] .nb-qa-knob { left: auto; right: 3px; }
+html[dir="rtl"] .nb-qa-switch.on .nb-qa-knob { transform: translateX(-16px); }
+.nb-qa-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.nb-qa .t {
+  font-weight: 700; font-size: var(--fs-md); line-height: 1.25; color: var(--fg);
+}
+.nb-qa .s {
+  color: var(--muted); font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums; line-height: 1.35; overflow-wrap: anywhere;
+}
 .nb-qa .s.err { color: var(--state-error); }
+.nb-qa-meter {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 3px;
+  background: color-mix(in srgb, var(--qa-bg) 80%, transparent);
+  overflow: hidden;
+}
+.nb-qa-meter-fill {
+  position: relative; display: block; height: 100%; overflow: hidden;
+  border-radius: 999px; background: var(--qa-fg);
+  transition: width 0.25s ease;
+}
+.nb-qa-meter-fill::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  animation: nb-qa-shimmer 1.2s linear infinite;
+}
 .ico-blue { background: var(--qa-blue-bg); color: var(--qa-blue-fg); }
 .ico-green { background: var(--qa-green-bg); color: var(--qa-green-fg); }
 .ico-purple { background: var(--qa-purple-bg); color: var(--qa-purple-fg); }
 .ico-pink { background: var(--qa-pink-bg); color: var(--qa-pink-fg); }
+@keyframes nb-qa-enter {
+  from { opacity: 0; transform: translateY(12px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes nb-qa-glow {
+  0%, 100% { opacity: 0.75; transform: scale(1.05); }
+  50% { opacity: 1; transform: scale(1.22); }
+}
+@keyframes nb-qa-halo {
+  0% { opacity: 0.8; transform: scale(0.92); }
+  70%, 100% { opacity: 0; transform: scale(1.28); }
+}
+@keyframes nb-qa-spin { to { transform: rotate(360deg); } }
+@keyframes nb-qa-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+@keyframes nb-qa-pop {
+  0% { transform: scale(0.82); }
+  60% { transform: scale(1.12); }
+  100% { transform: scale(1); }
+}
+@keyframes nb-qa-breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.55; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nb-qa, .nb-qa::after, .nb-qa-glow, .nb-qa-halo, .nb-qa-ico,
+  .nb-qa-go, .nb-qa-switch, .nb-qa-knob, .nb-qa-meter-fill,
+  .nb-qa-meter-fill::after, .nb-qa-spin-ico, .nb-qa-progress-dot {
+    animation: none !important;
+    transition-duration: 0.01ms !important;
+  }
+  .nb-qa:hover:not(:disabled), .nb-qa:active:not(:disabled) { transform: none; }
+  .nb-qa:hover:not(:disabled) .nb-qa-ico { transform: none; }
+  .nb-qa:hover:not(:disabled) .nb-qa-go { transform: none; }
+  html[dir="rtl"] .nb-qa-go,
+  html[dir="rtl"] .nb-qa:hover:not(:disabled) .nb-qa-go { transform: scaleX(-1); }
+}
 
 .nb-lat { font-size: var(--fs-sm); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lat-ok { color: var(--state-connected); }
@@ -555,7 +776,7 @@ button,
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 /* Square flag chip, scoped to server rows (ConnectionCard keeps the round one). */
-.nb-srv .nb-flag { width: 34px; height: 34px; flex-basis: 34px; border-radius: 11px; font-size: var(--fs-xl); }
+.nb-srv .nb-flag { width: 34px; height: 34px; flex-basis: 34px; border-radius: 50%; font-size: var(--fs-xl); }
 /* Fixed badge slot: spinner stays centered, rows never shift width.
    76px fits "● 9999 ms" at 12px; 84px + gaps blew past the 250px rail. */
 .nb-lat-slot { display: inline-flex; align-items: center; justify-content: center; min-width: 76px; }
@@ -921,15 +1142,22 @@ input.nb-field:not([type="checkbox"]):not([type="radio"]):focus {
    says nothing about how much room it actually has: at a 1176px window the
    grid is only ~580px wide, and the fr tracks collapsed to ~0 (name
    invisible, address 0px) while the viewport-based rule stayed out of
-   range. Key the compact layouts off the card's own width instead. */
+   range. Key the compact layouts off the card's own width instead.
+   Protocol and Network stay visible at every width (non-fullscreen
+   included): narrow cards tighten the tracks and drop only Address, never
+   Protocol/Network. */
 .nb-card.nb-px { container-type: inline-size; }
 @container (max-width: 820px) {
-  .nb-px-grid-head, .nb-px-row { grid-template-columns: 26px minmax(0, 1.6fr) minmax(0, 1.3fr) 104px max-content; }
-  .nb-px-grid-head > :nth-child(3), .nb-px-grid-head > :nth-child(5),
-  .nb-px-proto, .nb-px-net { display: none; }
+  .nb-px-grid-head, .nb-px-row {
+    grid-template-columns: 26px minmax(0, 1.3fr) 64px minmax(0, 1fr) 84px 92px max-content;
+    gap: 8px;
+  }
 }
 @container (max-width: 520px) {
-  .nb-px-grid-head, .nb-px-row { grid-template-columns: 26px minmax(0, 1fr) 104px max-content; }
+  .nb-px-grid-head, .nb-px-row {
+    grid-template-columns: 26px minmax(0, 1fr) 58px 74px 84px max-content;
+    gap: 6px;
+  }
   .nb-px-grid-head > :nth-child(4), .nb-px-addr { display: none; }
 }
 .nb-stale-dot {
@@ -1165,6 +1393,23 @@ input.nb-field:not([type="checkbox"]):not([type="radio"]):focus {
 .lv-src.lv-warn { color: var(--state-connecting); }
 .lv-src.lv-info { color: var(--muted); }
 .lv-src.lv-debug { color: var(--chev); }
+
+/* Colored fields of the Aether / SNI spoofing connect summaries
+   (LogMessage.vue). The log panel is dark in both themes, so these use
+   the pastel log-connect-* tokens and stay left-to-right inside RTL
+   locales. */
+.lcon { direction: ltr; unicode-bidi: isolate; }
+.lcon-label { color: var(--log-connect-label); font-weight: 700; }
+.lcon-bind { color: var(--log-connect-bind); font-weight: 600; }
+.lcon-arrow { color: var(--log-connect-arrow); }
+.lcon-endpoint { color: var(--log-connect-endpoint); font-weight: 700; }
+.lcon-proto { color: var(--log-connect-proto); font-weight: 600; }
+.lcon-key, .lcon-eq { color: var(--log-connect-key); }
+.lcon-value { color: var(--logbox-fg); }
+.lcon-sni { color: var(--log-connect-sni); }
+.lcon-scan { color: var(--log-connect-scan); }
+.lcon-obf { color: var(--log-connect-obf); }
+.lcon-ip { color: var(--log-connect-ip); }
 
 /* ---------- About tab (identity page) ---------- */
 .about { display: flex; flex-direction: column; gap: 16px; }
@@ -1547,6 +1792,14 @@ input.nb-field:not([type="checkbox"]):not([type="radio"]):focus {
   font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.04em;
   text-transform: uppercase; vertical-align: 1px;
 }
+/* Yellow star beside a row name appended by the both-lists-empty
+   pre-built list auto-scan. Kept distinct from the manual Primary star
+   button (.sni-star) and the green .sni-primary-badge. */
+.sni-auto-star {
+  display: inline-flex; align-items: center; margin-left: 6px;
+  color: var(--state-connecting); vertical-align: -1px;
+}
+.sni-auto-star svg { fill: currentColor; stroke: currentColor; }
 .sni-toolbar { flex-wrap: wrap; padding: 4px 0 8px; }
 .sni-list-search { flex: 1 1 160px; min-width: 130px; max-width: 260px; }
 .sni-list { max-height: 320px; }

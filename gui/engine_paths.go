@@ -3,7 +3,26 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 )
+
+// platformExeName appends ".exe" on Windows and leaves the bare binary name
+// everywhere else (Linux release engines are named xray, mihomo, aether...).
+func platformExeName(base string) string {
+	if runtime.GOOS == "windows" {
+		return base + ".exe"
+	}
+	return base
+}
+
+// platformExeGlob appends the Windows executable suffix to a glob pattern so
+// firstEngineGlob matches mihomo* on Linux and mihomo*.exe on Windows.
+func platformExeGlob(pattern string) string {
+	if runtime.GOOS == "windows" {
+		return pattern + ".exe"
+	}
+	return pattern
+}
 
 // binDirName is the PattN-style folder the engine binaries live in,
 // next to nekogo.exe: nekogo_core.exe, sing-box.exe, xray.exe,

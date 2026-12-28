@@ -152,7 +152,7 @@ REM Prints the release assets the build WOULD download when a binary
 REM is missing, then exits without touching anything.
 if defined DRY_RUN (
     echo [dry-run] latest engine release assets this build would fetch:
-    call :show_release XTLS/Xray-core "Xray-windows-64.zip"
+    call :show_release patterniha/Xray-core "Xray-windows-64.zip"
     call :show_release SagerNet/sing-box "^sing-box-[0-9.]+-windows-amd64\.zip$"
     call :show_release MetaCubeX/mihomo "^mihomo-windows-amd64-v1-v[0-9.]+\.zip$"
     call :show_release CluvexStudio/Aether "aether-windows-x86_64.zip"
@@ -232,26 +232,47 @@ REM staging/install steps can never pick it up by accident.
 if exist "%ROOT%\gui\build\bin\nekobox_core.exe" del "%ROOT%\gui\build\bin\nekobox_core.exe" >nul 2>nul
 
 REM ============================================================
-REM  STEP 2 - Xray core (local source tree, else official release)
+REM  STEP 2 - Xray core (patterniha/Xray-core fork release; source fallback)
 REM ============================================================
 echo.
 echo [2/9] Xray core...
+REM dialMode/Decoy222 live only in patterniha/Xray-core (branch decoy222).
+REM A cached xray.exe from the old XTLS release ignores dialMode, so compare
+REM the bundled binary's version with the fork's latest tag and refresh it
+REM when stale (same policy as Aether below). Offline keeps the local copy.
+set "XRAY_STATE="
+if exist "%XRAY_EXE%" (
+    set "XRAY_STATE=unknown"
+    for /f "usebackq delims=" %%V in (`powershell -NoProfile -ExecutionPolicy Bypass -Command "$ErrorActionPreference = 'Stop'; try { $r = Invoke-RestMethod -Headers @{ 'User-Agent' = 'NekoGo-build' } -Uri ('https://api.github.com/repos/patterniha/Xray-core/releases/latest') -TimeoutSec 20; $tag = ([string]$r.tag_name).TrimStart('v'); $out = (& '%XRAY_EXE%' version 2>$null | Out-String); $m = [regex]::Match($out, '\d+(?:\.\d+)+'); if (-not $m.Success) { 'unknown' } elseif ([version]$m.Value -lt [version]$tag) { 'stale' } else { 'current' } } catch { 'unknown' }"`) do set "XRAY_STATE=%%V"
+    if /I "!XRAY_STATE!"=="current" (
+        findstr /M /L /C:"Decoy222" "%XRAY_EXE%" >nul 2>nul || set "XRAY_STATE=notfork"
+    )
+    if /I "!XRAY_STATE!"=="stale" (
+        echo   [info] bundled Xray is older than the latest patterniha/Xray-core release - refreshing
+        del /f /q "%XRAY_EXE%" >nul 2>nul
+    )
+    if /I "!XRAY_STATE!"=="notfork" (
+        echo   [info] bundled Xray is not patterniha/Xray-core - no Decoy222/dialMode - refreshing
+        del /f /q "%XRAY_EXE%" >nul 2>nul
+    )
+    if /I "!XRAY_STATE!"=="unknown" echo   [warn] could not compare bundled Xray with the latest release - keeping the local xray.exe
+)
 if not exist "%XRAY_EXE%" (
-    if exist "%XRAY_SRC%\go.mod" (
-        call :build_xray_from_source
-        if errorlevel 1 goto :fail
-    ) else (
-        if not exist "%BUILDBIN%" mkdir "%BUILDBIN%" >nul 2>nul
-        call :fetch_github_release XTLS/Xray-core "Xray-windows-64.zip" "%BUILDBIN%" "xray.exe"
-        if errorlevel 1 (
-            echo   [warn] release download failed; trying the Xray source tree instead.
-            echo         Tried: !FETCH_URL!
+    if not exist "%BUILDBIN%" mkdir "%BUILDBIN%" >nul 2>nul
+    call :fetch_github_release patterniha/Xray-core "Xray-windows-64.zip" "%BUILDBIN%" "xray.exe"
+    if errorlevel 1 (
+        echo   [warn] release download failed; trying the Xray source tree instead.
+        echo         Tried: !FETCH_URL!
+        if exist "%XRAY_SRC%\go.mod" (
+            call :build_xray_from_source
+            if errorlevel 1 goto :fail
+        ) else (
             call :fetch_xray_source
             if errorlevel 1 (
                 echo   [ERR] cannot obtain xray.exe: the release download and the source build both failed.
                 echo         Tried: !FETCH_URL!
-                echo         Fix the network, or clone the source manually:
-                echo         git clone --depth 1 https://github.com/XTLS/Xray-core.git "%XRAY_SRC%"
+                echo         Fix the network, or clone the fork source manually:
+                echo         git clone --depth 1 -b decoy222 https://github.com/patterniha/Xray-core.git "%XRAY_SRC%"
                 goto :fail
             )
         )
@@ -959,10 +980,23 @@ exit /b 0
 REM ---------- helper: build Xray from the source tree ----------
 REM Used when xray.exe is absent and xray\ has go.mod (local checkout), or
 REM after :fetch_xray_source cloned it when the release asset download
-REM failed. The caller checks errorlevel.
+REM failed. Only patterniha/Xray-core (branch decoy222) implements
+REM dialMode/Decoy222/finalmask, so refuse an upstream XTLS clone instead of
+REM silently building an xray.exe that ignores those settings. The caller
+REM checks errorlevel.
 :build_xray_from_source
 if not exist "%XRAY_SRC%\go.mod" (
     echo   [ERR] Xray source tree is missing: %XRAY_SRC%\go.mod
+    exit /b 1
+)
+if not exist "%XRAY_SRC%\transport\internet\dialmode.go" (
+    echo   [ERR] %XRAY_SRC% is not patterniha/Xray-core - branch decoy222 required:
+    echo         transport\internet\dialmode.go is missing. Move/remove the clone,
+    echo         or clone https://github.com/patterniha/Xray-core.git -b decoy222 there.
+    exit /b 1
+)
+if not exist "%XRAY_SRC%\transport\internet\finalmask.go" (
+    echo   [ERR] %XRAY_SRC% is missing finalmask.go; use patterniha/Xray-core branch decoy222.
     exit /b 1
 )
 echo   building Xray-core from the local source tree...
@@ -994,7 +1028,7 @@ if not exist "%XRAY_SRC%\go.mod" (
         exit /b 1
     )
     echo   cloning Xray-core source...
-    git clone --depth 1 https://github.com/XTLS/Xray-core.git "%XRAY_SRC%"
+    git clone --depth 1 -b decoy222 https://github.com/patterniha/Xray-core.git "%XRAY_SRC%"
     if errorlevel 1 (
         echo   [ERR] git clone Xray-core failed
         exit /b 1

@@ -1,6 +1,7 @@
-<!-- System tools: proxy, DNS, privileges, protocol support, cache
-     HTTP. Previously re-hosted from the old Console -> System section;
-     WireGuard key generation moved to Settings -> Tools. -->
+<!-- System tools: proxy, DNS, cache HTTP. Previously re-hosted from the
+     old Console -> System section; WireGuard key generation moved to
+     Settings -> Tools. Privileges and Protocol Support cards were removed
+     (Security covers elevation, and protocol support is no longer shown). -->
 <template>
   <div class="net-stack">
     <!-- A) System Proxy (GUI-owned, works with any core) -->
@@ -9,7 +10,7 @@
         <span class="stg-head-chip"><Icon name="globe" :size="22" /></span>
         <span class="stg-head-text">
           <span class="stg-head-title">System Proxy</span>
-          <span class="stg-head-sub">Point the OS proxy at the running core</span>
+          <span class="stg-head-sub">Point the OS proxy at the GUI-owned local port</span>
         </span>
       </div>
       <div class="stg-row">
@@ -25,7 +26,7 @@
             role="switch"
             :aria-checked="proxyOn"
             aria-label="Enable system proxy"
-            :disabled="!canUseProxy || proxyBusy"
+            :disabled="proxyBusy"
             @click="flipProxy"
           >
             <span class="knob" />
@@ -50,56 +51,10 @@
         <button class="nb-act" :disabled="!canUseSys || dnsBusy" @click="restoreDNS">
           <Icon name="refresh" :size="14" />Restore
         </button>
-        <span class="muted">{{ sysProxyNote }}</span>
+        <span class="muted">{{ singBoxNote }}</span>
       </div>
       <div v-if="dnsMsg" class="nb-json-valid">{{ dnsMsg }}</div>
       <div v-if="dnsError" class="nb-json-error">{{ dnsError }}</div>
-    </div>
-    <!-- C) Privileges -->
-    <div v-if="show('priv')" id="adv-tool-priv" class="stg-card">
-      <div class="stg-head">
-        <span class="stg-head-chip"><Icon name="shield" :size="22" /></span>
-        <span class="stg-head-text">
-          <span class="stg-head-title">Privileges</span>
-          <span class="stg-head-sub">Elevation of the running process</span>
-        </span>
-      </div>
-      <div class="toolbar">
-        <span v-if="privState === null" class="muted">Unknown — press Refresh.</span>
-        <span v-else :class="privState ? 'nb-json-valid' : 'muted'">{{ privState ? 'Administrator' : 'Standard user' }}</span>
-        <button class="nb-act" :disabled="privBusy" @click="refreshPrivileges">
-          <Icon name="refresh" :size="14" />Refresh
-        </button>
-      </div>
-      <div v-if="privError" class="nb-json-error">{{ privError }}</div>
-    </div>
-    <!-- D) Protocol support -->
-    <div v-if="show('support')" id="adv-tool-support" class="stg-card">
-      <div class="stg-head">
-        <span class="stg-head-chip"><Icon name="list" :size="22" /></span>
-        <span class="stg-head-text">
-          <span class="stg-head-title">Protocol Support</span>
-          <span class="stg-head-sub">Capability probe per protocol</span>
-        </span>
-      </div>
-      <div v-for="proto in supportKinds" :key="proto" class="stg-row">
-        <span class="stg-chip"><Icon name="check" :size="18" /></span>
-        <span class="stg-meta">
-          <span class="stg-title nb-mono">{{ proto }}</span>
-          <span class="stg-sub">{{ supportState[proto] === undefined ? 'Not checked yet' : supportState[proto] ? 'Supported' : 'Not supported' }}</span>
-        </span>
-        <span class="stg-ctl">
-          <span v-if="supportState[proto] === undefined" class="muted">—</span>
-          <Icon v-else-if="supportState[proto]" name="check" :size="18" class="nb-json-valid" />
-          <Icon v-else name="x" :size="18" class="nb-json-error" />
-        </span>
-      </div>
-      <div class="toolbar toolbar--tail">
-        <button class="nb-act" :disabled="supportBusy" @click="refreshSupport">
-          <Icon name="refresh" :size="14" />Refresh
-        </button>
-      </div>
-      <div v-if="supportError" class="nb-json-error">{{ supportError }}</div>
     </div>
     <!-- F) Cache HTTP (sing-box only) -->
     <div v-if="show('cache')" id="adv-tool-cache" class="stg-card">
@@ -122,7 +77,7 @@
           <Icon name="download" :size="14" />Fetch and cache
         </button>
       </div>
-      <p v-if="!canUseSys" class="muted">{{ sysProxyNote }}</p>
+      <p v-if="!canUseSys" class="muted">{{ singBoxNote }}</p>
       <div v-if="cachePath" class="nb-json-valid nb-mono">Cached at {{ cachePath }}</div>
       <div v-if="cacheError" class="nb-json-error">{{ cacheError }}</div>
     </div>
@@ -136,9 +91,8 @@ import { backend } from '../../api'
 import { useConnectionStore } from '../../stores/connection'
 
 // Section filter for the System workspace: each Panel mounts one
-// SystemTools with a single key (proxy/dns/priv/support/cache). Null
-// renders everything (legacy full list). WireGuard key generation moved
-// to Settings -> Tools (WireGuardGenerator.vue).
+// SystemTools with a single key (proxy/dns/cache). Null renders
+// everything (legacy full list).
 const props = withDefaults(
   defineProps<{ only?: string[] | null }>(),
   { only: null },
@@ -160,11 +114,18 @@ const coreWithoutRPCs = computed(
 const sysRunning = computed(() => connection.status.running)
 /** sing-box-only controls need a RUNNING sing-box core. */
 const canUseSys = computed(() => sysRunning.value && !coreWithoutRPCs.value)
-/** The system-proxy toggle works on any running core: the GUI owns the
- *  OS proxy and knows each core's ports (ActiveProxyPorts). */
-const canUseProxy = computed(() => sysRunning.value)
-const sysProxyNote = computed(() => {
+/** The system-proxy toggle works regardless of connection state: the GUI
+ *  owns the OS proxy and falls back to the configured mixed port when no
+ *  core is running (so it starts working as soon as Connect comes up). */
+const sysProxyNote = computed(() =>
+  proxyOn.value
+    ? 'OS proxy points at the GUI-owned local port'
+    : 'Works without connecting: points the OS proxy at the configured mixed port',
+)
+/** DNS and Cache HTTP are sing-box-only RPCs and still need a live core. */
+const singBoxNote = computed(() => {
   if (!sysRunning.value) return 'Connect first'
+  if (coreWithoutRPCs.value) return 'sing-box only'
   return '127.0.0.1:mixed port via the GUI'
 })
 
@@ -186,8 +147,8 @@ async function flipProxy() {
     proxyBusy.value = false
   }
   // Re-read the OS instead of painting `next`: the switch is not ours
-  // to claim. A call that was refused (no core yet, a registry the
-  // administrator owns) used to render as if it had worked, and the
+  // to claim. A call that was refused (a registry the administrator
+  // owns, no usable port) used to render as if it had worked, and the
   // card then sent the opposite verb on the next click.
   await refreshProxyState()
 }
@@ -227,43 +188,6 @@ async function restoreDNS() {
     dnsError.value = String(e)
   } finally {
     dnsBusy.value = false
-  }
-}
-
-// C) Privileges (works offline: local leg when sing-box is not active).
-const privState = ref<boolean | null>(null)
-const privBusy = ref(false)
-const privError = ref('')
-
-async function refreshPrivileges() {
-  privBusy.value = true
-  privError.value = ''
-  try {
-    privState.value = await backend.isPrivileged()
-  } catch (e) {
-    privError.value = String(e)
-  } finally {
-    privBusy.value = false
-  }
-}
-
-// D) Protocol support (fixed probe list).
-const supportKinds = ['wireguard', 'naive', 'tailscale']
-const supportState = ref<Record<string, boolean>>({})
-const supportBusy = ref(false)
-const supportError = ref('')
-
-async function refreshSupport() {
-  supportBusy.value = true
-  supportError.value = ''
-  try {
-    const next: Record<string, boolean> = {}
-    for (const k of supportKinds) next[k] = await backend.isSupported(k)
-    supportState.value = next
-  } catch (e) {
-    supportError.value = String(e)
-  } finally {
-    supportBusy.value = false
   }
 }
 
@@ -307,7 +231,5 @@ watch(() => connection.status.running, () => void refreshProxyState())
 
 onMounted(() => {
   void refreshProxyState()
-  void refreshPrivileges()
-  void refreshSupport()
 })
 </script>

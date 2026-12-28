@@ -358,3 +358,211 @@ func TestAetherChainEndEndsTheWait(t *testing.T) {
 		t.Fatalf("err = %q, want the core's own words", err)
 	}
 }
+
+// TestAetherConnectSummaryReportsEffectiveRun: the connect log names the
+// bind endpoint actually dialled, the endpoint(s) pinned or assigned, the
+// protocol and the real effective settings. With no engine output it
+// reads the argv handed to the core and the core's own defaults (firewall
+// for tunnels over MASQUE, balanced for WireGuard/gool; SNI is not shown
+// for protocols that do not carry MASQUE).
+func TestAetherConnectSummaryReportsEffectiveRun(t *testing.T) {
+	custom := fakeAetherProfile()
+	custom.Aether = aetherSettings{
+		Protocol: "masque", Transport: "h3",
+		ScanMode: "ironclad", Obfuscation: "light",
+		MasqueSNI: "www.chatgpt.com", IPVersion: "v4",
+	}
+	args := buildAetherArguments(custom, 23456)
+	if got, want := aetherConnectSummary(args, 23456, aetherConnectSnapshot{}),
+		"127.0.0.1:23456 -> 203.0.113.9:443 (masque) sni=www.chatgpt.com scan=ironclad obf=light ip=v4"; got != want {
+		t.Fatalf("summary = %q, want %q (args=%v)", got, want, args)
+	}
+
+	def := fakeAetherProfile()
+	defArgs := buildAetherArguments(def, 12000)
+	if got, want := aetherConnectSummary(defArgs, 12000, aetherConnectSnapshot{}),
+		"127.0.0.1:12000 -> 203.0.113.9:443 (masque/h2) sni=www.cloudflare.com scan=balanced obf=firewall ip=v4"; got != want {
+		t.Fatalf("default summary = %q, want %q (args=%v)", got, want, defArgs)
+	}
+
+	wg := &Profile{ID: "w1", Name: "wg", Core: CoreSingBox, Protocol: "aether",
+		Address: "203.0.113.10", Port: 2408,
+		Aether: aetherSettings{Protocol: "wg"}}
+	wgArgs := buildAetherArguments(wg, 12002)
+	if got, want := aetherConnectSummary(wgArgs, 12002, aetherConnectSnapshot{}),
+		"127.0.0.1:12002 -> 203.0.113.10:2408 (wg) sni=- scan=balanced obf=balanced ip=v4"; got != want {
+		t.Fatalf("wireguard summary = %q, want %q (args=%v)", got, want, wgArgs)
+	}
+
+	hand := []string{"--bind", "127.0.0.1:12001", "--scan", "turbo", "--noize", "gfw", "--ip", "v6", "--masque-sni", "a.example,b.example"}
+	if got, want := aetherConnectSummary(hand, 12001, aetherConnectSnapshot{}),
+		"127.0.0.1:12001 -> - (masque) sni=a.example,b.example scan=turbo obf=gfw ip=v6"; got != want {
+		t.Fatalf("hand-written summary = %q, want %q", got, want)
+	}
+
+	hand = []string{"--bind", "127.0.0.1:12003", "--thorough", "-6", "--masque-sni", "auto"}
+	if got, want := aetherConnectSummary(hand, 12003, aetherConnectSnapshot{}),
+		"127.0.0.1:12003 -> - (masque) sni=www.cloudflare.com scan=thorough obf=firewall ip=v6"; got != want {
+		t.Fatalf("shortcut summary = %q, want %q", got, want)
+	}
+
+	// Engine-reported endpoint and settings win over whatever argv pinned
+	// or requested; an ephemeral --bind takes the listener the engine
+	// actually bound.
+	facts := aetherConnectSnapshot{
+		Bind: "127.0.0.1:54321", Endpoint: "162.159.192.1:443",
+		SNI: "www.chatgpt.com", Scan: "ironclad", Obf: "light", IP: "v4",
+	}
+	if got, want := aetherConnectSummary(args, 23456, facts),
+		"127.0.0.1:23456 -> 162.159.192.1:443 (masque) sni=www.chatgpt.com scan=ironclad obf=light ip=v4"; got != want {
+		t.Fatalf("engine-fact summary = %q, want %q", got, want)
+	}
+	ephemeral := []string{"--bind", "127.0.0.1:0", "--protocol", "masque", "--peer", "203.0.113.9:443"}
+	if got, want := aetherConnectSummary(ephemeral, 0, facts),
+		"127.0.0.1:54321 -> 162.159.192.1:443 (masque) sni=www.chatgpt.com scan=ironclad obf=light ip=v4"; got != want {
+		t.Fatalf("ephemeral-bind summary = %q, want %q", got, want)
+	}
+}
+
+// TestAetherConnectFactsObserveEngineLines: the real core lines that name
+// the selected endpoint(s) and effective settings are read into the
+// connect facts, protocol by protocol.
+func TestAetherConnectFactsObserveEngineLines(t *testing.T) {
+	observe := func(lines ...string) aetherConnectSnapshot {
+		f := &aetherConnectFacts{}
+		for _, l := range lines {
+			f.observe(l)
+		}
+		return f.snapshot()
+	}
+
+	masque := observe(
+		"[2026-11-16T21:24:20.000Z INFO  aether::modes::masque] [+] using forced peer 162.159.192.1:443 (probe skipped)",
+		"[2026-11-16T21:24:20.100Z INFO  aether::modes::masque] [+] using cloudflare edge 162.159.192.1:443",
+		"[2026-11-16T21:24:20.200Z INFO  aether::modes] [+] obfuscation profile: light",
+		"[2026-11-16T21:24:20.300Z INFO  aether::modes::masque] [*] scan mode=ironclad ip=ipv4 candidates=1 sni=www.chatgpt.com opener=auto",
+		"[2026-11-16T21:24:21.000Z INFO  aether::socks] [+] socks5 server listening on 127.0.0.1:54321",
+	)
+	if masque != (aetherConnectSnapshot{
+		Bind: "127.0.0.1:54321", Endpoint: "162.159.192.1:443",
+		SNI: "www.chatgpt.com", Scan: "ironclad", Obf: "light", IP: "v4",
+	}) {
+		t.Fatalf("masque facts = %+v", masque)
+	}
+	if got := aetherConnectSummary([]string{"--bind", "127.0.0.1:54321", "--protocol", "masque"}, 54321, masque); got !=
+		"127.0.0.1:54321 -> 162.159.192.1:443 (masque) sni=www.chatgpt.com scan=ironclad obf=light ip=v4" {
+		t.Fatalf("masque summary = %q", got)
+	}
+
+	wg := observe(
+		"[2026-11-16T21:24:20.000Z INFO  aether::modes::wireguard] [+] aethernoize primary profile: balanced",
+		"[2026-11-16T21:24:20.100Z INFO  aether::modes::wireguard] [+] using forced peer 162.159.192.2:2408 (probe skipped)",
+		"[2026-11-16T21:24:20.200Z INFO  aether::wg_prober] [*] wireguard scan mode=thorough ip=ipv6 candidates=9 ports=[2408] concurrency=2 per_probe=1s budget=10s",
+	)
+	if wg.Endpoint != "162.159.192.2:2408" || wg.Obf != "balanced" || wg.Scan != "thorough" || wg.IP != "v6" {
+		t.Fatalf("wg facts = %+v", wg)
+	}
+	if got := aetherConnectSummary([]string{"--bind", "127.0.0.1:54322", "--protocol", "wg"}, 54322, wg); got !=
+		"127.0.0.1:54322 -> 162.159.192.2:2408 (wg) sni=- scan=thorough obf=balanced ip=v6" {
+		t.Fatalf("wg summary = %q", got)
+	}
+
+	selected := observe(
+		"[2026-11-16T21:24:20.000Z INFO  aether::modes::masque] [+] selected MASQUE gateway 162.159.192.3:443 (rtt 12ms)",
+		"[2026-11-16T21:24:20.100Z INFO  aether::modes::wireguard] [+] selected WireGuard endpoint 162.159.192.4:2408",
+	)
+	if selected.Endpoint != "162.159.192.4:2408" {
+		t.Fatalf("selected endpoint = %q", selected.Endpoint)
+	}
+
+	gool := observe("[2026-11-16T21:24:20.000Z INFO  aether::modes] [+] using cloudflare edge 162.159.192.5:443 (outer) and 162.159.192.6:443 (inner)")
+	if gool.Endpoint != "162.159.192.5:443" || gool.Inner != "162.159.192.6:443" {
+		t.Fatalf("classic gool facts = %+v", gool)
+	}
+	if got := aetherConnectSummary([]string{"--bind", "127.0.0.1:54323", "--protocol", "gool", "--gool-classic"}, 54323, gool); got !=
+		"127.0.0.1:54323 -> 162.159.192.5:443 -> 162.159.192.6:443 (gool) sni=- scan=balanced obf=balanced ip=v4" {
+		t.Fatalf("classic gool summary = %q", got)
+	}
+
+	mim := observe("[2026-11-16T21:24:20.000Z INFO  aether::modes::masque] [+] masque-in-masque ready: 162.159.192.7:443 (outer) and 162.159.192.8:443 (inner)")
+	if got := aetherConnectSummary([]string{"--bind", "127.0.0.1:54324", "--protocol", "mim"}, 54324, mim); got !=
+		"127.0.0.1:54324 -> 162.159.192.7:443 -> 162.159.192.8:443 (mim) sni=www.cloudflare.com scan=balanced obf=firewall ip=v4" {
+		t.Fatalf("mim summary = %q", got)
+	}
+
+	wom := observe("[2026-11-16T21:24:20.000Z INFO  aether::modes] [+] gool ready: masque 162.159.192.9:443 carries wireguard 162.159.192.10:2408")
+	if got := aetherConnectSummary([]string{"--bind", "127.0.0.1:54325", "--protocol", "gool"}, 54325, wom); got !=
+		"127.0.0.1:54325 -> 162.159.192.9:443 -> 162.159.192.10:2408 (wg-over-masque) sni=www.cloudflare.com scan=balanced obf=balanced ip=v4" {
+		t.Fatalf("wg-over-masque summary = %q", got)
+	}
+
+	inner := observe("[2026-11-16T21:24:20.000Z INFO  aether::modes::wireguard] [+] inner endpoint 188.114.96.1:2408 tunneled through outer warp via 162.159.192.11:2408")
+	if inner.Endpoint != "162.159.192.11:2408" || inner.Inner != "188.114.96.1:2408" {
+		t.Fatalf("inner endpoint facts = %+v", inner)
+	}
+
+	for name, line := range map[string]string{
+		"assigned":        "[+] the assigned endpoint 162.159.192.12:443 works; skipping the scan",
+		"cached gateway":  "[+] cached gateway 162.159.192.12:443 still works; skipping scan",
+		"cached endpoint": "[+] cached endpoint 162.159.192.12:443 still works (rtt 8ms); skipping scan",
+		"best gateway":    "[+] best gateway 162.159.192.12:443 rtt=8ms",
+	} {
+		if got := observe(line).Endpoint; got != "162.159.192.12:443" {
+			t.Fatalf("%s endpoint = %q", name, got)
+		}
+	}
+
+	// Failures and unrelated lines never become the connected endpoint.
+	bad := observe(
+		"[-] cached gateway 203.0.113.1:443 no longer answers; trying the next one",
+		"[-] last known-good gateway 203.0.113.2:443 no longer responds; rescanning",
+		"[*] retrying last known-good gateway 203.0.113.3:443 before rescanning",
+		"[-] the assigned endpoint 203.0.113.4:443 did not answer; falling back to scanning",
+		"selected MASQUE gateway not-an-endpoint",
+	)
+	if bad != (aetherConnectSnapshot{}) {
+		t.Fatalf("failed/unrelated lines changed facts: %+v", bad)
+	}
+}
+
+// TestAetherStartLogsConnectSummary: a real (fake-engine) profile start
+// emits the summary line on the Aether log channel once the engine is
+// ready, using the endpoint and effective settings the engine reported
+// (not the pinned address or requested defaults).
+func TestAetherStartLogsConnectSummary(t *testing.T) {
+	installFakeAether(t)
+	t.Setenv(fakeAetherModeEnv, fakeAetherModeConnectInfo)
+	prev := aetherReadyPoll
+	aetherReadyPoll = 10 * time.Millisecond
+	t.Cleanup(func() { aetherReadyPoll = prev })
+
+	logs := make(chan LogEntry, 4096)
+	m := NewAetherManager(logs)
+	p := fakeAetherProfile()
+	p.Aether = aetherSettings{
+		Protocol: "masque", Transport: "h3",
+		ScanMode: "balanced", Obfuscation: "gfw",
+		IPVersion: "v4",
+	}
+	s := DefaultSettings()
+	s.SystemProxy = false
+	port, token, err := m.StartWithToken(p, s)
+	if err != nil {
+		t.Fatalf("StartWithToken: %v", err)
+	}
+	defer func() { _ = m.StopToken(token) }()
+
+	want := "Aether connect: " + aetherLoopback + ":" + strconv.Itoa(port) + " -> 162.159.192.10:443 (masque) sni=www.chatgpt.com scan=ironclad obf=light ip=v4"
+	var seen []string
+	for {
+		select {
+		case e := <-logs:
+			seen = append(seen, e.Message)
+			if e.Message == want {
+				return
+			}
+		default:
+			t.Fatalf("no %q log; got %q", want, seen)
+		}
+	}
+}

@@ -111,6 +111,11 @@ type Profile struct {
 	// fragment flag (the mask has no sing-box equivalent). Empty when the
 	// link carried no finalmask.
 	FinalMask string `json:"finalMask,omitempty"`
+	// Xray streamSettings.sockopt.dialMode carried by PattN links
+	// (`dialMode=`, PattN by Patterniha). Rendered verbatim by the Xray
+	// builder; Decoy222 requires patterniha/Xray-core. Empty when the
+	// link carried none.
+	DialMode string `json:"dialMode,omitempty"`
 	// Mux (connection multiplexing): disabled when false. sing-box
 	// renders a multiplex block, xray a mux block (concurrency).
 	MuxEnabled bool `json:"muxEnabled,omitempty"`
@@ -132,7 +137,7 @@ type Profile struct {
 	// WireGuard (Protocol == "wireguard") typed settings. The endpoint
 	// stays Server Address/Port above so endpoint pickers, latency tests
 	// and share-link import keep working unchanged. Empty/zero values use
-	// the WireGuard generator defaults (172.16.0.2/32, MTU 1420,
+	// the native WireGuard defaults (172.16.0.2/32, MTU 1420,
 	// keepalive 25); reserved is optional (WARP "0,0,0").
 	WireGuardPrivateKey    string `json:"wireGuardPrivateKey,omitempty"`
 	WireGuardPeerPublicKey string `json:"wireGuardPeerPublicKey,omitempty"`
@@ -173,6 +178,10 @@ type Profile struct {
 	// When the lookup last ran (for staleness, nil = never).
 	// Pointer for the same BUG-017 omitempty reason as LastTestedAt.
 	CountryAt *time.Time `json:"countryAt,omitempty"`
+	// Last measured-egress country probe attempt for profiles whose flag
+	// cannot be derived from the dialled endpoint (Aether, SNI-spoofing).
+	// Runtime state only (state.json); throttles background retries.
+	CountryProbeAt *time.Time `json:"countryProbeAt,omitempty"`
 
 	// Subscription group name (empty for manual profiles).
 	Group string `json:"group,omitempty"`
@@ -253,13 +262,6 @@ type LastNetworkResults struct {
 	SpeedRunning bool              `json:"speedRunning"`
 	URL          *URLTestResult    `json:"url,omitempty"`
 	Country      []SpeedTestResult `json:"country,omitempty"`
-}
-
-// WgKeyPair is a generated WireGuard keypair (Advanced Phase D).
-// PrivateKey is secret material: the UI warns against sharing it.
-type WgKeyPair struct {
-	PrivateKey string `json:"privateKey"`
-	PublicKey  string `json:"publicKey"`
 }
 
 // Connection describes one active proxied connection (sing-box only;
@@ -492,12 +494,19 @@ type Settings struct {
 	// selected/fallback SNI, checked SNIs against the selected/fallback IP,
 	// or both when both lists have checked entries. Only when that check
 	// fails does it scan the checked IP and decoy-SNI matrix and pin the
-	// fastest passing pair as the primary endpoint/SNI. A failed manual
+	// fastest passing pair as the primary endpoint/SNI. When both lists are
+	// empty and Auto-Scan is on, it instead scans NekoGo's complete
+	// pre-built IP/SNI list once and appends every passing entry marked
+	// AutoAdded (a yellow star beside the name). A failed manual
 	// "Ping & use" row runs the same checked-matrix scan. Opt-in and
-	// default off: B7 was an auto-scan the user could not disable. It
-	// never adds or removes list entries, and when no pair passes the
-	// existing selection stays in force.
+	// default off: B7 was an auto-scan the user could not disable. For
+	// configured lists it never adds or removes entries, and when no pair
+	// passes the existing selection stays in force.
 	SNIAutoScanOnConnect bool `json:"sniAutoScanOnConnect,omitempty"`
+	// SNIAutoScanStrategy selects how the auto scanner chooses the pair it
+	// pins: "all" (or empty) probes every candidate and pins the fastest
+	// passing pair; "first" stops as soon as the first pair passes.
+	SNIAutoScanStrategy string `json:"sniAutoScanStrategy,omitempty"`
 	// SNI auto-scan scheduler toggles, the Aether scan scheduler's SNI
 	// counterpart: run the checked IP x SNI scan after startup, when the
 	// local network changes, and once a day. Each run uses the one shared
@@ -578,16 +587,18 @@ type Settings struct {
 	SNISelectionRev int64 `json:"sniSelectionRev,omitempty"`
 	// SNIIPs/SNISNIs are the user-curated Cloudflare IP and decoy-SNI
 	// lists shown in the SNI Spoofing tab. Scanner results persist
-	// here (LastOK/LastMs/LastAt/LastTLS); the scanner never adds or
-	// removes entries. Selected (nil = active) marks the entries the
+	// here (LastOK/LastMs/LastAt/LastTLS). For configured lists the
+	// scanner never adds or removes entries; only the both-lists-empty
+	// pre-built list auto-scan appends passing entries (AutoAdded, shown
+	// with a yellow star). Selected (nil = active) marks the entries the
 	// engine may use; unchecked entries stay in the list but are not
 	// handed to the spoof pools.
 	SNIIPs  []SNIIP  `json:"sniIps,omitempty"`
 	SNISNIs []SNISNI `json:"sniSnis,omitempty"`
 	// CloudflareScanResults is the shared ranked output of the
-	// Cloudflare TLS scanner. It is consumed by the Tools tab, the
-	// WireGuard generator, SNI spoofing and profile endpoints, survives
-	// restarts, and is rank-ordered by latency. Scanner APIs update it
+	// Cloudflare TLS scanner. It is consumed by the Tools tab, SNI
+	// spoofing and profile endpoints, survives restarts, and is
+	// rank-ordered by latency. Scanner APIs update it
 	// atomically; SaveSettings carries the live list over.
 	CloudflareScanResults []CloudflareScanResult `json:"cloudflareScanResults,omitempty"`
 	// AetherScanResults are the endpoints the Aether tab found and
@@ -699,6 +710,10 @@ type SNIIP struct {
 	LastALPN      string `json:"lastAlpn,omitempty"`
 	LastErrorKind string `json:"lastErrorKind,omitempty"`
 	Selected      *bool  `json:"selected,omitempty"`
+	// AutoAdded marks an entry appended by the both-lists-empty
+	// pre-built list auto-scan. The SNI tab renders a separate yellow
+	// star beside the name; curated/manual entries leave it false.
+	AutoAdded bool `json:"autoAdded,omitempty"`
 }
 
 // IsSelected reports whether the entry joins the active spoof pool.
@@ -719,6 +734,9 @@ type SNISNI struct {
 	LastALPN      string `json:"lastAlpn,omitempty"`
 	LastErrorKind string `json:"lastErrorKind,omitempty"`
 	Selected      *bool  `json:"selected,omitempty"`
+	// AutoAdded marks an entry appended by the both-lists-empty
+	// pre-built list auto-scan (see SNIIP.AutoAdded).
+	AutoAdded bool `json:"autoAdded,omitempty"`
 }
 
 // IsSelected reports whether the entry joins the active spoof pool
@@ -826,6 +844,10 @@ type LogEntry struct {
 	Source  string `json:"source"` // sing-box | xray | gui
 	Message string `json:"message"`
 	Time    string `json:"time"`
+	// Pinned marks connection summaries (Aether connect / SNI spoofing
+	// connected) that stay visible regardless of the Console line limit,
+	// buffer trims and Clear watermarks.
+	Pinned bool `json:"pinned,omitempty"`
 }
 
 // CountryRefreshResult summarizes one RefreshAllCountries run.

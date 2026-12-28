@@ -14,8 +14,9 @@ REM                      for checking the rules without touching source\)
 REM
 REM  Included: root build files + architecture docs (CHANGELOG.md,
 REM    NEKOGO_PATTERNS.md, PATTN_*.md), core/, gui/ (no build outputs, no
-REM    frontend node_modules/dist), third_party/ (local sing-box fork,
-REM    needed to build), aether-reference/ (CLI docs + Kotlin reference;
+REM    frontend node_modules/dist), third_party/ (local sing-box/sing-tun
+REM    forks, needed to build, including the embedded wintun DLLs),
+REM    aether-reference/ (CLI docs + Kotlin reference;
 REM    binaries excluded - see below), runtime/ docs/, script/, pages/,
 REM    .github/, plus the sibling projects (sni spoofing).
 REM  Skipped: xray/ (build.bat clones Xray-core when missing),
@@ -67,7 +68,7 @@ echo   [ok] source\ is empty
 REM ---------- 2. Root files ----------
 echo.
 echo [2/6] Copying root files ...
-for %%F in (build.bat export-source.bat installer.nsi README.md CHANGELOG.md LICENSE VERSION BUILD_NOTES.md NEKOGO_PATTERNS.md PATTN_BACKEND_PATTERNS.md PATTN_DEEP_DIVE_PATTERNS.md PATTN_VS_NEKOGO_GAP_ANALYSIS.md .gitignore) do (
+for %%F in (build.bat export-source.bat installer.nsi README.md README_FA.md SECURITY.md CHANGELOG.md LICENSE VERSION BUILD_NOTES.md NEKOGO_PATTERNS.md PATTN_BACKEND_PATTERNS.md PATTN_DEEP_DIVE_PATTERNS.md PATTN_VS_NEKOGO_GAP_ANALYSIS.md .gitignore) do (
     if exist "%ROOT%\%%F" (
         copy /Y "%ROOT%\%%F" "%SRC%\%%F" >nul
         echo   [ok] %%F
@@ -80,7 +81,7 @@ REM ---------- 3. Go sources (core + gui) ----------
 echo.
 echo [3/6] Copying Go sources ...
 if exist "%ROOT%\core" (
-    robocopy "%ROOT%\core" "%SRC%\core" /E /XD bin dist /XF *.exe *.dll *.log *.tmp >nul
+    robocopy "%ROOT%\core" "%SRC%\core" /E /XD bin dist /XF *.exe *.dll *.log *.tmp elevated_resolvctl >nul
     echo   [ok] core
 ) else (
     echo   [skip] core not found
@@ -115,7 +116,9 @@ REM ---------- 5. Vendored deps + support dirs ----------
 echo.
 echo [5/6] Copying vendored deps and support dirs ...
 if exist "%ROOT%\third_party" (
-    robocopy "%ROOT%\third_party" "%SRC%\third_party" /E /XD .git /XF *.exe *.dll *.log >nul
+    REM Keep third_party DLLs: sing-tun embeds internal/wintun/*/wintun.dll
+    REM at compile time, so excluding them would break the source build.
+    robocopy "%ROOT%\third_party" "%SRC%\third_party" /E /XD .git /XF *.exe *.log >nul
     echo   [ok] third_party
 ) else (
     echo   [skip] third_party not found

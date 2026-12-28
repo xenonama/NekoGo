@@ -51,6 +51,7 @@ export const useConnectionStore = defineStore('connection', () => {
   // erase the crash story, and vice versa.
   const fault = ref('')
   let timer: number | undefined
+  let trafficTimer: number | undefined
   let logsTimer: number | undefined
   // Ref count of mounted consumers for the STATUS poller (status() +
   // getStats() every 1s). Starts on 0->1, stops on 1->0 so these two
@@ -62,9 +63,36 @@ export const useConnectionStore = defineStore('connection', () => {
   // tab is closed.
   let logsSubs = 0
   // Feature 46: while the window is minimized / hidden in the tray the
-  // backend suspends work; the frontend pollers stop too so no IPC wakes
-  // the webview. Resume restarts whichever pollers still have consumers.
+  // logs poller stops so no needless IPC wakes the webview. The status
+  // poller and live-traffic sampling stay alive: Show Live Traffic keeps
+  // updating in the tray, and the chart continues across tab switches
+  // because the series lives here rather than in ConnectionCard.
   let suspended = false
+  // --- Live traffic series (shared, survives component unmounts) --------
+  // Rates come from the backend's cumulative byte counters, divided by the
+  // real elapsed time between samples. 4 samples/s gives 240 points = the
+  // last minute, with the displayed rates eased between samples by rAF.
+  const MAX_LIVE_SAMPLES = 240
+  const trafficPollMs = 250
+  const downRate = ref(0)
+  const upRate = ref(0)
+  const downSamples = ref<number[]>([])
+  const upSamples = ref<number[]>([])
+  const stallTicks = ref(0)
+  // -1 means "no baseline yet": the next sample only records it.
+  let livePrevDown = -1
+  let livePrevUp = -1
+  let livePrevAt = 0
+  let ratePrimed = false
+  let smoothDown = 0
+  let smoothUp = 0
+  let targetDown = 0
+  let targetUp = 0
+  let shownDown = 0
+  let shownUp = 0
+  let rateRaf: number | undefined
+  let rateRafLast = 0
+  let statsInFlight: Promise<void> | null = null
   // inFlight is the running poll leg rather than a boolean: an overlapping
   // timer tick still drops itself instead of piling concurrent Thrift calls
   // onto the non-concurrent client (frontend BUG-001), but a forced sample
@@ -82,17 +110,36 @@ export const useConnectionStore = defineStore('connection', () => {
   // asks, so the dialog can live in the shell rather than in a caller.
   const elevation = useElevationStore()
   const settings = useSettingsStore()
+  // --- Display rates: slow, readable numbers ---------------------------
+  // The raw/smoothed rates below move at 4Hz (plus rAF easing) so the
+  // sparkline and chart glide. The text readouts (Home card, Console
+  // traffic row) must be legible instead of flickering, so they read
+  // these refs, which are republished at most once per displayTickMs.
+  const displayTickMs = 1000
+  let displayLastPublish = 0
+  const downRateDisplay = ref(0)
+  const upRateDisplay = ref(0)
 
   function noteError(e: unknown) {
     if (backend.available()) error.value = String(e)
   }
 
-  async function sampleStatus() {
+  async function sampleStatus(waitForFreshStats = false) {
     try {
       const prev = status.value
       status.value = await backend.status()
       connectBusy.value = status.value.connectBusy === true
       fault.value = status.value.lastError ?? ''
+      // The store owns live-traffic lifetime: clear the series only when the
+      // tunnel actually transitions (stopped, or a different profile became
+      // active), never because a view unmounted and remounted.
+      if (
+        (!status.value.running && prev.running) ||
+        (status.value.running &&
+          (!prev.running || (status.value.profileId && prev.profileId && prev.profileId !== status.value.profileId)))
+      ) {
+        resetLiveTraffic()
+      }
       // Keep the "most used" rank fresh for connects started outside this
       // store (tray menu, auto-connect): the backend persists the usage
       // counter, and a running id change is the reliable signal here.
@@ -108,12 +155,181 @@ export const useConnectionStore = defineStore('connection', () => {
     } catch (e) {
       noteError(e)
     }
-    try {
-      stats.value = await backend.getStats()
-      statsAt.value = Date.now()
-    } catch (e) {
-      noteError(e)
+    await sampleStats(waitForFreshStats)
+  }
+
+  /** Fetch cumulative counters once; serialized so the 1s status leg and
+   *  the 4Hz traffic leg can never stack overlapping core API calls. A
+   *  forced caller queues behind an in-flight read so connect/disconnect
+   *  never settles on counters captured before the state change. */
+  async function sampleStats(waitForFresh = false) {
+    while (statsInFlight) {
+      if (!waitForFresh) return statsInFlight
+      const pending = statsInFlight
+      try {
+        await pending
+      } catch {
+        /* sample swallows its own errors */
+      }
+      if (statsInFlight === pending) statsInFlight = null
     }
+    const run = (async () => {
+      let statsOk = false
+      try {
+        stats.value = await backend.getStats()
+        statsAt.value = Date.now()
+        statsOk = true
+      } catch (e) {
+        noteError(e)
+      }
+      sampleLiveTraffic(statsOk)
+    })()
+    statsInFlight = run
+    try {
+      await run
+    } finally {
+      if (statsInFlight === run) statsInFlight = null
+    }
+  }
+
+  function cancelRateAnimation() {
+    if (rateRaf !== undefined && typeof window !== 'undefined') {
+      window.cancelAnimationFrame(rateRaf)
+    }
+    rateRaf = undefined
+    rateRafLast = 0
+  }
+
+  function resetLiveTraffic() {
+    cancelRateAnimation()
+    ratePrimed = false
+    smoothDown = 0
+    smoothUp = 0
+    targetDown = 0
+    targetUp = 0
+    shownDown = 0
+    shownUp = 0
+    downRate.value = 0
+    upRate.value = 0
+    downRateDisplay.value = 0
+    upRateDisplay.value = 0
+    displayLastPublish = 0
+    stallTicks.value = 0
+    downSamples.value = []
+    upSamples.value = []
+    livePrevDown = -1
+    livePrevUp = -1
+    livePrevAt = 0
+  }
+
+  /** Ease the displayed rate toward the latest measured rate. The backend
+   *  is sampled at 4Hz; the visible number and sparkline tip move at display
+   *  refresh rate instead of stepping once per poll. */
+  function animateRates() {
+    if (rateRaf !== undefined) return
+    if (targetDown === 0 && targetUp === 0 && shownDown === 0 && shownUp === 0) {
+      downRate.value = 0
+      upRate.value = 0
+      return
+    }
+    if (typeof window === 'undefined' || typeof window.requestAnimationFrame !== 'function') {
+      shownDown = targetDown
+      shownUp = targetUp
+      downRate.value = shownDown
+      upRate.value = shownUp
+      return
+    }
+    rateRafLast = performance.now()
+    const step = (now: number) => {
+      rateRaf = undefined
+      const dt = Math.min(0.12, Math.max(0.001, (now - rateRafLast) / 1000))
+      rateRafLast = now
+      // ~180 ms time constant: smooth but still reacts immediately to a burst.
+      const k = 1 - Math.exp(-dt / 0.18)
+      shownDown += (targetDown - shownDown) * k
+      shownUp += (targetUp - shownUp) * k
+      const epsDown = Math.max(0.5, targetDown * 0.002)
+      const epsUp = Math.max(0.5, targetUp * 0.002)
+      let settled = true
+      if (Math.abs(targetDown - shownDown) <= epsDown) shownDown = targetDown
+      else settled = false
+      if (Math.abs(targetUp - shownUp) <= epsUp) shownUp = targetUp
+      else settled = false
+      downRate.value = shownDown
+      upRate.value = shownUp
+      if (!settled) rateRaf = window.requestAnimationFrame(step)
+    }
+    rateRaf = window.requestAnimationFrame(step)
+  }
+
+  /** Sample the cumulative counters on each traffic tick. The series is
+   *  store-owned so switching tabs (unmounting ConnectionCard) or hiding
+   *  the window to the tray never loses or freezes the live sparkline. */
+  function sampleLiveTraffic(statsOk: boolean) {
+    const connectingNow = connectRequested.value || connectBusy.value
+    const stale = !statsOk && statsAt.value > 0 && Date.now() - statsAt.value > 2500
+    const active =
+      status.value.running &&
+      !busy.value &&
+      !connectingNow &&
+      stats.value.apiDown !== true &&
+      !stale
+    if (!active) {
+      // Only clear once: this path also runs at 4Hz while disconnected, and
+      // replacing the empty series refs on every poll would wake the
+      // sparkline/chart computed properties for no reason.
+      if (livePrevAt !== 0 || downSamples.value.length > 0 || upSamples.value.length > 0) {
+        resetLiveTraffic()
+      }
+      return
+    }
+    const d = stats.value.downlink ?? 0
+    const u = stats.value.uplink ?? 0
+    const now = Date.now()
+    if (livePrevDown >= 0 && livePrevAt > 0) {
+      // Actual elapsed time, not a fixed assumption: the poller can slip
+      // or coalesce, and dividing by the real gap keeps the rate honest.
+      const dt = Math.max(0.05, (now - livePrevAt) / 1000)
+      const dd = Math.max(0, d - livePrevDown)
+      const du = Math.max(0, u - livePrevUp)
+      stallTicks.value = dd === 0 && du === 0 ? stallTicks.value + 1 : 0
+      const rawDown = dd / dt
+      const rawUp = du / dt
+      // Smooth the 4Hz samples with a short time-constant EMA before they
+      // reach the sparkline; the display rate gets a second, rAF-driven
+      // ease below so both the number and the graph glide instead of
+      // stepping on each poll. The first sample starts at the raw rate so
+      // a fresh connection reacts immediately.
+      if (!ratePrimed) {
+        smoothDown = rawDown
+        smoothUp = rawUp
+        ratePrimed = true
+      } else {
+        const alpha = 1 - Math.exp(-dt / 0.3)
+        smoothDown += (rawDown - smoothDown) * alpha
+        smoothUp += (rawUp - smoothUp) * alpha
+      }
+      targetDown = smoothDown
+      targetUp = smoothUp
+      downSamples.value = [...downSamples.value, smoothDown].slice(-MAX_LIVE_SAMPLES)
+      upSamples.value = [...upSamples.value, smoothUp].slice(-MAX_LIVE_SAMPLES)
+      animateRates()
+      // Text readouts (Home card, Console traffic row) refresh at most once
+      // a second instead of following the rAF easing frame by frame. That
+      // keeps the B/s numbers legible: they settle on a value per tick
+      // rather than visibly counting through every intermediate number.
+      // The chart and sparkline keep reading the fast series/rates above.
+      if (now - displayLastPublish >= displayTickMs) {
+        displayLastPublish = now
+        downRateDisplay.value = smoothDown
+        upRateDisplay.value = smoothUp
+      }
+    } else {
+      stallTicks.value = 0
+    }
+    livePrevDown = d
+    livePrevUp = u
+    livePrevAt = now
   }
 
   async function sampleLogs(force: boolean) {
@@ -157,7 +373,7 @@ export const useConnectionStore = defineStore('connection', () => {
 
   /** Fetch status() + getStats() (the 1s status poller leg). */
   async function refreshStatus(force = false) {
-    await poll(sampleStatus, force)
+    await poll(() => sampleStatus(force), force)
   }
 
   /** Fetch the configured recent-logs window (the 2s logs poller leg).
@@ -200,6 +416,11 @@ export const useConnectionStore = defineStore('connection', () => {
       await call(id)
       await refreshStatus(true)
       await refreshLogs(true)
+      // Cancel can arrive after App.Connect already returned: the RPC
+      // succeeded, then cancelConnect's Disconnect tore the fresh tunnel
+      // down. Report failure so callers do not run post-connect actions
+      // (speed/IP probes, row feedback) against a disconnected app.
+      if (cancelRequested.value) return false
       return true
     } catch (e) {
       const msg = String(e)
@@ -239,6 +460,11 @@ export const useConnectionStore = defineStore('connection', () => {
       // persists fresh pins/stamps in the backend; reload so the SNI tab
       // shows the selection Connect actually started with.
       try { await settings.load() } catch { /* keep the current copy */ }
+      // Connect can also stamp the profile's country flag from the
+      // endpoint the engine actually dialled (Aether gateway/SNI-spoof
+      // target); reload profiles so the new flag shows without a manual
+      // refresh.
+      try { await useProfilesStore().load() } catch { /* keep the current copy */ }
       connectRequested.value = false
       cancelRequested.value = false
       busy.value = false
@@ -309,10 +535,16 @@ export const useConnectionStore = defineStore('connection', () => {
    *  About, AetherPanel, CoreConfigEditor, SimpleShell, QuickActions,
    *  and App.vue. */
   function startStatusTimer() {
-    if (suspended || timer !== undefined) return
+    // Status + live-traffic sampling stay alive even while minimized.
+    if (timer !== undefined) return
     void refreshStatus()
-    // 1s cadence so the connection-card up/down speeds feel real-time.
+    // Status stays on a 1s cadence; cumulative traffic counters are read at
+    // 4Hz so the live graph and rate chips get fresh data instead of
+    // stepping once per second.
     timer = window.setInterval(refreshStatus, 1000)
+    trafficTimer = window.setInterval(() => {
+      void sampleStats()
+    }, trafficPollMs)
   }
 
   function stopStatusTimer() {
@@ -320,6 +552,11 @@ export const useConnectionStore = defineStore('connection', () => {
       window.clearInterval(timer)
       timer = undefined
     }
+    if (trafficTimer !== undefined) {
+      window.clearInterval(trafficTimer)
+      trafficTimer = undefined
+    }
+    cancelRateAnimation()
   }
 
   function acquire() {
@@ -360,17 +597,18 @@ export const useConnectionStore = defineStore('connection', () => {
     if (logsSubs === 0) stopLogsTimer()
   }
 
-  /** Feature 46: pause/resume all polling from the native window-state
-   *  event (minimize / hide to tray vs restore / show). */
+  /** Feature 46: pause/resume background polling from the native
+   *  window-state event (minimize / hide to tray vs restore / show).
+   *  Only the logs poller is suspended: the status poller and the live
+   *  traffic sampler keep running so Show Live Traffic stays live while
+   *  hidden. */
   function setSuspended(on: boolean) {
     if (suspended === on) return
     suspended = on
     if (on) {
-      stopStatusTimer()
       stopLogsTimer()
-    } else {
-      if (subs > 0) startStatusTimer()
-      if (logsSubs > 0) startLogsTimer()
+    } else if (logsSubs > 0) {
+      startLogsTimer()
     }
   }
 
@@ -387,6 +625,14 @@ export const useConnectionStore = defineStore('connection', () => {
     cancelling,
     error,
     fault,
+    downRate,
+    upRate,
+    downRateDisplay,
+    upRateDisplay,
+    downSamples,
+    upSamples,
+    stallTicks,
+    resetLiveTraffic,
     refresh,
     refreshStatus,
     refreshLogs,

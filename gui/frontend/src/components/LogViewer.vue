@@ -60,7 +60,7 @@
       <div v-for="l in rows" :key="l.id" class="lv-row" :title="l.message">
         <span class="lv-time">[{{ hhmmss(l.time) }}]</span>
         <span class="lv-src" :class="lvlClass(l.level)">[{{ l.source }}]</span>
-        <span class="lv-msg">{{ l.message }}</span>
+        <span class="lv-msg"><LogMessage :message="l.message" /></span>
       </div>
       <div v-if="padBottom > 0" class="lv-pad" :style="{ height: padBottom + 'px' }" aria-hidden="true" />
     </div>
@@ -72,6 +72,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useConnectionStore } from '../stores/connection'
 import { useSettingsStore } from '../stores/settings'
 import Icon from './Icon.vue'
+import LogMessage from './LogMessage.vue'
 import PickSelect from './PickSelect.vue'
 import { useVirtualRows } from '../useVirtualRows'
 
@@ -141,7 +142,8 @@ const visible = computed(() => {
   const inc = tryRegex(includeRe.value)
   const exc = tryRegex(excludeRe.value)
   return logs.value.filter((l) => {
-    if (l.id <= connection.logsClearedThrough) return false
+    // Pinned connection summaries survive Clear and the line limit.
+    if (!l.pinned && l.id <= connection.logsClearedThrough) return false
     if (levelFilter.value !== 'all' && normLevel(l.level) !== levelFilter.value) return false
     if (q && !`${l.message} ${l.source}`.toLowerCase().includes(q)) return false
     const hay = `${l.message} ${l.source}`

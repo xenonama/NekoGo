@@ -86,10 +86,9 @@ func shutdownInstance() {
 	internal.ExtraProcess = nil
 	instanceMu.Unlock()
 	if bi != nil {
-		if cancel != nil {
-			cancel()
-		}
-		boxmain.CloseMonitor(bi.StartCtx)
+		// Fully close the box (including TUN adapter removal and route
+		// cleanup) before os.Exit in the caller truncates teardown.
+		bi.CloseWithTimeout(cancel, 10*time.Second, log.Println)
 	}
 	if ep != nil {
 		ep.Stop()
@@ -361,7 +360,10 @@ func (s *server) Stop(ctx context.Context, in *gen.EmptyReq) (*gen.ErrorResp, er
 		return out, err
 	}
 
-	bi.CloseWithTimeout(boxCancel, time.Second*2, log.Println)
+	// Wait for the complete close (including TUN adapter removal and route
+	// cleanup) before replying so an immediate reconnect cannot race the old
+	// adapter's asynchronous teardown.
+	bi.CloseWithTimeout(boxCancel, 10*time.Second, log.Println)
 
 	instanceMu.Lock()
 	ep := internal.ExtraProcess

@@ -199,8 +199,89 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  build-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Read VERSION and validate tag
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r\n[:space:]' < VERSION)"
+          if [ -z "$version" ]; then
+            echo "VERSION is empty" >&2
+            exit 1
+          fi
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            tag_version="${GITHUB_REF_NAME#v}"
+            if [ "$tag_version" != "$version" ]; then
+              echo "Tag $GITHUB_REF_NAME does not match VERSION $version" >&2
+              exit 1
+            fi
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            libgtk-3-dev \
+            libwebkit2gtk-4.1-dev \
+            libsoup-3.0-dev \
+            libglib2.0-dev \
+            libx11-dev \
+            unzip \
+            gzip \
+            python3 \
+            ca-certificates \
+            curl
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: core/server/go.mod
+          cache: true
+          cache-dependency-path: |
+            gui/go.sum
+            core/server/go.sum
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: gui/frontend/package-lock.json
+
+      # The TypeScript bindings are committed, so the Wails3 CLI is not
+      # required here (its own Linux build defaults to GTK4/WebKitGTK 6.0).
+      - name: Build Linux release artifact
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: bash script/build-linux.sh
+
+      - name: Upload Linux build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: nekogo-linux-${{ steps.version.outputs.version }}
+          path: dist/NekoGo-Linux-v${{ steps.version.outputs.version }}-amd64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
   release:
-    needs: build
+    needs: [build, build-linux]
     if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
     runs-on: ubuntu-latest
     permissions:
@@ -216,11 +297,43 @@ jobs:
           # previous tag, so the release job needs the tag history.
           fetch-depth: 0
 
-      - name: Download build artifact
+      - name: Download Windows build artifact
         uses: actions/download-artifact@v8
         with:
           name: nekogo-${{ needs.build.outputs.version }}
           path: release-assets
+
+      - name: Download Linux build artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: nekogo-linux-${{ needs.build.outputs.version }}
+          path: release-assets
+
+      - name: Build combined SHA-256 checksums
+        shell: bash
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -f "release-assets/NekoGo-Linux-v${VERSION}-amd64.tar.gz"
+          test -f "release-assets/NekoGo-Portable-v${VERSION}.zip"
+          test -f "release-assets/NekoGo-Setup-v${VERSION}.exe"
+          cd release-assets
+          mapfile -t files < <(find . -maxdepth 1 -type f \
+            ! -name 'SHA256SUMS.txt' \
+            ! -name 'nekogo-update-manifest.json' \
+            ! -name 'nekogo-update-manifest.json.sig' \
+            -printf '%f\n' | LC_ALL=C sort)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "No release assets found" >&2
+            exit 1
+          fi
+          : > SHA256SUMS.txt
+          for file in "${files[@]}"; do
+            hash="$(sha256sum "$file" | awk '{print $1}')"
+            printf '%s *%s\n' "$hash" "$file" >> SHA256SUMS.txt
+          done
+          cat SHA256SUMS.txt
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v4
@@ -244,8 +357,9 @@ jobs:
 
           {
             printf '# NekoGo %s\n\n' "$VERSION"
-            printf '%s\n' '- Platform: Windows 10/11 x64'
-            printf '%s\n\n' '- These binaries are not code-signed. Windows SmartScreen may show a warning.'
+            printf '%s\n' '- Platforms: Windows 10/11 x64 and Linux x86_64'
+            printf '%s\n' '- These binaries are not code-signed. Windows SmartScreen may show a warning.'
+            printf '%s\n\n' '- The Windows update manifest and self-update remain Windows-only; Linux builds are updated by replacing the extracted archive.'
             printf '%s\n' '## Changes' ''
             if [ -n "$(printf '%s' "$notes" | tr -d '[:space:]')" ]; then
               printf '%s\n\n' "$notes"
@@ -265,6 +379,14 @@ jobs:
               fi
               printf '\n'
             fi
+            printf '%s\n' '## Linux package' ''
+            printf '%s\n' '- Asset: `NekoGo-Linux-v'"$VERSION"'-amd64.tar.gz` (portable folder, extract and run `./nekogo`).'
+            printf '%s\n' '- Runtime requirements: GTK3 and WebKitGTK 4.1 (for example `libgtk-3-0` and `libwebkit2gtk-4.1-0` on Debian/Ubuntu).'
+            printf '%s\n' '- Bundled engines: `nekogo_core`, Xray (`patterniha/Xray-core`), official sing-box, mihomo, and Aether with its `pt/` transports; see `licenses/` for upstream notices.'
+            printf '%s\n' '- Linux `nekogo_core` is built without `with_naive_outbound` (Naive outbound is omitted).'
+            printf '%s\n' '- Manual updates only: in-app Updates rows and self-update target Windows assets; Linux users download and extract the new archive manually.'
+            printf '%s\n' '- Not available on Linux: elevated helper/admin elevation and TUN helper privilege split, system proxy, autostart, Windows Firewall kill switch, DPAPI credential encryption, named-pipe control server/`nekogo-cli`, and SNI spoofing (WinDivert).'
+            printf '\n'
             printf '%s\n' '## SHA-256' '' '```text'
             cat release-assets/SHA256SUMS.txt
             printf '%s\n\n' '```'

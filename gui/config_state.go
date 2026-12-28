@@ -10,7 +10,18 @@ import (
 )
 
 const (
-	configStateVersion     = 1
+	configStateVersion = 1
+	// countryModelEgress marks a state document written after country
+	// flags for Aether / SNI-spoofing profiles stopped being derived from
+	// the dialled CDN endpoint and became measured-egress only. Older
+	// documents (countryModel absent/0) carry endpoint-derived stamps for
+	// those kinds; loadRuntimeStateLocked clears them once so the next
+	// connect probe or manual IP test writes the real exit country.
+	// Model 2 also clears the failure cooldown markers written by
+	// background probes run before startup auto-elevation was added
+	// (unelevated WinDivert probes failed instantly and should be retried
+	// right away once the app runs elevated).
+	countryModelEgress     = 2
 	defaultStateWriteDelay = 500 * time.Millisecond
 	defaultStateWriteMax   = 2 * time.Second
 	defaultStateRetryDelay = 100 * time.Millisecond
@@ -23,6 +34,7 @@ type profileRuntimeState struct {
 	CountryCode     string     `json:"countryCode,omitempty"`
 	CountryName     string     `json:"countryName,omitempty"`
 	CountryAt       *time.Time `json:"countryAt,omitempty"`
+	CountryProbeAt  *time.Time `json:"countryProbeAt,omitempty"`
 	LastConnectedAt string     `json:"lastConnectedAt,omitempty"`
 	ConnectCount    int        `json:"connectCount,omitempty"`
 }
@@ -51,6 +63,7 @@ type sniSNIRuntimeState struct {
 
 type configState struct {
 	Version           int                            `json:"version"`
+	CountryModel      int                            `json:"countryModel,omitempty"`
 	Profiles          map[string]profileRuntimeState `json:"profiles,omitempty"`
 	AetherScanResults *[]AetherScanResult            `json:"aetherScanResults,omitempty"`
 	SNIIPs            map[string]sniIPRuntimeState   `json:"sniIps,omitempty"`
@@ -79,6 +92,7 @@ func profileRuntime(p Profile) profileRuntimeState {
 		CountryCode:     p.CountryCode,
 		CountryName:     p.CountryName,
 		CountryAt:       cloneTimePtr(p.CountryAt),
+		CountryProbeAt:  cloneTimePtr(p.CountryProbeAt),
 		LastConnectedAt: p.LastConnectedAt,
 		ConnectCount:    p.ConnectCount,
 	}
@@ -90,6 +104,7 @@ func (r profileRuntimeState) apply(p *Profile) {
 	p.CountryCode = r.CountryCode
 	p.CountryName = r.CountryName
 	p.CountryAt = cloneTimePtr(r.CountryAt)
+	p.CountryProbeAt = cloneTimePtr(r.CountryProbeAt)
 	p.LastConnectedAt = r.LastConnectedAt
 	p.ConnectCount = r.ConnectCount
 }
@@ -116,6 +131,9 @@ func mergeProfileRuntime(incoming, previous Profile) Profile {
 	if next.CountryAt == nil {
 		next.CountryAt = old.CountryAt
 	}
+	if next.CountryProbeAt == nil {
+		next.CountryProbeAt = old.CountryProbeAt
+	}
 	if next.LastConnectedAt == "" {
 		next.LastConnectedAt = old.LastConnectedAt
 	}
@@ -134,6 +152,7 @@ func durableProfile(p Profile) Profile {
 	p.CountryCode = ""
 	p.CountryName = ""
 	p.CountryAt = nil
+	p.CountryProbeAt = nil
 	p.LastConnectedAt = ""
 	p.ConnectCount = 0
 	return p
@@ -224,7 +243,7 @@ func durableSettings(s Settings) Settings {
 }
 
 func runtimeStateFrom(profiles []Profile, settings Settings) configState {
-	state := configState{Version: configStateVersion}
+	state := configState{Version: configStateVersion, CountryModel: countryModelEgress}
 	for _, p := range profiles {
 		if p.ID == "" {
 			continue
@@ -309,6 +328,10 @@ func readConfigState(path string) (configState, bool, error) {
 func mergeConfigState(legacy, sidecar configState) configState {
 	merged := legacy
 	merged.Version = configStateVersion
+	// The sidecar is the runtime source of truth: an older sidecar without
+	// countryModel must not inherit the fresh marker from the legacy
+	// document, or the one-time endpoint-country cleanup would be skipped.
+	merged.CountryModel = sidecar.CountryModel
 	if sidecar.Profiles != nil {
 		if merged.Profiles == nil {
 			merged.Profiles = make(map[string]profileRuntimeState)
@@ -349,10 +372,45 @@ func (c *ConfigStore) loadRuntimeStateLocked(fc fileConfig) {
 	merged := mergeConfigState(legacy, sidecar)
 	c.statePresent = exists || legacy.hasContent()
 	c.applyRuntimeStateLocked(merged)
+	// One-time cleanup of endpoint-derived flags on Aether / SNI-spoofing
+	// profiles from before flags became measured-egress only. Those flags
+	// named the dialled Cloudflare front (typically US), not the real exit
+	// country; clearing them avoids showing a wrong flag until the next
+	// connect probe or manual IP test measures the egress. Migration to
+	// model 2 also drops stale probe-attempt markers so profiles whose
+	// throwaway spoof probe failed before startup elevation retry at once.
+	migrated := false
+	if sidecar.CountryModel < countryModelEgress {
+		for i := range c.profiles {
+			p := &c.profiles[i]
+			if !profileCountryNeedsMeasurement(p) {
+				continue
+			}
+			if p.CountryCode != "" || p.CountryName != "" || p.CountryAt != nil {
+				p.CountryCode, p.CountryName, p.CountryAt = "", "", nil
+				migrated = true
+			}
+			if p.CountryProbeAt != nil {
+				p.CountryProbeAt = nil
+				migrated = true
+			}
+		}
+	}
 	if legacy.hasContent() {
+		// Snapshot the post-migration runtime state so a failed write that
+		// is retried later cannot resurrect the cleared endpoint flags.
+		merged = c.currentRuntimeStateLocked()
 		c.stateDirty = true
 		c.stateMigrationPending = true
 		c.migrationState = merged
+		c.stateFirstDirty = time.Now()
+		if err := c.flushStateLocked(); err != nil {
+			c.retryStateWriteLocked(err)
+		}
+	} else if migrated {
+		// Persist the marker with the cleared flags so the next launch
+		// keeps a freshly measured flag instead of clearing it again.
+		c.stateDirty = true
 		c.stateFirstDirty = time.Now()
 		if err := c.flushStateLocked(); err != nil {
 			c.retryStateWriteLocked(err)

@@ -122,13 +122,10 @@ func (a *App) trimMemoryNow(scheduled bool) MemoryStats {
 	}
 	before, _ := processMemoryUsage()
 	// Release older log entries while hidden; the UI still has its own DOM
-	// copy and the cap keeps recent diagnostics available.
+	// copy and the cap keeps recent diagnostics available. Pinned
+	// connection summaries survive the trim.
 	a.logMu.Lock()
-	if len(a.logBuf) > trimmedLogBufferCap {
-		keep := make([]LogEntry, trimmedLogBufferCap)
-		copy(keep, a.logBuf[len(a.logBuf)-trimmedLogBufferCap:])
-		a.logBuf = keep
-	}
+	a.trimLogBufferLocked(trimmedLogBufferCap)
 	a.logMu.Unlock()
 	memoryTrimHook()
 	runtime.GC()

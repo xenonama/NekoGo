@@ -90,10 +90,10 @@ var torTransportNameRe = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{1,31}$`)
 // bundle's own second binary. A transport not in this table has no
 // client here, and tor.exe dials nothing for those lines.
 var torTransportBinaries = map[string]string{
-	"obfs4":     "lyrebird.exe",
-	"webtunnel": "lyrebird.exe",
-	"conjure":   "conjure-client.exe",
-	"snowflake": "snowflake-client.exe",
+	"obfs4":     platformExeName("lyrebird"),
+	"webtunnel": platformExeName("lyrebird"),
+	"conjure":   platformExeName("conjure-client"),
+	"snowflake": platformExeName("snowflake-client"),
 }
 
 // torDaemonStateDir is the persistent --DataDirectory, created before

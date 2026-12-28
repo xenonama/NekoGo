@@ -303,7 +303,7 @@ func TestCheckUpdatesOnlyChecksSelectedComponents(t *testing.T) {
 		mu.Lock()
 		paths = append(paths, r.URL.Path)
 		mu.Unlock()
-		if strings.HasSuffix(r.URL.Path, "/Country.mmdb") {
+		if strings.HasSuffix(r.URL.Path, "/GeoLite2-Country.mmdb") {
 			w.Header().Set("ETag", `"selected-only"`)
 			return
 		}
@@ -321,7 +321,7 @@ func TestCheckUpdatesOnlyChecksSelectedComponents(t *testing.T) {
 	mu.Lock()
 	gotPaths := append([]string(nil), paths...)
 	mu.Unlock()
-	if len(gotPaths) != 1 || !strings.HasSuffix(gotPaths[0], "/Country.mmdb") {
+	if len(gotPaths) != 1 || !strings.HasSuffix(gotPaths[0], "/GeoLite2-Country.mmdb") {
 		t.Fatalf("selective check contacted %v, want only the GeoIP source", gotPaths)
 	}
 	rows, err := a.ListUpdatables()
@@ -585,7 +585,7 @@ func TestUpdateComponentUnknownID(t *testing.T) {
 func fakeMMDBServer(t *testing.T, payload []byte, etag string) *httptest.Server {
 	t.Helper()
 	mux := http.NewServeMux()
-	mux.HandleFunc("/gh/Loyalsoldier/geoip@release/Country.mmdb", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/gh/P3TERX/GeoLite.mmdb@download/GeoLite2-Country.mmdb", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == "HEAD" {
 			w.Header().Set("ETag", `"`+etag+`"`)
 			return

@@ -1,36 +1,122 @@
-<!-- Quick Actions: 4 actions that all do something real. The old
-     Rule/Global tiles only flipped local state with zero backend
-     effect — replaced with Test All (real latency probes) and
-     System Proxy (real settings toggle). -->
+<!-- Quick Actions: four animated control cards for the everyday actions.
+     Each card keeps a real backend effect (selection, latency probes, TUN,
+     live OS proxy) while surfacing its state in the card itself. -->
 <template>
-  <div>
-    <div class="nb-section-head">
+  <section class="nb-qa-section">
+    <div class="nb-section-head nb-qa-head">
       <span class="nb-section-title">Quick Actions</span>
-      <span v-if="testing" class="muted">{{ testedCount }} / {{ profiles.profiles.length }} tested</span>
+      <span v-if="testing" class="nb-qa-progress" role="status">
+        <span class="nb-qa-progress-dot" aria-hidden="true" />
+        {{ testedCount }} / {{ profiles.profiles.length }} tested
+      </span>
     </div>
+
     <div class="nb-qa-grid">
-      <button class="nb-qa" @click="autoSelect">
-        <span class="ico ico-blue"><Icon name="bolt" :size="20" /></span>
-        <span class="t">Auto Select</span>
-        <span class="s">Fastest server</span>
+      <button
+        type="button"
+        class="nb-qa nb-qa--blue"
+        :class="{ 'is-done': pingState === 'ok', 'is-error': pingState === 'fail', 'is-busy': pinging }"
+        :disabled="pinging || !pingTargetProfile"
+        :aria-busy="pinging"
+        :title="pingTitle"
+        @click="pingCurrent"
+      >
+        <span class="nb-qa-glow" aria-hidden="true" />
+        <span class="nb-qa-top">
+          <span class="nb-qa-ico ico ico-blue">
+            <span class="nb-qa-halo" aria-hidden="true" />
+            <Icon
+              :name="pinging ? 'refresh' : pingState === 'ok' ? 'check' : pingState === 'fail' ? 'x' : 'bolt'"
+              :size="22"
+              :class="{ 'nb-qa-spin-ico': pinging }"
+            />
+          </span>
+          <span class="nb-qa-go" aria-hidden="true"><Icon name="chevron" :size="16" /></span>
+        </span>
+        <span class="nb-qa-copy">
+          <span class="t">{{ pinging ? 'Testing…' : 'Ping' }}</span>
+          <span class="s" :class="{ err: pingState === 'fail' }">{{ pingSub }}</span>
+        </span>
       </button>
-      <button class="nb-qa" :disabled="testing || profiles.profiles.length === 0" @click="testAll">
-        <span class="ico ico-green"><Icon name="list" :size="20" /></span>
-        <span class="t">{{ testing ? 'Testing…' : 'Test All' }}</span>
-        <span class="s">{{ testing ? 'Probing latencies' : 'Check every server' }}</span>
+
+      <button
+        type="button"
+        class="nb-qa nb-qa--green"
+        :class="{ 'is-running': testing }"
+        :disabled="testing || profiles.profiles.length === 0"
+        :aria-busy="testing"
+        @click="testAll"
+      >
+        <span class="nb-qa-glow" aria-hidden="true" />
+        <span class="nb-qa-top">
+          <span class="nb-qa-ico ico ico-green">
+            <span class="nb-qa-halo" aria-hidden="true" />
+            <Icon
+              :name="testing ? 'refresh' : 'list'"
+              :size="22"
+              :class="{ 'nb-qa-spin-ico': testing }"
+            />
+          </span>
+          <span class="nb-qa-go" aria-hidden="true"><Icon name="chevron" :size="16" /></span>
+        </span>
+        <span class="nb-qa-copy">
+          <span class="t">{{ testing ? 'Testing…' : 'Test All' }}</span>
+          <span class="s">{{ testing ? 'Probing latencies' : 'Check every server' }}</span>
+        </span>
+        <span v-if="testing" class="nb-qa-meter" aria-hidden="true">
+          <span class="nb-qa-meter-fill" :style="{ width: testProgress + '%' }" />
+        </span>
       </button>
-      <button class="nb-qa" :class="{ active: tunOn }" @click="toggleTun">
-        <span class="ico ico-purple"><Icon name="shield" :size="20" /></span>
-        <span class="t">TUN Mode</span>
-        <span class="s">{{ tunOn ? 'Enabled' : 'Full tunnel' }}</span>
+
+      <button
+        type="button"
+        class="nb-qa nb-qa--purple"
+        :class="{ active: tunOn }"
+        :aria-pressed="tunOn"
+        @click="toggleTun"
+      >
+        <span class="nb-qa-glow" aria-hidden="true" />
+        <span class="nb-qa-top">
+          <span class="nb-qa-ico ico ico-purple">
+            <span class="nb-qa-halo" aria-hidden="true" />
+            <Icon name="shield" :size="22" />
+          </span>
+          <span class="nb-qa-switch" :class="{ on: tunOn }" aria-hidden="true">
+            <span class="nb-qa-knob" />
+          </span>
+        </span>
+        <span class="nb-qa-copy">
+          <span class="t">TUN Mode</span>
+          <span class="s">{{ tunOn ? 'Enabled' : 'Full tunnel' }}</span>
+        </span>
       </button>
-      <button class="nb-qa" :class="{ active: coreRunning && sysProxyOn }" :disabled="sysProxyBusy || !coreRunning" @click="toggleSysProxy">
-        <span class="ico ico-pink"><Icon name="globe" :size="20" /></span>
-        <span class="t">System Proxy</span>
-        <span class="s" :class="{ err: !!sysProxyMsg }">{{ sysProxyMsg || sysProxyLabel }}</span>
+
+      <button
+        type="button"
+        class="nb-qa nb-qa--pink"
+        :class="{ active: sysProxyOn, 'is-error': !!sysProxyMsg, 'is-busy': sysProxyBusy }"
+        :disabled="sysProxyBusy"
+        :aria-pressed="sysProxyOn"
+        :aria-busy="sysProxyBusy"
+        @click="toggleSysProxy"
+      >
+        <span class="nb-qa-glow" aria-hidden="true" />
+        <span class="nb-qa-top">
+          <span class="nb-qa-ico ico ico-pink">
+            <span class="nb-qa-halo" aria-hidden="true" />
+            <Icon name="globe" :size="22" />
+          </span>
+          <span class="nb-qa-switch" :class="{ on: sysProxyOn }" aria-hidden="true">
+            <span class="nb-qa-knob" />
+          </span>
+        </span>
+        <span class="nb-qa-copy">
+          <span class="t">System Proxy</span>
+          <span class="s" :class="{ err: !!sysProxyMsg }">{{ sysProxyMsg || sysProxyLabel }}</span>
+        </span>
       </button>
     </div>
-  </div>
+  </section>
 </template>
 
 <script setup lang="ts">
@@ -51,31 +137,70 @@ const tunOn = computed(() => settings.settings.tunEnabled)
 const sysProxyLive = ref<boolean | null>(null)
 const sysProxyBusy = ref(false)
 const sysProxyMsg = ref('')
-const coreRunning = computed(() => connection.status.running)
 const sysProxyOn = computed(() => sysProxyLive.value ?? settings.settings.systemProxy)
-const sysProxyLabel = computed(() =>
-  coreRunning.value ? (sysProxyOn.value ? 'On' : 'Off') : 'Connect first',
-)
+const sysProxyLabel = computed(() => (sysProxyOn.value ? 'On' : 'Off'))
 const testing = ref(false)
 const testedCount = ref(0)
+const testProgress = computed(() => {
+  const total = profiles.profiles.length
+  if (!testing.value || total <= 0) return 0
+  return Math.min(100, Math.round((testedCount.value / total) * 100))
+})
 
-/** Pick the lowest-latency really measured server and mark it selected.
- *  Servers whose last test failed are skipped unless every measured
- *  server has an error (then latency alone decides). */
-async function autoSelect() {
-  if (profiles.profiles.length === 0) return
-  const measured = profiles.profiles.filter((p) => (profiles.latencies[p.id] ?? -1) > 0)
-  const clean = measured.filter((p) => !profiles.lastError[p.id])
-  const pool = clean.length > 0 ? clean : measured.length > 0 ? measured : profiles.profiles
-  const best = [...pool].sort(
-    (a, b) => (profiles.latencies[a.id] ?? 9999) - (profiles.latencies[b.id] ?? 9999),
-  )[0]
+// Ping tests the config whose tunnel is actually up when connected, else the
+// currently selected config. It never changes the selection.
+const pingTargetProfile = computed(() => {
+  const runningId = connection.status.running ? connection.status.profileId : ''
+  const id = runningId || settings.settings.activeProfileId || profiles.profiles[0]?.id || ''
+  return profiles.profiles.find((p) => p.id === id) ?? null
+})
+const pinging = ref(false)
+const pingState = ref<'' | 'ok' | 'fail'>('')
+const pingLatency = ref(0)
+const pingSub = computed(() => {
+  if (pinging.value) return 'Probing latency'
+  if (pingState.value === 'ok') return `${pingLatency.value} ms`
+  if (pingState.value === 'fail') return 'No response'
+  return connection.status.running && connection.status.profileId
+    ? 'Connected server'
+    : 'Selected server'
+})
+const pingTitle = computed(() => {
+  const p = pingTargetProfile.value
+  if (!p) return 'No server selected'
+  return connection.status.running && connection.status.profileId
+    ? `Ping connected server: ${p.name}`
+    : `Ping selected server: ${p.name}`
+})
+
+async function pingCurrent() {
+  const p = pingTargetProfile.value
+  if (!p || pinging.value) return
+  pinging.value = true
+  pingState.value = ''
+  pingLatency.value = 0
   try {
-    await settings.setActiveProfileId(best.id)
+    await profiles.test(p.id)
+    const latency = profiles.latencies[p.id] ?? -1
+    if (profiles.lastError[p.id] || !(latency > 0)) {
+      pingState.value = 'fail'
+    } else {
+      pingLatency.value = latency
+      pingState.value = 'ok'
+    }
   } catch {
-    /* action already reverted the optimistic set; stay put */
+    pingState.value = 'fail'
+  } finally {
+    pinging.value = false
   }
 }
+
+// A new selection / connection target invalidates the previous readout.
+watch(() => pingTargetProfile.value?.id ?? '', () => {
+  if (pinging.value) return
+  pingState.value = ''
+  pingLatency.value = 0
+})
 
 /** Probe every profile once (sequentially, failures recorded per
  *  row by the store — never aborts the batch). */
@@ -110,7 +235,7 @@ async function toggleTun() {
 }
 
 async function toggleSysProxy() {
-  if (sysProxyBusy.value || !coreRunning.value) return
+  if (sysProxyBusy.value) return
   sysProxyBusy.value = true
   sysProxyMsg.value = ''
   // Toggle FROM the displayed state (sysProxyOn = live ?? settings):
@@ -150,5 +275,7 @@ onMounted(() => {
   refreshSysProxyLive()
   connection.acquire()
 })
-onUnmounted(() => connection.release())
+onUnmounted(() => {
+  connection.release()
+})
 </script>

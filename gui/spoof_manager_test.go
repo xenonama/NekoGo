@@ -273,6 +273,29 @@ func TestSpoofManagerStartWithMockExe(t *testing.T) {
 	}
 }
 
+// TestSpoofManagerReportsResolvedEndpoint: the manager keeps the
+// resolved (IP, fake SNI) pair of the running engine so Connect can log
+// the colored "SNI spoofing connected" line, and clears it on Stop.
+func TestSpoofManagerReportsResolvedEndpoint(t *testing.T) {
+	buildSpoofMock(t)
+	m := NewSpoofManager(make(chan LogEntry, 1024))
+	if ip, sni := m.GetEndpoint(); ip != "" || sni != "" {
+		t.Fatalf("stopped manager endpoint = (%q, %q), want empty", ip, sni)
+	}
+	if err := m.Start(spoofTestProfile(), spoofTestSettings()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if ip, sni := m.GetEndpoint(); ip != "104.21.0.1" || sni != "www.example.com" {
+		t.Fatalf("running endpoint = (%q, %q), want 104.21.0.1 / www.example.com", ip, sni)
+	}
+	if err := m.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if ip, sni := m.GetEndpoint(); ip != "" || sni != "" {
+		t.Fatalf("stopped manager endpoint = (%q, %q), want empty", ip, sni)
+	}
+}
+
 func TestSpoofManagerStopCleansConfig(t *testing.T) {
 	buildSpoofMock(t)
 	m := NewSpoofManager(make(chan LogEntry, 1024))
@@ -553,6 +576,31 @@ func TestResolveSNITargetDirectHonorsPins(t *testing.T) {
 	}
 }
 
+// Regression: a generated SNI-spoof config whose source profile used the
+// 0.0.0.0:40443 chain placeholder must not dial the pinned Cloudflare IP on
+// the local listener port. 0.0.0.0 behaves like loopback: remote port 443.
+func TestResolveSNITargetUnspecifiedAddressUses443(t *testing.T) {
+	s := DefaultSettings()
+	s.SNISelectedIP = "104.16.124.96"
+	s.SNISelectedSNI = "www.canva.com"
+	p := &Profile{
+		ID: "gen", Name: "cloud (SNI Spoof)", Core: CoreSpoof, Protocol: "trojan",
+		Address: "0.0.0.0", Port: 40443, IDOrPassword: "pw",
+		ServerName: "www.creationlong.org", Host: "www.creationlong.org",
+		Network: "ws", TLS: true,
+	}
+	ip, sni, port, err := resolveSNITarget(p, s)
+	if err != nil {
+		t.Fatalf("resolveSNITarget(0.0.0.0): %v", err)
+	}
+	if ip != "104.16.124.96" || sni != "www.canva.com" || port != 443 {
+		t.Fatalf("resolveSNITarget(0.0.0.0) = %s/%s/%d, want 104.16.124.96/www.canva.com/443", ip, sni, port)
+	}
+	if got := spoofEndpointPort(p); got != 443 {
+		t.Fatalf("spoofEndpointPort(0.0.0.0) = %d, want 443", got)
+	}
+}
+
 // Regression: the old 4-prefix check rejected real Cloudflare IPs
 // (172.64.x.x, 162.158.x.x, 188.114.x.x) that v2rayN accepts.
 func TestIsCloudflareIPFullRanges(t *testing.T) {
@@ -733,22 +781,38 @@ func TestApplySNIFrontSingBox(t *testing.T) {
 }
 
 func TestApplySNIFrontXray(t *testing.T) {
-	cfg := map[string]any{
+	// Flat settings (the shape our renderer emits, required by Xray
+	// 26.12+).
+	flat := map[string]any{
 		"outbounds": []any{
 			map[string]any{
-				"tag": "proxy", "protocol": "trojan",
-				"settings": map[string]any{
-					"servers": []any{map[string]any{"address": "www.node.example", "port": 443}},
-				},
+				"tag": "proxy", "protocol": "vless",
+				"settings": map[string]any{"address": "www.node.example", "port": 443, "id": "u"},
 			},
 		},
 	}
-	applySNIFrontXray(cfg, 40643)
-	obs := cfg["outbounds"].([]any)
-	srv := obs[0].(map[string]any)["settings"].(map[string]any)["servers"].([]any)
-	first := srv[0].(map[string]any)
-	if first["address"] != "127.0.0.1" || first["port"] != 40643 {
-		t.Fatalf("xray proxy server = %v:%v, want 127.0.0.1:40643", first["address"], first["port"])
+	applySNIFrontXray(flat, 40643)
+	st := flat["outbounds"].([]any)[0].(map[string]any)["settings"].(map[string]any)
+	if st["address"] != "127.0.0.1" || st["port"] != 40643 || st["id"] != "u" {
+		t.Fatalf("flat xray proxy settings = %v, want 127.0.0.1:40643", st)
+	}
+	// Legacy nested raw outbound shapes keep being rewritten too.
+	for _, key := range []string{"servers", "vnext"} {
+		cfg := map[string]any{
+			"outbounds": []any{
+				map[string]any{
+					"tag": "proxy", "protocol": "trojan",
+					"settings": map[string]any{
+						key: []any{map[string]any{"address": "www.node.example", "port": 443}},
+					},
+				},
+			},
+		}
+		applySNIFrontXray(cfg, 40643)
+		first := cfg["outbounds"].([]any)[0].(map[string]any)["settings"].(map[string]any)[key].([]any)[0].(map[string]any)
+		if first["address"] != "127.0.0.1" || first["port"] != 40643 {
+			t.Fatalf("%s xray proxy server = %v:%v, want 127.0.0.1:40643", key, first["address"], first["port"])
+		}
 	}
 }
 

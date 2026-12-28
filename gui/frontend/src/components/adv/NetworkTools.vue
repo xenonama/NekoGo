@@ -29,7 +29,7 @@
         </div>
         <div class="stg-row">
           <span class="stg-chip"><Icon name="shield" :size="18" /></span>
-          <span class="stg-meta"><span class="stg-title">Country</span><span class="stg-sub">{{ ipCountry || '—' }}</span></span>
+          <span class="stg-meta"><span class="stg-title">Country</span><span class="stg-sub"><CountryFlag v-if="ipResult.cc" :code="ipResult.cc" /> {{ ipCountry || '—' }}</span></span>
         </div>
       </div>
       <div v-if="ipError" class="nb-json-error">{{ ipError }}</div>
@@ -119,11 +119,11 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue'
 import Icon from '../Icon.vue'
+import CountryFlag from '../CountryFlag.vue'
 import { backend } from '../../api'
 import { useSettingsStore } from '../../stores/settings'
 import { useConnectionStore } from '../../stores/connection'
 import { useProfilesStore } from '../../stores/profiles'
-import { flagEmoji } from '../../data/servers'
 import type { IPTestResult, SpeedTestResult, URLTestResult } from '../../types'
 
 const settings = useSettingsStore()
@@ -152,8 +152,7 @@ const netHint = computed(() =>
 
 const ipCountry = computed(() => {
   if (!ipResult.value) return ''
-  const flag = ipResult.value.cc ? flagEmoji(ipResult.value.cc) + ' ' : ''
-  return flag + (ipResult.value.country || ipResult.value.cc || '')
+  return ipResult.value.country || ipResult.value.cc || ''
 })
 
 const spServer = computed(() => {

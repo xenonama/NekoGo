@@ -416,6 +416,10 @@
             </div>
           </div>
         </details>
+        <!-- Backup & reset moved here from Advanced System Tools: export a
+             backup, restore one, or reset all data. -->
+        <h4 class="nb-adv-div">Backup &amp; reset</h4>
+        <BackupPanel />
       </template>
       <!-- Transport extras: global fragment + fingerprint overrides.
            Render-time only (stored profiles keep their own values, so
@@ -550,7 +554,7 @@
         <span class="stg-head-chip"><Icon name="wrench" :size="22" /></span>
         <span class="stg-head-text">
           <span class="stg-head-title">Tools</span>
-          <span class="stg-head-sub">WireGuard key generator, Cloudflare TLS scanner, network and system tools</span>
+          <span class="stg-head-sub">Cloudflare TLS scanner, network and system tools</span>
         </span>
       </div>
       <ToolsPanel @navigate="(v) => emit('navigate', v)" />
@@ -567,6 +571,7 @@ import { useProfilesStore } from '../stores/profiles'
 import { useConnectionStore } from '../stores/connection'
 import UpdatesPanel from './UpdatesPanel.vue'
 import ToolsPanel from './ToolsPanel.vue'
+import BackupPanel from './BackupPanel.vue'
 import PickSelect from './PickSelect.vue'
 import { backend } from '../api'
 import { parsePortInput } from '../ports'
@@ -1076,7 +1081,7 @@ const tabs: TabDef[] = [
       { key: 'auto', icon: 'power', title: 'Auto-connect', sub: 'Connect last profile on launch', kind: 'toggle', field: 'autoConnect' },
       { key: 'sysproxy', icon: 'globe', title: 'System proxy on connect', sub: 'Point the OS proxy at NekoGo in proxy mode — ignored in TUN mode (including the SNI spoof + Psiphon chain), where TUN carries all traffic', kind: 'toggle', field: 'systemProxy' },
       { key: 'spoof', icon: 'shield', title: 'SNI spoofing', sub: 'Run the spoof engine for SNI Spoofing profiles. Off = dial their own address with the normal transport (e.g. your own 127.0.0.1 tunnel).', kind: 'toggle', field: 'spoofEnabled' },
-      { key: 'sniautoscan', icon: 'search', title: 'Auto-scan SNI on connect / failed ping', sub: 'Ping the checked IPs / SNIs (whichever are configured) before a spoof connect; if a ping fails (or a Ping & use fails), scan the checked IP x decoy-SNI matrix and pin the fastest passing pair. Lists are never modified when nothing passes.', kind: 'toggle', field: 'sniAutoScanOnConnect' },
+      { key: 'sniautoscan', icon: 'search', title: 'Auto-scan SNI on connect / failed ping', sub: 'Ping the checked IPs / SNIs (whichever are configured) before a spoof connect; if a ping fails (or a Ping & use fails), scan the checked IP x decoy-SNI matrix and pin the fastest passing pair. When both lists are empty, scan the complete pre-built list and add passing entries marked with a yellow star. Configured lists never change when nothing passes.', kind: 'toggle', field: 'sniAutoScanOnConnect' },
       { key: 'spoofxray', icon: 'layers', title: 'Xray for SNI spoofing', sub: 'Run SNI spoofing connects on the Xray transport instead of the NekoGo Core (applies on reconnect). The SNI spoof + Psiphon chain stays on sing-box: its TUN inbound exists there only.', kind: 'toggle', field: 'spoofXray' },
       { key: 'testurl', icon: 'bolt', title: 'Test URL', sub: 'Latency probe target (empty = default)', kind: 'text', field: 'testUrl' },
     ],
@@ -1106,13 +1111,13 @@ const tabs: TabDef[] = [
     key: 'geoip', label: 'GeoIP', icon: 'globe',
     head: 'GeoIP', headSub: 'Country flags from GeoLite2-Country',
     rows: [
-      { key: 'autodetect', icon: 'bolt', title: 'Auto-detect country on import/save', sub: 'Look up flags in the background', kind: 'toggle', field: 'geoIPAutoDetect' },
+      { key: 'autodetect', icon: 'bolt', title: 'Auto-detect country on import/save', sub: 'Check IP and set country when a config is added', kind: 'toggle', field: 'geoIPAutoDetect' },
       { key: 'dbpath', icon: 'folder', title: 'Database path', sub: 'Empty = auto (bin\\GeoLite2-Country.mmdb next to the engines, or gui/assets/ in dev)', kind: 'text', field: 'geoIPDBPath' },
     ],
   },
   {
     key: 'tools', label: 'Tools', icon: 'wrench',
-    head: 'Tools', headSub: 'WireGuard key generator, Cloudflare TLS scanner, network and system tools',
+    head: 'Tools', headSub: 'Cloudflare TLS scanner, network and system tools',
     rows: [],
   },
   {

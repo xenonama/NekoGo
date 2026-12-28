@@ -1185,6 +1185,13 @@ export class LogEntry {
     "message": string;
     "time": string;
 
+    /**
+     * Pinned marks connection summaries (Aether connect / SNI spoofing
+     * connected) that stay visible regardless of the Console line limit,
+     * buffer trims and Clear watermarks.
+     */
+    "pinned"?: boolean;
+
     /** Creates a new LogEntry instance. */
     constructor($$source: Partial<LogEntry> = {}) {
         if (!("id" in $$source)) {
@@ -1443,6 +1450,14 @@ export class Profile {
     "finalMask"?: string;
 
     /**
+     * Xray streamSettings.sockopt.dialMode carried by PattN links
+     * (`dialMode=`, PattN by Patterniha). Rendered verbatim by the Xray
+     * builder; Decoy222 requires patterniha/Xray-core. Empty when the
+     * link carried none.
+     */
+    "dialMode"?: string;
+
+    /**
      * Mux (connection multiplexing): disabled when false. sing-box
      * renders a multiplex block, xray a mux block (concurrency).
      */
@@ -1476,7 +1491,7 @@ export class Profile {
      * WireGuard (Protocol == "wireguard") typed settings. The endpoint
      * stays Server Address/Port above so endpoint pickers, latency tests
      * and share-link import keep working unchanged. Empty/zero values use
-     * the WireGuard generator defaults (172.16.0.2/32, MTU 1420,
+     * the native WireGuard defaults (172.16.0.2/32, MTU 1420,
      * keepalive 25); reserved is optional (WARP "0,0,0").
      */
     "wireGuardPrivateKey"?: string;
@@ -1523,6 +1538,13 @@ export class Profile {
      * Pointer for the same BUG-017 omitempty reason as LastTestedAt.
      */
     "countryAt"?: string | null;
+
+    /**
+     * Last measured-egress country probe attempt for profiles whose flag
+     * cannot be derived from the dialled endpoint (Aether, SNI-spoofing).
+     * Runtime state only (state.json); throttles background retries.
+     */
+    "countryProbeAt"?: string | null;
 
     /**
      * Subscription group name (empty for manual profiles).
@@ -1577,10 +1599,10 @@ export class Profile {
      * Creates a new Profile instance from a string or object.
      */
     static createFrom($$source: any = {}): Profile {
-        const $$createField42_0 = $$createType21;
+        const $$createField43_0 = $$createType21;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("aether" in $$parsedSource) {
-            $$parsedSource["aether"] = $$createField42_0($$parsedSource["aether"]);
+            $$parsedSource["aether"] = $$createField43_0($$parsedSource["aether"]);
         }
         return new Profile($$parsedSource as Partial<Profile>);
     }
@@ -1823,6 +1845,13 @@ export class SNIIP {
     "lastErrorKind"?: string;
     "selected"?: boolean | null;
 
+    /**
+     * AutoAdded marks an entry appended by the both-lists-empty
+     * pre-built list auto-scan. The SNI tab renders a separate yellow
+     * star beside the name; curated/manual entries leave it false.
+     */
+    "autoAdded"?: boolean;
+
     /** Creates a new SNIIP instance. */
     constructor($$source: Partial<SNIIP> = {}) {
         if (!("ip" in $$source)) {
@@ -1900,6 +1929,12 @@ export class SNISNI {
     "lastAlpn"?: string;
     "lastErrorKind"?: string;
     "selected"?: boolean | null;
+
+    /**
+     * AutoAdded marks an entry appended by the both-lists-empty
+     * pre-built list auto-scan (see SNIIP.AutoAdded).
+     */
+    "autoAdded"?: boolean;
 
     /** Creates a new SNISNI instance. */
     constructor($$source: Partial<SNISNI> = {}) {
@@ -2347,13 +2382,23 @@ export class Settings {
      * selected/fallback SNI, checked SNIs against the selected/fallback IP,
      * or both when both lists have checked entries. Only when that check
      * fails does it scan the checked IP and decoy-SNI matrix and pin the
-     * fastest passing pair as the primary endpoint/SNI. A failed manual
+     * fastest passing pair as the primary endpoint/SNI. When both lists are
+     * empty and Auto-Scan is on, it instead scans NekoGo's complete
+     * pre-built IP/SNI list once and appends every passing entry marked
+     * AutoAdded (a yellow star beside the name). A failed manual
      * "Ping & use" row runs the same checked-matrix scan. Opt-in and
-     * default off: B7 was an auto-scan the user could not disable. It
-     * never adds or removes list entries, and when no pair passes the
-     * existing selection stays in force.
+     * default off: B7 was an auto-scan the user could not disable. For
+     * configured lists it never adds or removes entries, and when no pair
+     * passes the existing selection stays in force.
      */
     "sniAutoScanOnConnect"?: boolean;
+
+    /**
+     * SNIAutoScanStrategy selects how the auto scanner chooses the pair it
+     * pins: "all" (or empty) probes every candidate and pins the fastest
+     * passing pair; "first" stops as soon as the first pair passes.
+     */
+    "sniAutoScanStrategy"?: string;
 
     /**
      * SNI auto-scan scheduler toggles, the Aether scan scheduler's SNI
@@ -2478,8 +2523,10 @@ export class Settings {
     /**
      * SNIIPs/SNISNIs are the user-curated Cloudflare IP and decoy-SNI
      * lists shown in the SNI Spoofing tab. Scanner results persist
-     * here (LastOK/LastMs/LastAt/LastTLS); the scanner never adds or
-     * removes entries. Selected (nil = active) marks the entries the
+     * here (LastOK/LastMs/LastAt/LastTLS). For configured lists the
+     * scanner never adds or removes entries; only the both-lists-empty
+     * pre-built list auto-scan appends passing entries (AutoAdded, shown
+     * with a yellow star). Selected (nil = active) marks the entries the
      * engine may use; unchecked entries stay in the list but are not
      * handed to the spoof pools.
      */
@@ -2488,9 +2535,9 @@ export class Settings {
 
     /**
      * CloudflareScanResults is the shared ranked output of the
-     * Cloudflare TLS scanner. It is consumed by the Tools tab, the
-     * WireGuard generator, SNI spoofing and profile endpoints, survives
-     * restarts, and is rank-ordered by latency. Scanner APIs update it
+     * Cloudflare TLS scanner. It is consumed by the Tools tab, SNI
+     * spoofing and profile endpoints, survives restarts, and is
+     * rank-ordered by latency. Scanner APIs update it
      * atomically; SaveSettings carries the live list over.
      */
     "cloudflareScanResults"?: CloudflareScanResult[];
@@ -2636,15 +2683,15 @@ export class Settings {
         const $$createField58_0 = $$createType26;
         const $$createField60_0 = $$createType0;
         const $$createField61_0 = $$createType0;
-        const $$createField71_0 = $$createType28;
-        const $$createField83_0 = $$createType29;
-        const $$createField87_0 = $$createType31;
-        const $$createField88_0 = $$createType33;
-        const $$createField89_0 = $$createType35;
-        const $$createField90_0 = $$createType37;
-        const $$createField95_0 = $$createType39;
-        const $$createField96_0 = $$createType40;
-        const $$createField97_0 = $$createType0;
+        const $$createField72_0 = $$createType28;
+        const $$createField84_0 = $$createType29;
+        const $$createField88_0 = $$createType31;
+        const $$createField89_0 = $$createType33;
+        const $$createField90_0 = $$createType35;
+        const $$createField91_0 = $$createType37;
+        const $$createField96_0 = $$createType39;
+        const $$createField97_0 = $$createType40;
+        const $$createField98_0 = $$createType0;
         let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
         if ("tunRouteExclude" in $$parsedSource) {
             $$parsedSource["tunRouteExclude"] = $$createField22_0($$parsedSource["tunRouteExclude"]);
@@ -2662,31 +2709,31 @@ export class Settings {
             $$parsedSource["proxyGroups"] = $$createField61_0($$parsedSource["proxyGroups"]);
         }
         if ("sniAutoScanHistory" in $$parsedSource) {
-            $$parsedSource["sniAutoScanHistory"] = $$createField71_0($$parsedSource["sniAutoScanHistory"]);
+            $$parsedSource["sniAutoScanHistory"] = $$createField72_0($$parsedSource["sniAutoScanHistory"]);
         }
         if ("sniConfig" in $$parsedSource) {
-            $$parsedSource["sniConfig"] = $$createField83_0($$parsedSource["sniConfig"]);
+            $$parsedSource["sniConfig"] = $$createField84_0($$parsedSource["sniConfig"]);
         }
         if ("sniIps" in $$parsedSource) {
-            $$parsedSource["sniIps"] = $$createField87_0($$parsedSource["sniIps"]);
+            $$parsedSource["sniIps"] = $$createField88_0($$parsedSource["sniIps"]);
         }
         if ("sniSnis" in $$parsedSource) {
-            $$parsedSource["sniSnis"] = $$createField88_0($$parsedSource["sniSnis"]);
+            $$parsedSource["sniSnis"] = $$createField89_0($$parsedSource["sniSnis"]);
         }
         if ("cloudflareScanResults" in $$parsedSource) {
-            $$parsedSource["cloudflareScanResults"] = $$createField89_0($$parsedSource["cloudflareScanResults"]);
+            $$parsedSource["cloudflareScanResults"] = $$createField90_0($$parsedSource["cloudflareScanResults"]);
         }
         if ("aetherScanResults" in $$parsedSource) {
-            $$parsedSource["aetherScanResults"] = $$createField90_0($$parsedSource["aetherScanResults"]);
+            $$parsedSource["aetherScanResults"] = $$createField91_0($$parsedSource["aetherScanResults"]);
         }
         if ("aetherScanHistory" in $$parsedSource) {
-            $$parsedSource["aetherScanHistory"] = $$createField95_0($$parsedSource["aetherScanHistory"]);
+            $$parsedSource["aetherScanHistory"] = $$createField96_0($$parsedSource["aetherScanHistory"]);
         }
         if ("aetherKeys" in $$parsedSource) {
-            $$parsedSource["aetherKeys"] = $$createField96_0($$parsedSource["aetherKeys"]);
+            $$parsedSource["aetherKeys"] = $$createField97_0($$parsedSource["aetherKeys"]);
         }
         if ("torBridgeSources" in $$parsedSource) {
-            $$parsedSource["torBridgeSources"] = $$createField97_0($$parsedSource["torBridgeSources"]);
+            $$parsedSource["torBridgeSources"] = $$createField98_0($$parsedSource["torBridgeSources"]);
         }
         return new Settings($$parsedSource as Partial<Settings>);
     }
@@ -3320,35 +3367,6 @@ export class UpdatableComponent {
 }
 
 /**
- * WgKeyPair is a generated WireGuard keypair (Advanced Phase D).
- * PrivateKey is secret material: the UI warns against sharing it.
- */
-export class WgKeyPair {
-    "privateKey": string;
-    "publicKey": string;
-
-    /** Creates a new WgKeyPair instance. */
-    constructor($$source: Partial<WgKeyPair> = {}) {
-        if (!("privateKey" in $$source)) {
-            this["privateKey"] = "";
-        }
-        if (!("publicKey" in $$source)) {
-            this["publicKey"] = "";
-        }
-
-        Object.assign(this, $$source);
-    }
-
-    /**
-     * Creates a new WgKeyPair instance from a string or object.
-     */
-    static createFrom($$source: any = {}): WgKeyPair {
-        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
-        return new WgKeyPair($$parsedSource as Partial<WgKeyPair>);
-    }
-}
-
-/**
  * aetherKeysSettings are the WARP keys card's own settings. No profile's
  * settings reach them and they reach no profile (PattN AetherKeysSettings).
  */
@@ -3404,8 +3422,9 @@ export class aetherKeysSettings {
 /**
  * aetherSettings is the NekoGo-side Aether profile config: every field a
  * PattNG ProfileItem stores for an Aether profile, minus the ones with
- * no NekoGo equivalent (PattNG's Xray-only finalMask/dialMode, chain
- * exit-nodes and the dead aetherListenPort) which are dropped on import.
+ * no NekoGo equivalent (PattNG's Xray-only finalMask, chain exit-nodes
+ * and the dead aetherListenPort) which are dropped on import. dialMode
+ * is kept on Profile.DialMode so the link round-trips.
  */
 export class aetherSettings {
     /**

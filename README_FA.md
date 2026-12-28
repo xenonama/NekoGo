@@ -2,7 +2,7 @@
 
 یک فورک از NekoBox با یک رابط کاربری کاملاً جدید (Go + Wails3 + Vue 3).
 
-نسخه‌ی فعلی: **1.0.0-beta.17** (به [تغییرات](#changelog) مراجعه کنید).
+نسخه‌ی فعلی: **1.0.0-beta.18** (به [تغییرات](#changelog) مراجعه کنید).
 
 > [!WARNING]
 > **اعتبارنامه‌ها در تاریخچه‌ی Git افشا شده‌اند — آن‌ها را rotate کنید.** کامیت‌های اولیه‌ی
@@ -29,14 +29,16 @@
 | --- | --- | --- |
 | sing-box (فورک) | `nekogo_core.exe` | پیش‌فرض و جایگزین سازگاری. سرور NekoBox Thrift RPC را حمل می‌کند. |
 | sing-box (بالادست) | `sing-box.exe` | گزینه‌ی ترجیحی sing-box. نمی‌تواند پروفایل‌های Mieru، Juicity یا TrustTunnel را اجرا کند. |
-| Xray | `xray.exe` | گزینه‌ی موتور ترجیحی با آمار gRPC؛ همچنین REALITY/flow را تحت هسته‌ی spoof حمل می‌کند. |
+| Xray | `xray.exe` | گزینه‌ی موتور ترجیحی با آمار gRPC؛ همچنین REALITY/flow را تحت هسته‌ی spoof حمل می‌کند. از [patterniha/Xray-core](https://github.com/patterniha/Xray-core) (شاخه‌ی `decoy222`) ساخته می‌شود تا `dialMode`/Decoy222 پترن‌های PattN، finalmask و شکل‌دهی F&F روی ویندوز ۱۰ و ۱۱ کار کنند. |
 | Clash Meta | `mihomo.exe` | گزینه‌ی موتور ترجیحی. پروفایل را به‌صورت یک گروه select تک‌عضوی رندر می‌کند. |
 | Aether | `aether.exe` | اختیاری. ترانسپورت‌های خانواده‌ی MASQUE، به‌علاوه Psiphon. |
 | SNI spoof | `sni-spoof.exe` | موتور Rust decoy-ClientHello که از طریق WinDivert هدایت می‌شود. |
 
 یک `xray.exe`، `sing-box.exe`، `mihomo.exe` یا `aether.exe` گمشده
-توسط `build.bat` از انتشار رسمی آن دانلود می‌شود (در جایی که
-انتشار یک digest منتشر می‌کند، با بررسی SHA256).
+توسط `build.bat` از مخزنی که آن را منتشر می‌کند دانلود می‌شود: `xray.exe` از
+patterniha/Xray-core (فورک PattN که `dialMode` و Decoy222 را پیاده‌سازی می‌کند)
+و بقیه از انتشارهای بالادست خودشان (در جایی که انتشار یک digest منتشر می‌کند،
+با بررسی SHA256).
 
 ## پروتکل‌ها
 
@@ -115,6 +117,14 @@ BUILD OK چاپ می‌کرد و موتور SNI بدون درایورش ارسا
 
 ### منتشرنشده
 
+- پروفایل‌های `dialMode`/Decoy222 پترن‌های PattN روی Xray و در ویندوز ۱۰
+  به‌اندازه‌ی ویندوز ۱۱ کار می‌کنند: فورک patterniha/Xray-core در حالت دسترسی
+  مدیر از WinDivert و در غیر آن از مسیر داخلی TransmitFile استفاده می‌کند. لینک‌های
+  Decoy222 و IPv6 oob به‌جای sing-box به‌عنوان پروفایل Xray وارد می‌شوند،
+  به‌روزرسانی اشتراک فیلدهای `dialMode`/finalmask را در همان پروفایل پر می‌کند
+  و ردیف‌های قدیمی Decoy222/IPv6 oob مانده روی sing-box هنگام بارگذاری منتقل
+  می‌شوند. NekoGo Core هنوز Decoy222 را پیاده‌سازی نکرده، بنابراین این پروفایل‌ها
+  تا زمان افزودن آن روی Xray اجرا می‌شوند.
 - هشدار امنیتی و [SECURITY.md](SECURITY.md): اعتبارنامه‌های
   `sni spoofing/spoof_config.txt` همچنان در تاریخچه‌ی عمومی Git در کامیت‌های
   `212aa6bc` و `4dbecb4b` باقی‌اند؛ هر چیزی را که در آن بوده rotate کنید.
@@ -1195,10 +1205,15 @@ BUILD OK چاپ می‌کرد و موتور SNI بدون درایورش ارسا
   کارت کلیدهای WARP، اسکن endpoint و گزینه‌های TUN بر اساس طراحی PattN ساخته شده‌اند.
 - **[SNI-Spoofing](https://github.com/patterniha/SNI-Spoofing)**:
   ایده‌ی اصلی موتور SNI-spoofing، که NekoGo آن را به Rust بازنویسی کرد.
+- **[patterniha/Xray-core](https://github.com/patterniha/Xray-core)** (شاخه‌ی
+  `decoy222`): فورک Xray که `streamSettings.sockopt.dialMode`، Decoy222 و
+  finalmask را دارد. پیش‌تنظیم‌ها و اعتبارسنجی `dialMode` در NekoGo از دستور
+  PattN/patterniha پیروی می‌کند؛ خود Decoy222 کار Patterniha است.
 
 ### موتورها
 - [SagerNet/sing-box](https://github.com/SagerNet/sing-box)
 - [XTLS/Xray-core](https://github.com/XTLS/Xray-core)
+- [patterniha/Xray-core](https://github.com/patterniha/Xray-core)
 - [CluvexStudio/Aether](https://github.com/CluvexStudio/Aether)
 - [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)
 

@@ -141,7 +141,7 @@
           >
             <input type="checkbox" class="nb-px-check" :checked="r.selected" :aria-label="`Select ${r.name}`" @click.stop @change="toggleSelect(r.id)" />
             <span class="nb-px-remarks">
-              <span class="nb-px-flag">{{ r.flag }}</span>
+              <CountryFlag :code="r.countryCode" class="nb-px-flag" />
               <span class="nb-px-name" :title="r.lastTitle">{{ r.name }}</span>
               <span v-if="r.showGroup" class="nb-px-sub" :title="`Group: ${r.group}`">{{ r.group }}</span>
               <span v-if="r.active" class="nb-active-pill" title="Connected">active</span>
@@ -190,8 +190,8 @@
                   <button class="nb-mi" :disabled="detecting.has(r.id)" @click="menuAct(r.id, () => redetectCountry(r.id))">
                     <Icon name="refresh" :size="15" /><span>Re-detect country</span>
                   </button>
-                  <button class="nb-mi" @click="menuAct(r.id, () => copyShareLink(r.id))">
-                    <Icon name="copy" :size="15" /><span>{{ copiedLinkFor === r.id ? 'Copied!' : 'Copy share link' }}</span>
+                  <button class="nb-mi" @click="menuAct(r.id, () => openShareQR(r.id, r.profile.name))">
+                    <Icon name="qr" :size="15" /><span>Share</span>
                   </button>
                   <button class="nb-mi" @click="menuAct(r.id, () => openGroupDialog(r.profile))">
                     <Icon name="folder" :size="15" /><span>Move to group…</span>
@@ -315,12 +315,14 @@
         </div>
       </div>
     </Teleport>
+    <ShareQR :show="shareQR.open" :link="shareQR.link" :name="shareQR.name" @close="closeShareQR" />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import Icon from './Icon.vue'
+import ShareQR from './ShareQR.vue'
 import PickSelect, { type PickOption } from './PickSelect.vue'
 import { useProfilesStore } from '../stores/profiles'
 import { useConnectionStore } from '../stores/connection'
@@ -329,8 +331,8 @@ import { useSubscriptionsStore } from '../stores/subscriptions'
 import { useConfirmStore } from '../stores/confirm'
 import { reloadProfilesAndSubs } from '../stores/sync'
 import { backend } from '../api'
-import { copyText } from '../clipboard'
-import { flagEmoji, isStale, latencyClass } from '../data/servers'
+import { isStale, latencyClass } from '../data/servers'
+import CountryFlag from './CountryFlag.vue'
 import { aetherProtocolLabel, profileEndpointLabel } from '../aether'
 import type { Profile } from '../types'
 
@@ -589,7 +591,7 @@ interface PxRow {
   latTitle: string
   failTitle: string
   ariaLabel: string
-  flag: string
+  countryCode: string
   name: string
   lastTitle: string
   group: string
@@ -613,7 +615,7 @@ function makeRow(p: Profile, isSingleInGroup: boolean): PxRow {
   const net = p.network ? (p.tls ? `${p.network} · tls` : p.network) : 'tcp'
   const latClass = stale ? 'lat-stale' : latencyClass(lat)
   const latTitle = stale ? 'Measured over 1 hour ago' : 'Measured latency'
-  const flag = flagEmoji(p.countryCode ?? '')
+  const countryCode = p.countryCode ?? ''
   const lastTitle = `Last connected: ${relTime(p.lastConnectedAt)}`
   const ariaLabel = `${p.name}, ${addr}`
   const failTitle = failed && profiles.lastErrorAt[p.id]
@@ -640,7 +642,7 @@ function makeRow(p: Profile, isSingleInGroup: boolean): PxRow {
     latTitle,
     failTitle,
     ariaLabel,
-    flag,
+    countryCode,
     name: p.name,
     lastTitle,
     group: p.group ?? '',
@@ -1344,26 +1346,28 @@ async function testOne(id: string) {
   }
 }
 
-// Throne parity: copy one profile's share link (Throne's "Copy
-// links"). Raw-JSON or exotic protocols report why, not a lossy
-// link. Feedback is the row label itself (2s "Copied!").
-const copiedLinkFor = ref('')
-let copiedLinkTimer = 0
-async function copyShareLink(id: string) {
+// Sharing: one "Share" entry opens the QR dialog, which shows the code
+// and the generated link together and copies that same link, so what the
+// phone scans and what the clipboard receives are always the same string.
+// Link build errors surface in the page message instead of opening an
+// empty code.
+const shareQR = reactive({ open: false, link: '', name: '' })
+async function openShareQR(id: string, name: string) {
   try {
     const link = await backend.buildShareLink(id)
-    if (!(await copyText(link))) {
-      msg.value = 'Copy failed — clipboard unavailable.'
+    if (!link) {
+      msg.value = 'No share link available for this config.'
       return
     }
-    copiedLinkFor.value = id
-    window.clearTimeout(copiedLinkTimer)
-    copiedLinkTimer = window.setTimeout(() => {
-      if (copiedLinkFor.value === id) copiedLinkFor.value = ''
-    }, 2000)
+    shareQR.link = link
+    shareQR.name = name || ''
+    shareQR.open = true
   } catch (e) {
     msg.value = String(e)
   }
+}
+function closeShareQR() {
+  shareQR.open = false
 }
 
 // BUG-013: single-profile country re-detect wired to the
@@ -1407,7 +1411,7 @@ async function removeOne(id: string) {
 // The global edit menu yields data-rowmenu zones to these handlers.
 interface RowCtxItem {
   label: string
-  icon?: 'refresh' | 'copy' | 'power' | 'trash' | 'folder'
+  icon?: 'refresh' | 'copy' | 'qr' | 'power' | 'trash' | 'folder'
   run: () => void | Promise<void>
 }
 const rowCtx = reactive({ visible: false, x: 0, y: 0, items: [] as RowCtxItem[] })
@@ -1430,7 +1434,7 @@ function openProxyCtx(p: Profile, e: MouseEvent): void {
     { label: 'Connect', icon: 'power', run: () => connect(p.id) },
     { label: 'Move to group…', icon: 'folder', run: () => openGroupDialog(p) },
     { label: 'Re-detect country', icon: 'refresh', run: () => redetectCountry(p.id) },
-    { label: 'Copy share link', icon: 'copy', run: () => copyShareLink(p.id) },
+    { label: 'Share', icon: 'qr', run: () => openShareQR(p.id, p.name) },
   ])
 }
 async function runCtxItem(it: RowCtxItem): Promise<void> {

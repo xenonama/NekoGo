@@ -38,9 +38,19 @@
       </template>
       <template v-if="wireGuardMode">
         <label>WireGuard Private Key</label>
-        <input v-model="model.wireGuardPrivateKey" class="nb-mono" data-no-i18n placeholder="base64 private key" />
+        <div class="nb-wg-inline">
+          <input v-model="model.wireGuardPrivateKey" class="nb-mono" data-no-i18n placeholder="base64 private key" />
+          <button class="nb-act nb-act--sm nb-act--ghost" title="Paste private key" @click="pasteWgKey('private')">
+            <Icon name="clipboard" :size="13" />Paste
+          </button>
+        </div>
         <label>Server Public Key</label>
-        <input v-model="model.wireGuardPeerPublicKey" class="nb-mono" data-no-i18n placeholder="base64 peer public key" />
+        <div class="nb-wg-inline">
+          <input v-model="model.wireGuardPeerPublicKey" class="nb-mono" data-no-i18n placeholder="base64 peer public key" />
+          <button class="nb-act nb-act--sm nb-act--ghost" title="Paste server public key" @click="pasteWgKey('peer')">
+            <Icon name="clipboard" :size="13" />Paste
+          </button>
+        </div>
         <label>WireGuard Address</label>
         <input v-model="model.wireGuardAddress" class="nb-mono" data-no-i18n placeholder="172.16.0.2/32" />
         <label>WireGuard MTU</label>
@@ -73,6 +83,24 @@
       <label>Flow</label><input v-model="model.flow" placeholder="xtls-rprx-vision" />
       <label>Path / Service</label><input v-model="model.path" />
       <label>Host</label><input v-model="model.host" />
+      <label>Dial mode</label>
+      <input
+        v-model="model.dialMode"
+        class="nb-mono"
+        list="dial-mode-presets"
+        placeholder="oob.0 / ttl.10 / Decoy222.auto.chatgpt.com"
+        aria-label="Dial mode"
+      />
+      <datalist id="dial-mode-presets">
+        <option value="oob.0" />
+        <option value="oob.0,0" />
+        <option value="ttl.10" />
+        <option value="Decoy222.auto.chatgpt.com" />
+      </datalist>
+      <p class="muted" style="grid-column: 1 / -1">
+        Xray streamSettings.sockopt.dialMode (oob/ttl/Decoy222). Presets and Decoy222 come from
+        PattN by Patterniha (patterniha/PattN); Decoy222 requires patterniha/Xray-core.
+      </p>
       <label>Raw outbound JSON</label><textarea v-model="model.rawOutbound" rows="3" placeholder='{"type":"vless",...} or xray outbound' />
       <label>Test URL</label><input v-model="model.testUrl" />
     </div>
@@ -101,6 +129,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, reactive, ref, watch } from 'vue'
 import { backend } from '../api'
+import { readText } from '../clipboard'
 import { useProfilesStore } from '../stores/profiles'
 import { aetherPortUnused } from '../aether'
 import type { CloudflareScanResult, Profile, ProfileValidation } from '../types'
@@ -173,6 +202,7 @@ const fullBlank: Profile = {
   tlsFragment: '',
   tlsFragmentLen: '',
   tlsFragmentInt: 0,
+  dialMode: '',
   muxEnabled: false,
   muxProtocol: '',
   muxConcurrency: 0,
@@ -209,6 +239,17 @@ function onWgPick(r: CloudflareScanResult) {
   model.address = r.ip
   model.port = r.port
   pickerOpen.value = false
+}
+
+async function pasteWgKey(target: 'private' | 'peer') {
+  err.value = ''
+  const raw = (await readText()).trim()
+  if (!raw) {
+    err.value = 'Paste failed: clipboard is empty or unavailable.'
+    return
+  }
+  if (target === 'private') model.wireGuardPrivateKey = raw
+  else model.wireGuardPeerPublicKey = raw
 }
 
 // BUG-007: busy guard — without it a double-click fires two concurrent

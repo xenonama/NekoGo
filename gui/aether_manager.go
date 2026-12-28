@@ -10,6 +10,7 @@ package main
 // profile selects, and stops the engine with the connection.
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -27,8 +28,8 @@ import (
 
 // aetherExeName is the Aether core binary. It resolves from the
 // dedicated Settings.AetherPath override when set, and otherwise
-// sits next to nekogo.exe.
-const aetherExeName = "aether.exe"
+// sits next to nekogo (aether.exe on Windows, aether on Linux).
+var aetherExeName = platformExeName("aether")
 
 // Test hooks (nil/empty in production), the SpoofManager pattern.
 var (
@@ -74,6 +75,10 @@ type AetherManager struct {
 	profileID string
 	port      int // the port the app dials (the listener the profile selects)
 	running   bool
+	// endpoint is the canonical outer endpoint (host:port) the current
+	// profile run reported or pinned, empty for chain-only runs or when
+	// the core named no endpoint (scan-started runs).
+	endpoint string
 	// token names the current spawn (incremented per Start). StopToken
 	// uses it so a rollback racing a newer Start cannot kill the newer
 	// engine.
@@ -165,13 +170,23 @@ func (m *AetherManager) SetExitHandler(fn func(EngineExit)) {
 }
 
 func (m *AetherManager) log(level, msg string) {
+	m.logEntry(level, msg, false)
+}
+
+// logPinned sends a connection summary the Console keeps regardless of its
+// line limit, Clear or memory trims.
+func (m *AetherManager) logPinned(level, msg string) {
+	m.logEntry(level, msg, true)
+}
+
+func (m *AetherManager) logEntry(level, msg string, pinned bool) {
 	if m.logCh != nil {
 		source := m.source
 		if source == "" {
 			source = "aether"
 		}
 		select {
-		case m.logCh <- LogEntry{Level: level, Source: source, Message: msg, Time: time.Now().Format(time.RFC3339)}:
+		case m.logCh <- LogEntry{Level: level, Source: source, Message: msg, Time: time.Now().Format(time.RFC3339), Pinned: pinned}:
 		default:
 		}
 	}
@@ -203,6 +218,23 @@ func (m *AetherManager) Running() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.running
+}
+
+// EndpointHost returns the host of the outer endpoint the current profile
+// run dials, empty when no profile run is live, the live run belongs to
+// another profile, or the core named no endpoint. The connect path uses it
+// to derive the country flag from the endpoint that actually carries
+// traffic rather than the stored placeholder or old gateway.
+func (m *AetherManager) EndpointHost(profileID string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.running || m.endpoint == "" {
+		return ""
+	}
+	if profileID != "" && m.profileID != profileID {
+		return ""
+	}
+	return aetherEndpointHost(m.endpoint)
 }
 
 // resolveAetherExe locates aether.exe: the dedicated Settings.AetherPath
@@ -240,7 +272,7 @@ func (m *AetherManager) resolveAetherExe(settings Settings) (string, error) {
 	if _, err := os.Stat(candidate); err == nil {
 		return candidate, nil
 	}
-	return "", fmt.Errorf("aether.exe not found in bin\\ next to nekogo.exe (%s): set the Aether binary path under Advanced → Core runtime (or get it from %s)", candidate, "github.com/CluvexStudio/aether")
+	return "", fmt.Errorf("%s not found in bin next to nekogo (%s): set the Aether binary path under Advanced → Core runtime (or get it from %s)", aetherExeName, candidate, "github.com/CluvexStudio/aether")
 }
 
 // aetherTorTransports are the pluggable-transport binaries aether.exe
@@ -250,7 +282,7 @@ func (m *AetherManager) resolveAetherExe(settings Settings) (string, error) {
 // lyrebird's. Without it aether still starts Tor and then fails to spawn
 // a transport for each bridge, which reads as a bootstrap stall rather
 // than as a missing file.
-var aetherTorTransports = []string{"lyrebird.exe"}
+var aetherTorTransports = []string{platformExeName("lyrebird")}
 
 // aetherPtDir is where aether.exe looks for those transports: pt\ beside
 // the binary, which is the layout build.bat stages and the release zip
@@ -322,6 +354,20 @@ func (m *AetherManager) Start(profile *Profile, settings Settings) (int, error) 
 // so a connect that is aborted later can stop exactly that child
 // (StopToken) instead of whatever engine the manager holds by then.
 func (m *AetherManager) StartWithToken(profile *Profile, settings Settings) (int, uint64, error) {
+	return m.startWithTokenCtx(context.Background(), profile, settings)
+}
+
+// startContext is Start with cancellation for throwaway probe engines: a
+// live Connect or StopTest can abort a warming-up temp engine promptly.
+func (m *AetherManager) startContext(ctx context.Context, profile *Profile, settings Settings) (int, error) {
+	port, _, err := m.startWithTokenCtx(ctx, profile, settings)
+	return port, err
+}
+
+func (m *AetherManager) startWithTokenCtx(ctx context.Context, profile *Profile, settings Settings) (int, uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
 	exe, err := m.resolveAetherExe(settings)
 	if err != nil {
 		return 0, 0, err
@@ -373,7 +419,7 @@ func (m *AetherManager) StartWithToken(profile *Profile, settings Settings) (int
 	// (readiness then rides the listener probe alone).
 	level := aetherLogLevel(settings.LogLevel)
 	args = append(append([]string{}, args...), "--log-level", level)
-	listen, token, err := m.runProcess(exe, args, listen, warmup, profile.ID, "", nil)
+	listen, token, err := m.runProcessCtx(ctx, exe, args, listen, warmup, profile.ID, "", nil)
 	if errors.Is(err, errAetherForcedPeerDead) && !custom {
 		// The core announces a rescan and then re-uses the forced peer
 		// ("probe skipped"), so a dead saved endpoint repeats until the
@@ -383,7 +429,7 @@ func (m *AetherManager) StartWithToken(profile *Profile, settings Settings) (int
 		m.log("warn", fmt.Sprintf("the saved endpoint %s:%d no longer responds; scanning for a gateway afresh",
 			profile.Address, profile.Port))
 		scanArgs := append(buildAetherScanArguments(profile, port), "--log-level", level)
-		return m.runProcess(exe, scanArgs, dialPortOf(scanArgs, port), aetherEngineWarmup(scanArgs), profile.ID, "", nil)
+		return m.runProcessCtx(ctx, exe, scanArgs, dialPortOf(scanArgs, port), aetherEngineWarmup(scanArgs), profile.ID, "", nil)
 	}
 	return listen, token, err
 }
@@ -555,13 +601,21 @@ func (m *AetherManager) StartTorOnly(settings Settings, port, upstreamPort int, 
 // what "reachable" means; nil keeps the plain SOCKS-listener probe.
 // The token identifies this spawn for StopToken.
 func (m *AetherManager) runProcess(exe string, args []string, listen int, warmup time.Duration, profileID, dataDir string, ready func(int) bool) (int, uint64, error) {
+	return m.runProcessCtx(context.Background(), exe, args, listen, warmup, profileID, dataDir, ready)
+}
+
+func (m *AetherManager) runProcessCtx(ctx context.Context, exe string, args []string, listen int, warmup time.Duration, profileID, dataDir string, ready func(int) bool) (int, uint64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, 0, err
+	}
 	workDir := aetherWorkDir()
 	cmd := exec.Command(exe, args...)
 	cmd.Dir = workDir
 	cmd.Env = aetherEnv(workDir)
 	setHideWindow(cmd)
-	cmd.Stdout = m.linePipe()
-	cmd.Stderr = m.linePipe()
+	facts := &aetherConnectFacts{}
+	cmd.Stdout = m.linePipe(facts)
+	cmd.Stderr = m.linePipe(facts)
 
 	m.mu.Lock()
 	// A previous engine from an un-cleaned stop is reaped first so the
@@ -576,6 +630,7 @@ func (m *AetherManager) runProcess(exe string, args []string, listen int, warmup
 	oldDir := m.dataDir
 	done := make(chan struct{})
 	m.cmd, m.profileID, m.port, m.running = cmd, profileID, listen, true
+	m.endpoint = ""
 	m.token++
 	token := m.token
 	m.job = nil
@@ -624,7 +679,7 @@ func (m *AetherManager) runProcess(exe string, args []string, listen int, warmup
 		if err := check(listen); err != nil {
 			m.mu.Lock()
 			if m.cmd == cmd {
-				m.cmd, m.running, m.done, m.dataDir = nil, false, nil, ""
+				m.cmd, m.running, m.done, m.dataDir, m.endpoint = nil, false, nil, "", ""
 			}
 			m.mu.Unlock()
 			if dataDir != "" {
@@ -634,6 +689,17 @@ func (m *AetherManager) runProcess(exe string, args []string, listen int, warmup
 		}
 	}
 
+	if err := ctx.Err(); err != nil {
+		m.mu.Lock()
+		if m.cmd == cmd {
+			m.cmd, m.running, m.done, m.dataDir, m.endpoint = nil, false, nil, "", ""
+		}
+		m.mu.Unlock()
+		if dataDir != "" {
+			_ = os.RemoveAll(dataDir)
+		}
+		return 0, 0, err
+	}
 	job := newProcJob()
 	if err := cmd.Start(); err != nil {
 		job.close()
@@ -641,7 +707,7 @@ func (m *AetherManager) runProcess(exe string, args []string, listen int, warmup
 		// Only clear OUR spawn: a concurrent newer Start may already own
 		// the manager, and wiping its state would publish a dead engine.
 		if m.cmd == cmd {
-			m.cmd, m.running, m.done, m.dataDir = nil, false, nil, ""
+			m.cmd, m.running, m.done, m.dataDir, m.endpoint = nil, false, nil, "", ""
 		}
 		m.mu.Unlock()
 		if dataDir != "" {
@@ -682,17 +748,30 @@ func (m *AetherManager) runProcess(exe string, args []string, listen int, warmup
 	// Race the readiness probe against the child: an engine that dies
 	// during warmup is reported at once with its own last words instead
 	// of after the full timeout (PattN CouldNotStart).
-	if err := m.waitSocksOrExit(listen, warmup, exited, ready, func() bool { return m.spawnCurrent(token, cmd) }); err != nil {
+	if err := m.waitSocksOrExitCtx(ctx, listen, warmup, exited, ready, func() bool { return m.spawnCurrent(token, cmd) }); err != nil {
 		// Stop only this spawn: a newer Start may own the manager by now
 		// (its own spawn reaped ours), and a plain Stop would kill it and
 		// clear the state it published.
 		_ = m.StopToken(token)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return 0, 0, err
+		}
 		return 0, 0, wrapAetherIdentityAccessError(err, workDir)
 	}
 	if !m.spawnCurrent(token, cmd) {
 		// A Stop overtook the probe result while stopChild was already
 		// tearing the child down; never report this spawn as ready.
 		return 0, token, fmt.Errorf("%s engine start aborted (stop raced the probe)", m.engineName())
+	}
+	if profileID != "" {
+		facts.waitBind(250 * time.Millisecond)
+		snap := facts.snapshot()
+		m.mu.Lock()
+		if m.token == token && m.cmd == cmd && m.running {
+			m.endpoint = aetherRunEndpoint(args, snap)
+		}
+		m.mu.Unlock()
+		m.logPinned("info", "Aether connect: "+aetherConnectSummary(args, listen, snap))
 	}
 	m.log("info", fmt.Sprintf("%s listening on %s:%d", m.engineName(), aetherLoopback, listen))
 	return listen, token, nil
@@ -747,6 +826,10 @@ func (m *AetherManager) forcedPeer() bool { return m.forcesPeer.Load() }
 // while it lives"). The bounds are the child itself — it exits, it says
 // it cannot go on, or this spawn stops being the current run.
 func (m *AetherManager) waitSocksOrExit(port int, round time.Duration, exited <-chan error, ready func(int) bool, live func() bool) error {
+	return m.waitSocksOrExitCtx(context.Background(), port, round, exited, ready, live)
+}
+
+func (m *AetherManager) waitSocksOrExitCtx(ctx context.Context, port int, round time.Duration, exited <-chan error, ready func(int) bool, live func() bool) error {
 	if ready == nil {
 		ready = answersSocksOnce
 	}
@@ -759,9 +842,14 @@ func (m *AetherManager) waitSocksOrExit(port int, round time.Duration, exited <-
 	start := time.Now()
 	next := start.Add(round)
 	for live() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		select {
 		case err := <-exited:
 			return exitedErr(err)
+		case <-ctx.Done():
+			return ctx.Err()
 		default:
 		}
 		if g := m.giveUp.Load(); g != nil {
@@ -790,6 +878,8 @@ func (m *AetherManager) waitSocksOrExit(port int, round time.Duration, exited <-
 		select {
 		case err := <-exited:
 			return exitedErr(err)
+		case <-ctx.Done():
+			return ctx.Err()
 		case <-time.After(aetherReadyPoll):
 		}
 	}
@@ -1020,6 +1110,7 @@ func (m *AetherManager) stopChild(expected uint64) error {
 	m.running = false
 	m.port = 0
 	m.profileID = ""
+	m.endpoint = ""
 	m.cmd = nil
 	m.done = nil
 	m.job = nil
@@ -1093,11 +1184,19 @@ type aetherLogWriter struct {
 	// m, when set, records the core's give-up lines (noteStall) and its
 	// bootstrap progress (noteBootstrap) on it.
 	m *AetherManager
+	// facts, when set, collects the endpoint and effective settings the
+	// core reports for this spawn, for the connect summary.
+	facts *aetherConnectFacts
 }
 
-// linePipe builds the writer both of the child's streams go through.
-func (m *AetherManager) linePipe() *aetherLogWriter {
-	return &aetherLogWriter{ch: m.logCh, ring: &m.recent, source: m.source, m: m}
+// linePipe builds the writer both of the child's streams go through. The
+// optional [facts] belongs to one spawn and feeds the connect summary.
+func (m *AetherManager) linePipe(facts ...*aetherConnectFacts) *aetherLogWriter {
+	w := &aetherLogWriter{ch: m.logCh, ring: &m.recent, source: m.source, m: m}
+	if len(facts) > 0 {
+		w.facts = facts[0]
+	}
+	return w
 }
 
 func (w *aetherLogWriter) Write(p []byte) (int, error) {
@@ -1105,6 +1204,9 @@ func (w *aetherLogWriter) Write(p []byte) (int, error) {
 		text := strings.TrimSpace(stripANSI(line))
 		if text == "" {
 			continue
+		}
+		if w.facts != nil {
+			w.facts.observe(text)
 		}
 		if w.ring != nil {
 			w.ring.push(text)

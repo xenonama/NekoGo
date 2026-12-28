@@ -113,7 +113,7 @@ Plain text, one line per event, flushed after every line. Prefixes the host grep
 
 ## 5. Exact stats mechanism
 
-**Stdout line, no file, no RPC.** Every 5 s the CLI prints:
+**Stdout line, no file, no RPC.** Every 200 ms the CLI prints:
 
 ```
 [STATS] {"type":"stats","active":0,"total":0,"success":0,"failed":0,"uptime":5.0,"success_rate":0.0,"best_endpoint":"","best_method":"","methods":[],"up_bytes":0,"down_bytes":0}
@@ -147,7 +147,7 @@ WinDivert64.sys
 2. **`engine-ffi/Cargo.toml`: `crate-type = ["cdylib", "rlib"]`** (was `["cdylib"]`): one-line build-forced fix so the CLI can link `sni_engine::engine::EngineHandle` instead of duplicating the engine. The produced `.dll` ABI is unchanged; no engine logic touched.
 3. **`[ERROR]` instead of `[ERR ]`**: FFI log tag normalized per the STEP 2 plan so the host greps one stable error prefix.
 4. **No port-mutex in v1**: the FFI single-instance mutex (`SNI-Spoofer-Backend-<port>`) was not ported; a second instance fails on `LISTEN_PORT` bind with `[ERROR] start failed: cannot bind ...` instead. Documented limitation, avoids dragging OS-handle code into the CLI.
-5. **Nested-runtime crash fix (Option A, `cli/` only, 2026-10-15)**: `#[tokio::main]` in `cli/src/main.rs:157` nested `EngineHandle::start`'s internal build + `block_on` (`engine-ffi/src/engine.rs:120/130`) inside a second runtime → panic `Cannot start a runtime from within a runtime` right after the WinDivert setup lines. Fix: the CLI owns **no** async runtime (`grep -i tokio cli/` = zero hits). `run()` is a plain sync fn; the [STATS] ticker is a `std::thread` (5 s cadence kept via 100 ms sleep slices, so shutdown stays <100 ms late); shutdown waits on one process-wide `AtomicBool` stop flag. New dependencies: `signal-hook = "0.3"` (resolved 0.3.18, unix-only target dep: SIGINT + SIGTERM) and the already-workspace-pinned `windows` crate (windows-only target dep, `Win32_Foundation` + `Win32_System_Console`: one `SetConsoleCtrlHandler` covering Ctrl+C/Break/Close/Shutdown — console Close/Shutdown have no POSIX signal numbers, so the `windows` crate expresses them and no new Windows-only crate was added). `tokio` removed from `cli/Cargo.toml`; workspace `tokio` for other crates untouched. `engine-ffi/`, `core/`, `windivert/` untouched. **No externally visible behaviour difference**: same CLI surface, same `[INFO]/[WARN]/[ERROR]/[STATS]` lines and cadence, same exit codes; only the panic is gone.
+5. **Nested-runtime crash fix (Option A, `cli/` only, 2026-10-15)**: `#[tokio::main]` in `cli/src/main.rs:157` nested `EngineHandle::start`'s internal build + `block_on` (`engine-ffi/src/engine.rs:120/130`) inside a second runtime → panic `Cannot start a runtime from within a runtime` right after the WinDivert setup lines. Fix: the CLI owns **no** async runtime (`grep -i tokio cli/` = zero hits). `run()` is a plain sync fn; the [STATS] ticker is a `std::thread` (100 ms sleep slices keep shutdown <100 ms late; cadence is now 200 ms for live traffic); shutdown waits on one process-wide `AtomicBool` stop flag. New dependencies: `signal-hook = "0.3"` (resolved 0.3.18, unix-only target dep: SIGINT + SIGTERM) and the already-workspace-pinned `windows` crate (windows-only target dep, `Win32_Foundation` + `Win32_System_Console`: one `SetConsoleCtrlHandler` covering Ctrl+C/Break/Close/Shutdown — console Close/Shutdown have no POSIX signal numbers, so the `windows` crate expresses them and no new Windows-only crate was added). `tokio` removed from `cli/Cargo.toml`; workspace `tokio` for other crates untouched. `engine-ffi/`, `core/`, `windivert/` untouched. **No externally visible behaviour difference**: same CLI surface, same `[INFO]/[WARN]/[ERROR]/[STATS]` lines and cadence, same exit codes; only the panic is gone.
 6. **`core/` untouched; WinDivert binding untouched; no RPC; no new config keys** (signal handling: see 5 — the original `tokio(full)`-based wait was removed by the nested-runtime fix).
 7. **Known limitation (deferred P2 #3): `FAKE_DELAY` sleep runs on the single capture thread** (`engine.rs`). Default 0.001 s is harmless; an explicit multi-second value stalls all DPI processing per handshake. Left unchanged to avoid touching injection timing.
 8. **Known limitation (deferred P2 #8): SNI board tags use FNV64, not SHA-256** (`core/src/stats.rs:hash_sni`). Sufficient for scoreboard ranking; not a secret store. No `sha2` dependency added.
@@ -181,7 +181,7 @@ Bugs from STEP 1 diagnosis (user's Admin-machine log: RUNNING + 16/16 SUCCESS bu
 
 ## 12. Stdout contract (unchanged, cadence unchanged)
 
-`[INFO]` lifecycle + one line per completed connection; `[WARN]` recoverable (per-endpoint fails, relay fail verdict, relay direction errors); `[ERROR]` real failures (config, driver/bind, client drops, throttled send failures); `[STATS]` full `Snapshot` JSON every 5 s. Verified live: `T4 STATS: {"type":"stats","active":0,"total":1,"success":1,"failed":0,...,"best_endpoint":"127.0.0.1:45556","best_method":"wrong_seq","methods":[{"key":"wrong_seq","ok":1,"fail":0,"rate":1.0}],"up_bytes":256,"down_bytes":256}`.
+`[INFO]` lifecycle + one line per completed connection; `[WARN]` recoverable (per-endpoint fails, relay fail verdict, relay direction errors); `[ERROR]` real failures (config, driver/bind, client drops, throttled send failures); `[STATS]` full `Snapshot` JSON every 200 ms. Verified live: `T4 STATS: {"type":"stats","active":0,"total":1,"success":1,"failed":0,...,"best_endpoint":"127.0.0.1:45556","best_method":"wrong_seq","methods":[{"key":"wrong_seq","ok":1,"fail":0,"rate":1.0}],"up_bytes":256,"down_bytes":256}`.
 
 ## 13. Client contract
 
@@ -1092,12 +1092,14 @@ The mirror test only ever checked engine→GUI ("every engine name is savable"),
 `custom` survived it. It now checks GUI→engine too, and covers `SUPPORTED_QUIC_MODES` and
 `SUPPORTED_IP_MODES`, not just methods and fingerprints.
 
-### 26.4 Checked and rejected: the stats cadence
+### 26.4 Live-traffic stats cadence
 
-The engine emits `[STATS]` every 5 s while the tab polls every 2 s, which reads like a bug.
-It is not one: `SpoofManager.GetStats` returns a pointer to the zero `SpoofStats`, never
-null, so before the first snapshot the card shows real zeros rather than "No stats yet", and
-an immediate first snapshot would show the same zeros. Left alone.
+The engine originally emitted `[STATS]` every 5 s while the Home live-traffic readout needs
+smooth updates, which made SNI-spoof traffic jump between snapshots. It now emits every
+200 ms: the GUI's shared traffic sampler polls at 4 Hz, so each poll sees fresh cumulative
+counters while the 100 ms sleep slices keep shutdown under 100 ms late. `SpoofManager.GetStats`
+still returns a pointer to the zero `SpoofStats` (never null), so before the first snapshot
+the card shows real zeros rather than "No stats yet".
 
 ### 26.5 One test was sensitive to a forward-slash TMPDIR
 

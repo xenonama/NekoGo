@@ -9,9 +9,11 @@ package main
 // the connect-time scan runs only when Settings.SNIAutoScanOnConnect is
 // explicitly enabled (bug B7 was an undisablable auto-scan). Results
 // persist into the curated settings.SNIIPs / settings.SNISNIs entries
-// (LastOK/LastMs/LastAt/LastTLS). The scanners NEVER add or remove
-// entries (bug B6 was a scan that dropped its results on the floor; the
-// mirror bug — inventing entries — is refused here too).
+// (LastOK/LastMs/LastAt/LastTLS). The manual/checked scanners NEVER add
+// or remove entries (bug B6 was a scan that dropped its results on the
+// floor; the mirror bug — inventing entries — is refused here too). Only
+// the both-lists-empty Auto-Scan pre-built flow appends passing entries
+// marked AutoAdded (sni_autoscan_prebuilt.go).
 
 import (
 	"context"
@@ -310,8 +312,9 @@ func (a *App) ScanSNIPairs(ips []string, snis []string) ([]SNIPairResult, error)
 		keepBestSNIResult(byIP, r.IP, r)
 		keepBestSNIResult(bySNI, r.SNI, r)
 	}
-	// Persist into the curated lists. NEVER add or remove entries:
-	// only stamp the ones the user already has.
+	// Persist into the curated lists. The manual/checked scanner stamps
+	// only the existing rows; the both-lists-empty Auto-Scan pre-built
+	// flow appends passing entries (sni_autoscan_prebuilt.go).
 	now := time.Now().Format(time.RFC3339)
 	if err := a.store.UpdateSNI(func(s *Settings) {
 		for i := range s.SNIIPs {

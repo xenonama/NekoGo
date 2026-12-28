@@ -2,7 +2,7 @@
 
 A fork of NekoBox with a completely new GUI (Go + Wails3 + Vue 3).
 
-Current version: **1.0.0-beta.17**. See [CHANGELOG.md](CHANGELOG.md) for the
+Current version: **1.0.0-beta.18**. See [CHANGELOG.md](CHANGELOG.md) for the
 canonical, release-by-release notes (the section below is the long-form
 history kept from before that file existed).
 
@@ -32,14 +32,22 @@ history kept from before that file existed).
 | --- | --- | --- |
 | sing-box (fork) | `nekogo_core.exe` | Default and compatibility fallback. Carries the NekoBox Thrift RPC server. |
 | sing-box (upstream) | `sing-box.exe` | Preferred sing-box option. Cannot run Mieru, Juicity or TrustTunnel profiles. |
-| Xray | `xray.exe` | Preferred engine option with gRPC stats; also carries REALITY/flow under the spoof core. |
+| Xray | `xray.exe` | Preferred engine option with gRPC stats; also carries REALITY/flow under the spoof core. Built from [patterniha/Xray-core](https://github.com/patterniha/Xray-core) (branch `decoy222`) so PattN `dialMode`/Decoy222, finalmask and F&F shaping work on Windows 10 and 11. |
 | Clash Meta | `mihomo.exe` | Preferred engine option. Renders the profile as a single-member select group. |
 | Aether | `aether.exe` | Optional. MASQUE-family transports, plus Psiphon. |
 | SNI spoof | `sni-spoof.exe` | Rust decoy-ClientHello engine, driven over WinDivert. |
 
 A missing `xray.exe`, `sing-box.exe`, `mihomo.exe` or `aether.exe` is
-downloaded from its official release by `build.bat` (SHA256-checked where
-the release publishes a digest).
+downloaded by `build.bat` from the repo that publishes it: `xray.exe` comes
+from patterniha/Xray-core (the PattN fork that implements `dialMode` and
+Decoy222), the others from their upstream releases (SHA256-checked where the
+release publishes a digest).
+
+On Linux the same engines are shipped without the `.exe` suffix
+(`nekogo_core`, `xray`, `sing-box`, `mihomo`, `aether` and `pt/` under
+`bin/` next to `nekogo`). Xray Linux builds still come from
+[patterniha/Xray-core](https://github.com/patterniha/Xray-core); SNI spoofing
+uses WinDivert and is Windows-only.
 
 ## Protocols
 
@@ -89,6 +97,57 @@ Output: `gui/build/bin/nekogo.exe` with `nekogo_core.exe`, `xray.exe`,
 `sni-spoof.exe` and the optional engines beside it; `dist/*.zip` and
 `dist/*.exe`.
 
+### Linux
+
+The Linux x86_64 release is compiled on `ubuntu-latest` by the
+`build-linux` job in `.github/workflows/release.yml`; Windows users do not
+need to cross-compile it locally. The script can also be run on any Linux
+x86_64 host with the build dependencies installed:
+
+```bash
+bash script/build-linux.sh
+```
+
+Requirements: Go (the version in `core/server/go.mod`), Node.js 20+ and npm,
+`gcc`, `pkg-config`, `curl`, `unzip`, `tar`, `gzip`, `python3`, and the Wails3
+GTK/WebKit development libraries: on Ubuntu/Debian install
+`build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev libglib2.0-dev libx11-dev`
+(plus `unzip python3`). The optional `wails3` CLI regenerates TypeScript
+bindings when present; committed bindings are used otherwise.
+
+The script builds `nekogo_core` (with the embedded `elevated_resolvctl`
+helper, without `with_naive_outbound`), builds the frontend and Wails3 GUI
+with `-tags "gtk3,production"`, resolves and SHA-256-verifies the latest
+official Linux assets for Xray (`patterniha/Xray-core`), sing-box, mihomo and
+Aether, and writes a portable archive:
+
+```text
+dist/NekoGo-Linux-v<VERSION>-amd64.tar.gz
+  NekoGo-Linux-v<VERSION>-amd64/
+    nekogo
+    README.md, LICENSE, README-LINUX.txt
+    bin/nekogo_core, bin/xray, bin/geoip.dat, bin/geosite.dat
+    bin/sing-box (+ libcronet.so when shipped), bin/mihomo, bin/aether
+    bin/pt/lyrebird, bin/pt/psiphon-tunnel-core
+    bin/GeoLite2-Country.mmdb (when downloaded/available)
+    licenses/...
+```
+
+Linux stores its configuration in `~/.config/nekogo` and requires the GTK3
+and WebKitGTK 4.1 runtime packages (for example `libgtk-3-0` and
+`libwebkit2gtk-4.1-0` on Debian/Ubuntu, or `gtk3` and `webkit2gtk4.1` on
+Fedora/Arch). The package's `README-LINUX.txt` repeats the quick-start steps.
+
+The following Windows-only features are not available in the Linux build:
+elevated helper/admin elevation and the TUN helper/privilege split, system
+proxy control, autostart, the Windows Firewall kill switch, DPAPI credential
+encryption, the named-pipe control server/`nekogo-cli`, WinDivert SNI
+spoofing, and the Windows self-update helper/update manifest flow. The
+in-app **Updates** rows target Windows assets and do not install Linux
+packages; update Linux manually by downloading and extracting the new
+release archive. Linux `nekogo_core` omits `with_naive_outbound`, so Naive
+outbound is not included there; the other engines and protocols remain.
+
 A fresh clone has everything the build needs. The `.gitignore` inherited
 from the Qt NekoBox tree used to hide it: a blanket `*.json` swallowed
 `gui/frontend/package.json`, `package-lock.json`, `tsconfig.json` and
@@ -105,8 +164,10 @@ before `go build`, so a clone still builds in one command.
 In-app **Updates** takes each binary from the repo that publishes it: this
 fork's releases supply `nekogo_core.exe`, `xray.exe` and the GUI, while
 the upstream sing-box, mihomo, GeoIP and GeoSite rows resolve from their
-own projects. See [docs/PUBLISHING.md](docs/PUBLISHING.md) for the release
-procedure and the asset-name rules the updater matches on.
+own projects. The updater and signed self-update manifest target the
+Windows assets; Linux builds are updated manually from the release archive.
+See [docs/PUBLISHING.md](docs/PUBLISHING.md) for the release procedure and
+the asset-name rules the updater matches on.
 
 `export-source.bat` writes the publishable tree to `source\`, and its last
 step refuses to call that tree GitHub-ready while any file inside it is a
@@ -123,6 +184,13 @@ the earlier long-form history.
 
 ### Unreleased
 
+- PattN `dialMode`/Decoy222 profiles work on Xray on Windows 10 as well as
+  Windows 11: the patterniha/Xray-core fork uses WinDivert when elevated and
+  its built-in TransmitFile path otherwise. Decoy222 and IPv6 oob links import
+  as Xray profiles instead of sing-box, subscription refresh fills missing
+  `dialMode`/finalmask fields in place, and stale Decoy222/IPv6 oob rows left
+  on sing-box are migrated on load. NekoGo Core does not implement Decoy222
+  yet, so profiles carrying it are routed to Xray.
 - Security notice and [SECURITY.md](SECURITY.md): credentials from
   `sni spoofing/spoof_config.txt` remain in the public Git history at commits
   `212aa6bc` and `4dbecb4b`; rotate anything that appeared there.
@@ -1458,10 +1526,15 @@ the earlier long-form history.
 - **[SNI-Spoofing](https://github.com/patterniha/SNI-Spoofing)**:
   the original idea behind the SNI-spoofing engine, which NekoGo
   rewrote in Rust.
+- **[patterniha/Xray-core](https://github.com/patterniha/Xray-core)** (branch
+  `decoy222`): the Xray fork carrying `streamSettings.sockopt.dialMode`,
+  Decoy222 and finalmask. NekoGo's `dialMode` presets and validation mirror
+  PattN/patterniha's grammar; Decoy222 itself is Patterniha's work.
 
 ### Engines
 - [SagerNet/sing-box](https://github.com/SagerNet/sing-box)
 - [XTLS/Xray-core](https://github.com/XTLS/Xray-core)
+- [patterniha/Xray-core](https://github.com/patterniha/Xray-core)
 - [CluvexStudio/Aether](https://github.com/CluvexStudio/Aether)
 - [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo)
 
@@ -1493,6 +1566,11 @@ the earlier long-form history.
 - [gRPC](https://grpc.io/)
 - [shellescape](https://al.essio.dev/pkg/shellescape)
 - [MatsuriDayo/nekoray](https://github.com/MatsuriDayo/nekoray)
+- [HatScripts/circle-flags](https://github.com/HatScripts/circle-flags) (MIT):
+  bundled circular country flag SVGs (the Iran flag is a custom
+  Shir o Khorshid design)
+- [kazuhikoarase/qrcode-generator](https://github.com/kazuhikoarase/qrcode-generator)
+  (MIT): QR codes for sharing configs
 
 ## License
 

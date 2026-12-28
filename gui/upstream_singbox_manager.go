@@ -4,7 +4,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -731,5 +730,5 @@ func (m *UpstreamSingBoxManager) resolveUpstreamCore(settings Settings) (string,
 	if p, err := exec.LookPath("sing-box.exe"); err == nil {
 		return p, nil
 	}
-	return "", errors.New("sing-box.exe not found (place it in bin\\ next to nekogo.exe or set upstreamCorePath in settings)")
+	return "", fmt.Errorf("sing-box not found (place %s in bin next to nekogo or set upstreamCorePath in settings)", coreExeName("sing-box"))
 }

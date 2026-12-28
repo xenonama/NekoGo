@@ -71,6 +71,45 @@
     </div>
   </div>
 
+  <!-- SNI spoofing config generator: duplicate a normal eligible profile and
+       tag the copy for the SNI spoof core (core=2). The original is never
+       modified. -->
+  <div class="nb-card nb-page">
+    <h3>SNI spoofing config generator</h3>
+    <p class="muted">
+      Duplicate a normal profile as an SNI Spoofing config. The generated profile points to 127.0.0.1, and the IP and decoy SNI are chosen at connect time. The original profile stays unchanged.
+    </p>
+    <div class="toolbar">
+      <PickSelect
+        v-if="generatorOptions.length > 0"
+        v-model="generatorProfileId"
+        icon="layers"
+        title="Normal profile to duplicate"
+        aria-label="Normal profile to duplicate"
+        quiet
+        :options="generatorOptions"
+      />
+      <input
+        v-model="generatorName"
+        class="nb-input"
+        placeholder="New profile name"
+        aria-label="New profile name"
+      />
+      <button
+        class="nb-act nb-act--accent"
+        :disabled="generatorBusy || !generatorProfileId"
+        @click="generateSpoofProfile"
+      >
+        <Icon name="copy" :size="14" />{{ generatorBusy ? 'Generating…' : 'Generate SNI spoofing config' }}
+      </button>
+    </div>
+    <div v-if="generatorOptions.length === 0" class="muted" style="margin-top: 8px">
+      No normal trojan/vless TLS+ws profile to duplicate yet.
+    </div>
+    <div v-if="generatorMsg" class="muted" style="margin-top: 8px">{{ generatorMsg }}</div>
+    <div v-if="generatorErr" class="latency-bad" style="margin-top: 8px">{{ generatorErr }}</div>
+  </div>
+
   <!-- Auto-scan controls + scheduler (Aether-style): the connect-time
        check pings the checked IP/SNI entries that are configured and
        scans the checked matrix on failure; the scheduler runs the
@@ -81,9 +120,23 @@
   <div class="nb-card nb-page">
     <h3>Auto-scan scheduler</h3>
     <p class="muted">
-      Runs the checked IPs x checked decoy SNIs scan on the shared probe slot, stamps the rows,
-      and pins the fastest passing pair. The history below is persisted newest-first.
+      Runs the checked IPs x checked decoy SNIs scan on the shared probe slot, stamps the rows, and pins the fastest passing pair. When Auto-Scan is on and both lists are empty, it scans the complete pre-built list and adds passing entries marked with a yellow star. The history below is persisted newest-first.
     </p>
+
+    <!-- Strategy chooser -->
+    <div class="nb-form-group">
+      <label class="stg-label">Auto-scan strategy</label>
+      <PickSelect
+        v-model="selectedStrategy"
+        icon="bolt"
+        title="Auto-scan strategy"
+        aria-label="Auto-scan strategy"
+        quiet
+        :options="strategyOptions"
+        @update:model-value="saveStrategy"
+      />
+    </div>
+
     <div class="sni-sched">
       <label class="sni-sched-row">
         <input v-model="autoScanOn" type="checkbox" :disabled="busy" @change="saveAutoScan" />
@@ -144,46 +197,6 @@
         <span v-if="h.error" class="latency-bad">{{ h.error }}</span>
       </div>
     </template>
-  </div>
-
-  <!-- Routing dry-run: renders the exact engine config + argv without spawning. -->
-  <div class="nb-card nb-page">
-    <h3>Routing dry-run</h3>
-    <div class="toolbar">
-      <PickSelect
-        v-if="previewOptions.length > 0"
-        v-model="previewProfileId"
-        icon="layers"
-        title="Spoof profile to preview"
-        aria-label="Spoof profile to preview"
-        quiet
-        :options="previewOptions"
-      />
-      <button class="nb-act nb-act--accent" :disabled="previewLoading || !previewProfileId" @click="previewSpoof">
-        <Icon :name="previewLoading ? 'refresh' : 'info'" :size="14" />{{ previewLoading ? 'Resolving…' : 'Preview route' }}
-      </button>
-      <span v-if="previewOptions.length === 0" class="muted">No spoofable profile yet.</span>
-    </div>
-    <div v-if="previewError" class="latency-bad" style="margin-top: 10px">{{ previewError }}</div>
-    <div v-if="preview" class="sni-preview" style="margin-top: 12px">
-      <div class="sni-status-grid">
-        <div class="sni-status-k">Route</div>
-        <div class="sni-status-v mono">{{ preview.route }}</div>
-        <div class="sni-status-k">Endpoint</div>
-        <div class="sni-status-v mono">{{ preview.endpointIp }}:{{ preview.endpointPort }} ?-> decoy {{ preview.fakeSni }}</div>
-        <div class="sni-status-k">Config</div>
-        <div class="sni-status-v mono">{{ preview.configPath }} <span class="muted">(not written)</span></div>
-      </div>
-      <div class="sni-preview-block">
-        <div class="sni-preview-head"><span>Engine argv</span><button class="nb-act nb-act--sm nb-act--ghost" @click="copyPreview('argv')">{{ copiedPreview === 'argv' ? 'Copied' : 'Copy' }}</button></div>
-        <pre class="mono">{{ preview.argv.join(' ') }}</pre>
-      </div>
-      <div class="sni-preview-block">
-        <div class="sni-preview-head"><span>Engine config (sanitized)</span><button class="nb-act nb-act--sm nb-act--ghost" @click="copyPreview('config')">{{ copiedPreview === 'config' ? 'Copied' : 'Copy' }}</button></div>
-        <pre class="mono">{{ preview.configJson }}</pre>
-      </div>
-      <div v-for="w in preview.warnings ?? []" :key="w" class="muted">{{ w }}</div>
-    </div>
   </div>
 
   <!-- 2. Psiphon chain -->
@@ -404,10 +417,10 @@
     </div>
     <div v-if="filteredLogs.length === 0" class="muted">No engine logs yet.</div>
     <div v-else class="sni-log">
-      <div v-for="(l, i) in filteredLogs.slice(-200)" :key="i" class="sni-log-line">
+      <div v-for="(l, i) in shownLogs" :key="i" class="sni-log-line">
         <span class="sni-log-time">{{ fmtTime(l.time) }}</span>
         <span class="sni-chip" :class="chipClass(l.level)">{{ l.level }}</span>
-        <span class="sni-log-msg">{{ l.message }}</span>
+        <span class="sni-log-msg"><LogMessage :message="l.message" /></span>
       </div>
     </div>
   </div>
@@ -423,8 +436,9 @@ import { useSettingsStore } from '../stores/settings'
 import SniListCard from './SniListCard.vue'
 import CloudflarePicker from './CloudflarePicker.vue'
 import Icon from './Icon.vue'
+import LogMessage from './LogMessage.vue'
 import PickSelect from './PickSelect.vue'
-import type { CloudflareScanResult, LogEntry, Profile, SNIAutoScanHistoryEntry, SNIConfig, SNIIP, SNISNI, SNIScanStatus, SniListRow, SpoofPreviewResult, SpoofRanked, SpoofStats, SpoofStatus } from '../types'
+import type { CloudflareScanResult, LogEntry, Profile, SNIAutoScanHistoryEntry, SNIConfig, SNIIP, SNISNI, SNIScanStatus, SniListRow, SpoofRanked, SpoofStats, SpoofStatus } from '../types'
 
 const profiles = useProfilesStore()
 const settings = useSettingsStore()
@@ -540,6 +554,7 @@ const ipRows = computed<SniListRow[]>(() =>
     alpn: e.lastAlpn ?? '', errorKind: e.lastErrorKind ?? '',
     checked: isChecked(e),
     primary: isChecked(e) && String(e.ip ?? '').trim() === selectedIp.value,
+    autoAdded: !!e.autoAdded,
   })),
 )
 const sniRows = computed<SniListRow[]>(() =>
@@ -552,59 +567,74 @@ const sniRows = computed<SniListRow[]>(() =>
     alpn: e.lastAlpn ?? '', errorKind: e.lastErrorKind ?? '',
     checked: isChecked(e),
     primary: isChecked(e) && normSni(e.host) === selectedSni.value,
+    autoAdded: !!e.autoAdded,
   })),
 )
 
 const spoofable = computed(() => profiles.profiles.filter((p) => p.core === 2))
 
-// --- Routing dry-run ---
-const previewProfileId = ref('')
-const previewOptions = computed(() =>
-  spoofable.value.map((p) => ({ value: p.id, label: optionLabel(p) })),
-)
-const preview = ref<SpoofPreviewResult | null>(null)
-const previewError = ref('')
-const previewLoading = ref(false)
-const copiedPreview = ref('')
-
-async function previewSpoof() {
-  if (!previewProfileId.value || previewLoading.value) return
-  previewLoading.value = true
-  previewError.value = ''
-  copiedPreview.value = ''
-  try {
-    preview.value = await backend.spoofPreview(previewProfileId.value)
-  } catch (e) {
-    preview.value = null
-    previewError.value = String(e)
-  } finally {
-    previewLoading.value = false
-  }
-}
-
-async function copyPreview(kind: 'argv' | 'config') {
-  if (!preview.value) return
-  const text = kind === 'argv' ? preview.value.argv.join(' ') : preview.value.configJson
-  try {
-    await navigator.clipboard.writeText(text)
-    copiedPreview.value = kind
-    window.setTimeout(() => { if (copiedPreview.value === kind) copiedPreview.value = '' }, 1500)
-  } catch { /* clipboard unavailable */ }
-}
-
 // Mirror of the backend's spoofEligibilityIssue (spoof_manager.go):
-// trojan/vless over TLS+WS, no REALITY, no xtls flow, with an
-// address. Profiles matching it but still on another core (e.g. IP
-// literals, which never auto-tag) are offered in the selector and
-// converted by SpoofUseProfile on Start.
+// trojan/vless over TLS on a transport the engine can relay (ws, xhttp,
+// httpupgrade), no REALITY, no xtls flow, with an address. Profiles
+// matching it but still on another core (e.g. IP literals, which never
+// auto-tag) are offered in the selector and converted by SpoofUseProfile
+// on Start.
+const spoofTransports = ['ws', 'xhttp', 'httpupgrade']
 function isConvertible(p: Profile): boolean {
   return p.core !== 2
     && (p.protocol === 'trojan' || p.protocol === 'vless')
     && !!p.tls && !p.realityEnabled && !p.flow
-    && p.network === 'ws'
+    && spoofTransports.includes(String(p.network ?? '').toLowerCase())
     && String(p.address ?? '').trim() !== ''
 }
 const convertible = computed(() => profiles.profiles.filter(isConvertible))
+
+// SNI spoofing config generator: the backend duplicates a normal eligible
+// profile into a standalone CoreSpoof profile (127.0.0.1:40443); the
+// original profile is never modified. The name defaults to
+// "<name> (SNI Spoof)" and stays editable before generating.
+const generatorProfileId = ref('')
+const generatorName = ref('')
+const generatorBusy = ref(false)
+const generatorMsg = ref('')
+const generatorErr = ref('')
+const generatorOptions = computed(() =>
+  profiles.profiles
+    .filter((p) => p.core !== 2 && isConvertible(p))
+    .map((p) => ({ value: p.id, label: optionLabel(p) })),
+)
+watch(
+  generatorOptions,
+  (opts) => {
+    if (opts.some((o) => o.value === generatorProfileId.value)) return
+    generatorProfileId.value = opts[0]?.value ?? ''
+  },
+  { immediate: true },
+)
+watch(
+  generatorProfileId,
+  (id) => {
+    const p = profiles.profiles.find((x) => x.id === id)
+    if (p) generatorName.value = `${p.name} (SNI Spoof)`
+  },
+  { immediate: true },
+)
+async function generateSpoofProfile() {
+  if (generatorBusy.value) return
+  generatorBusy.value = true
+  generatorErr.value = ''
+  generatorMsg.value = ''
+  try {
+    const saved = await backend.generateSpoofProfile(generatorProfileId.value, generatorName.value)
+    generatorMsg.value = `Generated "${saved.name}" as an SNI Spoofing config.`
+    generatorProfileId.value = ''
+    try { await profiles.load() } catch { /* store already updated */ }
+  } catch (e) {
+    generatorErr.value = String(e)
+  } finally {
+    generatorBusy.value = false
+  }
+}
 
 // The chain button targets whatever profile Connect would use — the app has
 // exactly one "current" profile and the SNI tab must not keep a second,
@@ -619,17 +649,6 @@ const chainReady = computed(() => {
   const p = chainProfile.value
   return !!p && (p.core === 2 || isConvertible(p))
 })
-
-watch(
-  [previewOptions, chainProfile],
-  () => {
-    if (previewOptions.value.some((o) => o.value === previewProfileId.value)) return
-    const active = chainProfile.value
-    if (active && active.core === 2) previewProfileId.value = active.id
-    else previewProfileId.value = previewOptions.value[0]?.value ?? ''
-  },
-  { immediate: true },
-)
 
 // Same-named profiles are common (an old import plus a re-import):
 // label with the server name (or address) so the target is readable.
@@ -706,9 +725,20 @@ const rateClass = computed(() => {
   return 'lat-bad'
 })
 const filteredLogs = computed(() =>
-  logs.value.filter((l) => l.id > connection.sniLogsClearedThrough
+  logs.value.filter((l) => (l.pinned || l.id > connection.sniLogsClearedThrough)
     && (!logFilter.value || l.level === logFilter.value)),
 )
+// Keep the pinned connection summary in the visible window no matter how
+// many newer engine lines arrive (and regardless of the 200-row slice).
+function capLogs(list: LogEntry[], limit: number): LogEntry[] {
+  if (list.length <= limit) return list
+  const pinned = list.filter((l) => l.pinned)
+  const room = Math.max(0, limit - pinned.length)
+  const recent = room > 0 ? list.filter((l) => !l.pinned).slice(-room) : []
+  const keep = new Set([...pinned, ...recent])
+  return list.filter((l) => keep.has(l))
+}
+const shownLogs = computed(() => capLogs(filteredLogs.value, 200))
 
 function barWidth(rate: number): string {
   const pct = Math.min(100, Math.max(0, (Number(rate) || 0) * 100))
@@ -804,7 +834,7 @@ async function refresh() {
         // Cursor is the newest log ID, not a count: the backend buffer is a
         // 2000-entry ring, so an offset drifts and then stops advancing.
         logCursor = chunk.reduce((max, e) => Math.max(max, Number(e.id ?? 0)), logCursor)
-        logs.value = [...logs.value, ...chunk].slice(-1000)
+        logs.value = capLogs([...logs.value, ...chunk], 1000)
       }
     } catch { /* logs are best-effort */ }
     try { sniHistory.value = await backend.sniAutoScanHistory() } catch { /* history is best-effort */ }
@@ -1256,6 +1286,31 @@ const scanShownTotal = computed(() => (scanning.value ? scanTotal.value : scanIn
 const scanKind = ref<'ip' | 'sni' | ''>('')
 const scanDone = ref(0)
 const scanTotal = ref(0)
+
+// Auto-scan strategy: 'all' probes every candidate and pins the fastest
+// passing pair (default); 'first' stops at the first responding pair.
+// Persisted Settings flag read by the Go auto scanner on every run.
+const selectedStrategy = computed<'all' | 'first'>({
+  get: () => (settings.settings.sniAutoScanStrategy === 'first' ? 'first' : 'all'),
+  set: (v) => { settings.settings.sniAutoScanStrategy = v },
+})
+const strategyOptions = [
+  { label: 'Scan everything then pick best', value: 'all' },
+  { label: 'Pick first responding', value: 'first' },
+]
+async function saveStrategy() {
+  const next = selectedStrategy.value
+  err.value = ''
+  try {
+    await settings.save()
+    msg.value = next === 'first'
+      ? 'Auto-scan strategy: pick the first responding pair.'
+      : 'Auto-scan strategy: scan everything then pick the best pair.'
+  } catch (e) {
+    settings.settings.sniAutoScanStrategy = next === 'first' ? 'all' : 'first'
+    err.value = String(e)
+  }
+}
 const checkedIpCount = computed(() => ipList.value.filter((e) => isChecked(e)).length)
 const checkedSniCount = computed(() => sniList.value.filter((e) => isChecked(e)).length)
 let scanPoll = 0
@@ -1506,8 +1561,5 @@ onUnmounted(() => {
 .sni-sched { display: flex; flex-direction: column; gap: 2px; }
 .sni-sched-row { display: flex; align-items: center; gap: 8px; font-size: var(--fs-md); font-weight: 400; padding: 3px 0; cursor: pointer; }
 .sni-sched-hist { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 4px 0; border-top: 1px solid var(--border); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-.sni-preview-block { margin-top: 10px; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
-.sni-preview-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 10px; background: var(--bg); border-bottom: 1px solid var(--border); font-size: var(--fs-sm); font-weight: 600; }
-.sni-preview pre { margin: 0; padding: 10px; max-height: 240px; overflow: auto; font-size: var(--fs-sm); line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>
 

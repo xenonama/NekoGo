@@ -222,6 +222,12 @@ function validateDraft(
     if (!m) return null
     return [Number(m[1]), Number(m[2])]
   }
+  if (p['dialMode'] !== undefined && p['dialMode'] !== null && p['dialMode'] !== '') {
+    if (typeof p['dialMode'] !== 'string')
+      return { ok: false, error: 'dialMode must be a string' }
+    if (/\s/.test(p['dialMode']))
+      return { ok: false, error: 'dialMode cannot contain whitespace' }
+  }
   if (p['tlsFragment'] !== undefined && p['tlsFragment'] !== null && p['tlsFragment'] !== '') {
     const mode = String(p['tlsFragment']).toLowerCase()
     if (mode !== 'off' && mode !== 'tlshello') {

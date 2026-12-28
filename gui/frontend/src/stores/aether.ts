@@ -5,6 +5,17 @@ import type { AetherKeyInfo, AetherKeysSettings, AetherKeysStatus, AetherScanHis
 
 const MAX_LOGS = 500
 
+// capLogs keeps every pinned entry plus the most recent non-pinned lines
+// up to limit, preserving chronological order.
+function capLogs(list: LogEntry[], limit: number): LogEntry[] {
+  if (list.length <= limit) return list
+  const pinned = list.filter((l) => l.pinned)
+  const room = Math.max(0, limit - pinned.length)
+  const recent = room > 0 ? list.filter((l) => !l.pinned).slice(-room) : []
+  const keep = new Set([...pinned, ...recent])
+  return list.filter((l) => keep.has(l))
+}
+
 /**
  * Aether scan state lives outside the tab component so switching tabs
  * cannot lose progress or results. One ref-counted 2s poller refreshes
@@ -54,7 +65,7 @@ export const useAetherStore = defineStore('aether', () => {
       const chunk = await backend.aetherScanLogs(lastLogID)
       if (chunk.length > 0) {
         lastLogID = chunk.reduce((max, e) => Math.max(max, Number(e.id ?? 0)), lastLogID)
-        scanLogs.value = [...scanLogs.value, ...chunk].slice(-MAX_LOGS)
+        scanLogs.value = capLogs([...scanLogs.value, ...chunk], MAX_LOGS)
       }
       await refreshKeys()
     } catch {
@@ -130,7 +141,8 @@ export const useAetherStore = defineStore('aether', () => {
   }
 
   function clearLogs() {
-    scanLogs.value = []
+    // Pinned connection summaries survive Clear.
+    scanLogs.value = scanLogs.value.filter((l) => l.pinned)
   }
 
   async function saveAsConfig(index: number, name = ''): Promise<Profile> {

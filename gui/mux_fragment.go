@@ -199,11 +199,17 @@ func parseMuxParam(val string) (int, error) {
 	return n, nil
 }
 
-// finalMaskTCPTypes are the TCP mask types the vendored Xray loader
-// understands (xray/infra/conf/transport_finalmask.go tcpmaskLoader).
-// A link whose `fm` carries any other type is imported without the mask
-// instead of being saved into a config the core refuses to start.
-var finalMaskTCPTypes = []string{"header-custom", "fragment", "sudoku", "xmc"}
+// finalMaskTCPTypes are the TCP mask types the target Xray loader
+// understands (patterniha/Xray-core infra/conf/transport_finalmask.go
+// tcpmaskLoader, v26.12.22). "merge" is what the IPv6 oob configs put
+// before their fragment pass; dropping it loses the oob shaping even
+// though dialMode still routes the profile to Xray. A link whose `fm`
+// carries any other type is imported without the mask instead of being
+// saved into a config the core refuses to start.
+var finalMaskTCPTypes = []string{
+	"filter", "header-custom", "proxy-protocol", "fragment",
+	"borrow", "merge", "sudoku", "xmc",
+}
 
 // parseFinalMaskParam decodes the PattNG/Xray `fm=` parameter: a
 // URL-decoded finalmask JSON object such as

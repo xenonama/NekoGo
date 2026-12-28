@@ -112,6 +112,9 @@ func xrayProxyOutbound(t *testing.T, p *Profile, s Settings) map[string]any {
 			continue
 		}
 		settings, _ := ob["settings"].(map[string]any)
+		if _, ok := settings["address"]; ok {
+			return settings
+		}
 		if servers, _ := settings["servers"].([]any); len(servers) > 0 {
 			first, _ := servers[0].(map[string]any)
 			return first

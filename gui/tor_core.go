@@ -23,7 +23,7 @@ import (
 // now prefers this engine over aether's arti whenever the machine has one
 // (CoreManager.startTorChainLeg).
 
-const torExeName = "tor.exe"
+var torExeName = platformExeName("tor")
 
 // Test hooks, mirroring aetherExeOverride/aetherExeDirOverride: the hook
 // pins the resolved binary itself, the dir hook the folder the shipped
@@ -107,7 +107,7 @@ func torPtDir(exe string) string {
 // carries obfs4 and webtunnel, which is what the Tor Project hands out on
 // the bridge request page; meek and the rest are its own client
 // transports, so one file covers the bridges a user can paste.
-var torTransports = []string{"lyrebird.exe"}
+var torTransports = []string{platformExeName("lyrebird")}
 
 // missingStandaloneTorTransports names the transport binaries [exe]
 // cannot launch. Without them tor.exe connects to nothing for every

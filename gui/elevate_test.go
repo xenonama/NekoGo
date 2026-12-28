@@ -62,29 +62,6 @@ func TestParseConnectArg(t *testing.T) {
 	}
 }
 
-func TestQuoteElevateArgs(t *testing.T) {
-	if runtime.GOOS != "windows" {
-		t.Skip("ShellExecute arg quoting is a Windows path")
-	}
-	if got := quoteElevateArgs([]string{"--connect", "abc"}); got != "--connect abc" {
-		t.Fatalf("got %q", got)
-	}
-	if got := quoteElevateArgs([]string{"--connect", "a b"}); got != `--connect "a b"` {
-		t.Fatalf("got %q, want quoted", got)
-	}
-	if got := quoteElevateArgs([]string{"--connect", ""}); got != `--connect ""` {
-		t.Fatalf("got %q, want an empty argument preserved", got)
-	}
-	// A quote is escaped, never stripped: stripping turned one crafted
-	// id into two arguments on the elevated command line.
-	if got := quoteElevateArgs([]string{"--connect", `a"b`}); got != `--connect "a\"b"` {
-		t.Fatalf("got %q, want the quote escaped", got)
-	}
-	if got := quoteElevateArgs([]string{"--connect", `a b\`}); got != `--connect "a b\\"` {
-		t.Fatalf("got %q, want the trailing backslash doubled", got)
-	}
-}
-
 // TestRelaunchAsAdminAlreadyElevated: honest error, no spawn.
 func TestRelaunchAsAdminAlreadyElevated(t *testing.T) {
 	if runtime.GOOS != "windows" {
@@ -377,9 +354,8 @@ func TestManualProxyToggleRemembers(t *testing.T) {
 	}
 	app := NewApp(store, make(chan LogEntry, 8))
 	app.sysProxyHook = func(enable bool) error { return nil }
-	// EnableSystemProxyGUI refuses without a running core: it is the
-	// live OS-proxy control, and with no core there is no port to point
-	// the OS at, so a nil return would have been a lie.
+	// EnableSystemProxyGUI works even without a running core: it falls
+	// back to the configured mixed port.
 	app.cores.mu.Lock()
 	app.cores.activeCore = CoreSingBox
 	app.cores.running = true

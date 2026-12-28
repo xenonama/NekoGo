@@ -154,6 +154,61 @@ func TestSpoofUseProfile(t *testing.T) {
 	}
 }
 
+// TestSpoofGeneratorDuplicateSaveReload — the SNI spoofing config
+// generator path: duplicate an eligible profile as CoreSpoof with a new
+// name, save through App.SaveProfile (the backend validation the UI hits),
+// and confirm both profiles survive a reload with the original untouched.
+func TestSpoofGeneratorDuplicateSaveReload(t *testing.T) {
+	dir := t.TempDir()
+	store, err := NewConfigStore(dir)
+	if err != nil {
+		t.Fatalf("NewConfigStore: %v", err)
+	}
+	app := NewApp(store, make(chan LogEntry, 16))
+	original, err := app.SaveProfile(Profile{
+		Name: "Node", Core: CoreSingBox, Protocol: "vless",
+		Address: "www.node.example", Port: 443, IDOrPassword: "uuid",
+		TLS: true, Network: "ws", ServerName: "www.node.example", Path: "/ws",
+	})
+	if err != nil {
+		t.Fatalf("SaveProfile(original): %v", err)
+	}
+
+	dup := original
+	dup.ID = ""
+	dup.Name = original.Name + " (SNI Spoof)"
+	dup.Core = CoreSpoof
+	if v := profileValidation(dup); !v.OK {
+		t.Fatalf("generated spoof profile failed validation: %s", v.ErrorText())
+	}
+	saved, err := app.SaveProfile(dup)
+	if err != nil {
+		t.Fatalf("SaveProfile(spoof duplicate): %v", err)
+	}
+	if saved.ID == "" || saved.ID == original.ID {
+		t.Fatalf("duplicate id = %q, want fresh id different from %q", saved.ID, original.ID)
+	}
+	if saved.Core != CoreSpoof || saved.Name != "Node (SNI Spoof)" {
+		t.Fatalf("saved duplicate = core %v name %q, want CoreSpoof / Node (SNI Spoof)", saved.Core, saved.Name)
+	}
+	if err := spoofEligibilityIssue(&saved); err != nil {
+		t.Fatalf("saved duplicate is not spoof-eligible: %v", err)
+	}
+
+	reloaded, err := NewConfigStore(dir)
+	if err != nil {
+		t.Fatalf("reload store: %v", err)
+	}
+	gotOrig, ok := reloaded.GetProfile(original.ID)
+	if !ok || gotOrig.Core != CoreSingBox || gotOrig.Name != "Node" {
+		t.Fatalf("original after reload = %+v ok=%v, want unchanged sing-box Node", gotOrig, ok)
+	}
+	gotDup, ok := reloaded.GetProfile(saved.ID)
+	if !ok || gotDup.Core != CoreSpoof || gotDup.Address != "www.node.example" || gotDup.TLS != true || gotDup.Network != "ws" {
+		t.Fatalf("duplicate after reload = %+v ok=%v, want persisted spoof copy", gotDup, ok)
+	}
+}
+
 // TestShouldRescueLoopbackProfile — Connect's on-the-fly rescue
 // decision: convert engine-eligible loopback profiles whose local
 // port has NO listener (the legacy dead-end), never hijack a live

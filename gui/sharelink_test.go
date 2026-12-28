@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"strings"
 	"testing"
 )
@@ -174,6 +175,71 @@ func TestShareLinkSocks(t *testing.T) {
 	got := roundTrip(t, app, saved.ID)
 	if got.IDOrPassword != "user name:pw" || got.Name != "s 5" {
 		t.Fatalf("socks = %+v (space must survive both fields)", got)
+	}
+}
+
+func TestShareLinkWireGuard(t *testing.T) {
+	// 0xfb repeated base64-encodes with both "+" and "/" in the key, the
+	// adversarial case for URL userinfo. The server is IPv6 so brackets
+	// and net.SplitHostPort are exercised too.
+	priv := base64.StdEncoding.EncodeToString(bytesRepeat(0xfb, 32))
+	if !strings.ContainsAny(priv, "+/") {
+		t.Fatalf("test key %q lacks +/", priv)
+	}
+	want := Profile{
+		Name: "wg 100% #2 & edge?x=1", Address: "2001:db8::1", Port: 2408,
+		Protocol:               "wireguard",
+		WireGuardPrivateKey:    priv,
+		WireGuardPeerPublicKey: testWgPeerPublicKey,
+		WireGuardAddress:       "172.16.0.2/32, fd01::2/128",
+		WireGuardMTU:           1280,
+		WireGuardReserved:      "1,2,3",
+		WireGuardKeepalive:     15,
+	}
+	app, saved := shareTestApp(t, want)
+	link, err := app.BuildShareLink(saved.ID)
+	if err != nil {
+		t.Fatalf("BuildShareLink: %v", err)
+	}
+	if !strings.HasPrefix(link, "wireguard://") {
+		t.Fatalf("link scheme = %q", link)
+	}
+	got, err := parseOneLink(link)
+	if err != nil {
+		t.Fatalf("re-parse %q: %v", link, err)
+	}
+	if got.Protocol != "wireguard" || got.Address != want.Address || got.Port != want.Port {
+		t.Errorf("endpoint = %s:%d (%s)", got.Address, got.Port, got.Protocol)
+	}
+	if got.Name != want.Name {
+		t.Errorf("name = %q, want %q", got.Name, want.Name)
+	}
+	if got.WireGuardPrivateKey != priv || got.WireGuardPeerPublicKey != testWgPeerPublicKey {
+		t.Errorf("keys = %q / %q", got.WireGuardPrivateKey, got.WireGuardPeerPublicKey)
+	}
+	if got.WireGuardAddress != want.WireGuardAddress {
+		t.Errorf("address = %q, want %q", got.WireGuardAddress, want.WireGuardAddress)
+	}
+	if got.WireGuardMTU != want.WireGuardMTU || got.WireGuardKeepalive != want.WireGuardKeepalive {
+		t.Errorf("mtu/keepalive = %d/%d", got.WireGuardMTU, got.WireGuardKeepalive)
+	}
+	if got.WireGuardReserved != want.WireGuardReserved {
+		t.Errorf("reserved = %q, want %q", got.WireGuardReserved, want.WireGuardReserved)
+	}
+	// The imported profile must save through the normal path.
+	store, err := NewConfigStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	app2 := NewApp(store, make(chan LogEntry, 8))
+	if _, err := app2.SaveProfile(*got); err != nil {
+		t.Fatalf("SaveProfile(imported): %v", err)
+	}
+}
+
+func TestWireGuardShareLinkRejectsBadKey(t *testing.T) {
+	if _, err := parseOneLink("wireguard://not-base64@162.159.192.1:2408?publickey=" + testWgPeerPublicKey); err == nil {
+		t.Fatal("bad private key accepted")
 	}
 }
 

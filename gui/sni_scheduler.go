@@ -6,9 +6,11 @@ package main
 // and once a day. Every run goes through the same single scanner slot
 // as a manual scan or connect-time scan, stamps the checked rows, pins
 // the fastest passing pair, records SNIAutoScanHistory and logs to the
-// "spoof" source the SNI tab shows. Nothing is ever added or removed
-// from the lists, and when no pair passes the previous selection stays
-// in force.
+// "spoof" source the SNI tab shows. For configured lists nothing is ever
+// added or removed; when Auto-Scan is on and both lists are empty the
+// scanner instead runs the complete pre-built list flow and appends the
+// passing entries marked AutoAdded. When no pair passes the previous
+// selection stays in force.
 
 import (
 	"context"
@@ -165,6 +167,10 @@ func (a *App) sniSchedulerRun(trigger string, _ Settings) {
 		emit("info", fmt.Sprintf("scheduled SNI scan (%s) skipped: the SNI-spoof tunnel is connected", trigger))
 		return
 	}
+	if sniAutoScanPrebuiltPending(s) {
+		a.sniSchedulerRunPrebuilt(trigger, emit)
+		return
+	}
 	var prof *Profile
 	if p, ok := a.schedulerSNIProfile(s); ok {
 		prof = &p
@@ -183,7 +189,7 @@ func (a *App) sniSchedulerRun(trigger string, _ Settings) {
 
 	stageCtx, cancel := context.WithTimeout(context.Background(), sniAutoScanBudget)
 	defer cancel()
-	results, scanErr := a.runSNIAutoScanProbesSkip(stageCtx, ips, snis, "", "")
+	results, scanErr := a.runSNIAutoScanProbesSkipMode(stageCtx, ips, snis, "", "", sniAutoScanPickFirst(s))
 	if errors.Is(scanErr, errSNIAutoScanBusy) {
 		emit("warn", fmt.Sprintf("scheduled SNI scan (%s) skipped: a scan is already running", trigger))
 		return
@@ -194,6 +200,25 @@ func (a *App) sniSchedulerRun(trigger string, _ Settings) {
 		return
 	}
 	best, hasBest := pickBestAutoScanPair(results)
+	timedOut := errors.Is(scanErr, context.DeadlineExceeded)
+	if !hasBest {
+		fb := a.autoScanFallbackPools(context.Background(), s, ips, snis, results, sniAutoScanPickFirst(s), emit, nil)
+		if fb.Busy {
+			emit("warn", fmt.Sprintf("scheduled SNI scan (%s) skipped: a scan is already running", trigger))
+			return
+		}
+		if fb.Cancelled {
+			emit("info", fmt.Sprintf("scheduled SNI scan (%s) cancelled; keeping the current selection", trigger))
+			a.recordSNIAutoScanHistory(trigger, autoScanPairResult{}, false, len(results)+len(fb.Results),
+				countAutoScanPassed(results)+countAutoScanPassed(fb.Results), "cancelled")
+			return
+		}
+		if fb.TimedOut {
+			timedOut = true
+		}
+		results = append(results, fb.Results...)
+		best, hasBest = pickBestAutoScanPair(results)
+	}
 	applied, err := a.persistAutoScanResults(results, best, hasBest)
 	if err != nil {
 		emit("error", fmt.Sprintf("scheduled SNI scan (%s): save results failed: %v", trigger, err))
@@ -202,7 +227,7 @@ func (a *App) sniSchedulerRun(trigger string, _ Settings) {
 	}
 	okCount := countAutoScanPassed(results)
 	if !hasBest {
-		if errors.Is(scanErr, context.DeadlineExceeded) {
+		if timedOut {
 			emit("warn", fmt.Sprintf("scheduled SNI scan (%s) timed out after %d probe(s); no working pair, keeping the current selection", trigger, len(results)))
 			a.recordSNIAutoScanHistory(trigger, autoScanPairResult{}, false, len(results), okCount, "timed out; no working pair")
 		} else {

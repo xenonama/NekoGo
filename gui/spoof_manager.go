@@ -14,6 +14,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -21,6 +22,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -61,7 +63,12 @@ type SpoofManager struct {
 	stdin      io.WriteCloser
 	configPath string
 	port       int
-	running    bool
+	// endpointIP/endpointSNI are the resolved (IP, fake SNI) the running
+	// engine was started with. Connect reports them in the colored
+	// "SNI spoofing connected" log line.
+	endpointIP  string
+	endpointSNI string
+	running     bool
 	// stopRequested marks an exit Stop asked for, so the reaper reports a
 	// crash only for a death nobody requested (SingBoxManager's contract).
 	stopRequested     bool
@@ -111,6 +118,9 @@ func (m *SpoofManager) log(level, msg string) {
 // or the test override dir. No silent fallbacks: a missing exe is a hard
 // error and Connect must fail with it.
 func (m *SpoofManager) resolveSpoofExe() (string, error) {
+	if runtime.GOOS != "windows" {
+		return "", errors.New("SNI spoofing uses WinDivert and is only supported on Windows; the Linux build ships no sni-spoof engine")
+	}
 	if spoofExeOverride != "" {
 		if _, err := os.Stat(spoofExeOverride); err == nil {
 			return spoofExeOverride, nil
@@ -442,7 +452,7 @@ func spoofEndpointPort(profile *Profile) int {
 	if profile == nil {
 		return 443
 	}
-	if isLoopbackAddress(profile.Address) {
+	if isLocalPlaceholderAddress(profile.Address) {
 		return 443
 	}
 	if profile.Port >= 1 && profile.Port <= 65535 {
@@ -636,6 +646,16 @@ func buildSpoofConfigJSON(profile *Profile, settings Settings, listenPort int, e
 // behind a slow resolver — that stall was part of the "so slow"
 // report.
 func (m *SpoofManager) Start(profile *Profile, settings Settings) error {
+	return m.startContext(context.Background(), profile, settings)
+}
+
+// startContext is Start with cancellation for throwaway probe engines: a
+// live Connect or StopTest can abort a warming-up temp front without
+// waiting out the full startup timeout.
+func (m *SpoofManager) startContext(ctx context.Context, profile *Profile, settings Settings) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if profile == nil {
 		return fmt.Errorf("nil profile")
 	}
@@ -662,6 +682,9 @@ func (m *SpoofManager) Start(profile *Profile, settings Settings) error {
 		m.mu.Lock()
 		m.lastError = err.Error()
 		m.mu.Unlock()
+		return err
+	}
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -692,6 +715,12 @@ func (m *SpoofManager) Start(profile *Profile, settings Settings) error {
 		m.lastError = err.Error()
 		m.mu.Unlock()
 		return fmt.Errorf("write spoof config: %w", err)
+	}
+	if err := ctx.Err(); err != nil {
+		_ = os.Remove(cfgPath)
+		m.lastError = err.Error()
+		m.mu.Unlock()
+		return err
 	}
 	// Step 2: render the config and spawn the child, then WAIT for the
 	// engine's readiness line before returning. engine.rs opens its
@@ -771,6 +800,8 @@ func (m *SpoofManager) Start(profile *Profile, settings Settings) error {
 	m.stdin = stdin
 	m.configPath = cfgPath
 	m.port = port
+	m.endpointIP = endpointIP
+	m.endpointSNI = fakeSNI
 	m.running = true
 	m.startedAt = time.Now()
 	m.lastError = ""
@@ -881,6 +912,9 @@ func (m *SpoofManager) Start(profile *Profile, settings Settings) error {
 			last = "the engine process exited"
 		}
 		return fmt.Errorf("sni-spoof engine failed to start: %s", last)
+	case <-ctx.Done():
+		_ = m.Stop()
+		return ctx.Err()
 	case <-timer.C:
 		last := m.GetLastError()
 		_ = m.Stop()
@@ -1047,6 +1081,17 @@ func (m *SpoofManager) GetListenPort() int {
 		return 0
 	}
 	return m.port
+}
+
+// GetEndpoint returns the resolved endpoint IP and fake SNI the running
+// engine was started with. Both are empty when the engine is stopped.
+func (m *SpoofManager) GetEndpoint() (ip, sni string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if !m.running {
+		return "", ""
+	}
+	return m.endpointIP, m.endpointSNI
 }
 
 // GetConfigPath returns the temp config path (tests + diagnostics).
